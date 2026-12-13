@@ -1,0 +1,148 @@
+import { AlertTriangle } from "lucide-react";
+import { OaButton, OaKbd } from "./Primitives.tsx";
+
+export interface DirtySaveBarExtraAction {
+  readonly label: string;
+  readonly busyLabel?: string;
+  readonly busy?: boolean;
+  readonly disabled?: boolean;
+  readonly title?: string;
+  readonly testId?: string;
+  readonly onClick: () => void | Promise<void>;
+}
+
+export interface DirtySaveBarProps {
+  readonly isDirty: boolean;
+  readonly isSaving?: boolean;
+  readonly canSave?: boolean;
+  readonly saveDisabledReason?: string;
+  readonly onDiscard: () => void;
+  readonly onSave: () => void | Promise<void>;
+  /** Optional sibling CTA (e.g., "保存并连接") rendered alongside Save. */
+  readonly extraAction?: DirtySaveBarExtraAction;
+  /** Set when a 412 optimistic-concurrency conflict occurred. */
+  readonly conflictMessage?: string | null;
+  readonly onReloadLatest?: () => void;
+  readonly onKeepLocalDraft?: () => void;
+  readonly saveLabel?: string;
+}
+
+/**
+ * Floating bottom pill surfaced only when a form has unsaved edits (`isDirty`),
+ * optionally stacking a soft amber 412 version-conflict resolution strip directly above.
+ */
+export function DirtySaveBar({
+  isDirty,
+  isSaving = false,
+  canSave = true,
+  saveDisabledReason,
+  onDiscard,
+  onSave,
+  extraAction,
+  conflictMessage,
+  onReloadLatest,
+  onKeepLocalDraft,
+  saveLabel = "保存改动",
+}: DirtySaveBarProps) {
+  if (!isDirty && !conflictMessage) {
+    return null;
+  }
+
+  return (
+    <div
+      className="pointer-events-none fixed inset-x-0 bottom-5 z-[var(--oa-z-float)] flex flex-col items-center gap-2 px-4"
+      style={{ bottom: "max(20px, env(safe-area-inset-bottom))" }}
+    >
+      {conflictMessage ? (
+        <div
+          role="alert"
+          data-testid="version-conflict-bar"
+          className="oa-dirty-bar pointer-events-auto flex flex-wrap items-center gap-3 rounded-[var(--oa-r-card)] border border-[var(--oa-warn-line)] bg-[var(--oa-lift)] px-3.5 py-2 text-oa-meta text-[var(--oa-warn)] shadow-[var(--oa-shadow-float)]"
+        >
+          <span className="inline-flex items-center gap-1.5">
+            <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
+            <span>{conflictMessage}</span>
+          </span>
+          <div className="flex items-center gap-1.5">
+            {onReloadLatest ? (
+              <OaButton variant="secondary" size="sm" onClick={onReloadLatest}>
+                刷新最新内容
+              </OaButton>
+            ) : null}
+            {onKeepLocalDraft ? (
+              <OaButton variant="ghost" size="sm" onClick={onKeepLocalDraft}>
+                保留本地草稿
+              </OaButton>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
+      {isDirty ? (
+        <div
+          role="region"
+          aria-label="未保存的改动"
+          data-testid="dirty-save-bar"
+          className="oa-dirty-bar pointer-events-auto flex items-center gap-3 rounded-full border border-[var(--oa-line)] bg-[var(--oa-lift)] py-1.5 pr-1.5 pl-4 shadow-[var(--oa-shadow-float)]"
+        >
+          <span className="inline-flex items-center gap-2 text-oa-ctl text-[var(--oa-ink-2)]">
+            <span
+              aria-hidden="true"
+              className="size-1.5 rounded-full bg-[var(--oa-gold)]"
+            />
+            <span>
+              {!isSaving && !canSave && saveDisabledReason
+                ? saveDisabledReason
+                : "有未保存的改动"}
+            </span>
+          </span>
+          <div className="flex items-center gap-1">
+            <OaButton
+              variant="ghost"
+              size="sm"
+              disabled={isSaving}
+              onClick={onDiscard}
+            >
+              放弃
+            </OaButton>
+            <OaButton
+              variant={extraAction ? "secondary" : "primary"}
+              size="sm"
+              disabled={isSaving || !canSave}
+              title={!isSaving && !canSave ? saveDisabledReason : undefined}
+              onClick={() => {
+                void onSave();
+              }}
+            >
+              <span>{isSaving ? "保存中…" : saveLabel}</span>
+              <OaKbd
+                tone={extraAction ? "neutral" : "inverted"}
+                className="hidden sm:inline-flex"
+              >
+                Ctrl+S
+              </OaKbd>
+            </OaButton>
+            {extraAction ? (
+              <OaButton
+                variant="primary"
+                size="sm"
+                data-testid={extraAction.testId}
+                disabled={isSaving || extraAction.disabled}
+                title={extraAction.title}
+                onClick={() => {
+                  void extraAction.onClick();
+                }}
+              >
+                <span>
+                  {extraAction.busy
+                    ? (extraAction.busyLabel ?? "处理中…")
+                    : extraAction.label}
+                </span>
+              </OaButton>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}

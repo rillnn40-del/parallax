@@ -1,0 +1,134 @@
+import type { AgentTool, AgentTurnContext } from "@earendil-works/pi-agent-core";
+import { MCP_LIMITS, WORKSPACE_LIMITS } from "@parallax/shared";
+import { catalog } from "../tools/catalog.ts";
+import { createToolBudgetGuards, DEFAULT_MAX_TOOL_ROUNDS, DEFAULT_MAX_TOTAL_TOOL_CALLS, type ToolBudgetGuards } from "./tool-budget.ts";
+import { buildPersistedToolArtifacts, type CapturedToolExchange } from "./tool-history.ts";
+import type { TurnRetrievalRuntime } from "./tool-retrieval.ts";
+
+/** Declarations have a deterministic order; duplicate dispatch names are never shadowed. */
+export function composeTurnTools(
+  knowledge?: readonly AgentTool<any>[],
+  additional?: readonly AgentTool<any>[],
+): AgentTool<any>[] | undefined {
+  if (additional?.some((tool) => catalog.some((def) => def.alias === tool.name))) {
+    throw new Error("Reserved built-in tool alias");
+  }
+  const tools = [...(knowledge ?? []), ...(additional ?? [])];
+  if (tools.length === 0) return undefined;
+  const names = new Set(tools.map((tool) => tool.name));
+  if (names.size !== tools.length) throw new Error("Duplicate tool alias");
+  return tools.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+}
+
+/** Authorization and the independent read/search limits share Pi's single hook. */
+function knowledgeGuards(runtime: TurnRetrievalRuntime, names: ReadonlySet<string>): ToolBudgetGuards {
+  const budget = createToolBudgetGuards({
+    maxReadCalls: names.has("read_entry") ? undefined : 0,
+    maxSearchCalls: names.has("search_archive") ? undefined : 0,
+  });
+  return {
+    ...budget,
+    beforeToolCall: async (ctx, signal) => {
+      if (!names.has(ctx.toolCall.name)) return undefined;
+      if (!runtime.canExecute(ctx.toolCall.name)) {
+        return { block: true, reason: "工具权限已变更，请依据已有信息回复。" };
+      }
+      return budget.beforeToolCall(ctx, signal);
+    },
+  };
+}
+
+/** Per-generation Pi hooks. Only knowledge exchanges belong to the replayable message tree. */
+export function createTurnTools(
+  runtime: TurnRetrievalRuntime | null, additional?: readonly AgentTool<any>[], clock?: AgentTool<any>,
+  mcp: readonly AgentTool<any>[] = [], externalClosed: () => boolean = () => false,
+  workspace: readonly AgentTool<any>[] = [],
+) {
+  const knowledgeNames = new Set(runtime?.tools.map((tool) => tool.name));
+  const guards = runtime ? knowledgeGuards(runtime, knowledgeNames) : null;
+  const builtins = clock ? [...(runtime?.tools ?? []), clock] : runtime?.tools;
+  const external = new Set(mcp.map(t => t.name));
+  const workspaceNames = new Set(workspace.map(t => t.name));
+  const extraTools = [...(additional ?? []), ...mcp, ...workspace];
+  const declarations = composeTurnTools(builtins, extraTools.length ? extraTools : undefined);
+  const declaredNames = new Set(declarations?.map((tool) => tool.name));
+  const hasAdditionalTools = declaredNames.size > knowledgeNames.size;
+  const exchanges: CapturedToolExchange[] = [];
+  let calls = 0;
+  let rounds = 0;
+  let clockUsed = false;
+  let externalUsed = false;
+  let externalCalls = 0;
+  let workspaceUsed = false;
+  let workspaceCalls = 0;
+  const externalFull = () => externalCalls >= MCP_LIMITS.calls || externalClosed();
+  const workspaceFull = () => workspaceCalls >= WORKSPACE_LIMITS.maxCalls;
+  const actionSlots = Number(!!clock)
+    + (external.size ? MCP_LIMITS.calls + 1 : 0)
+    + (workspaceNames.size ? WORKSPACE_LIMITS.maxCalls : 0);
+  const maxRounds = (guards ? DEFAULT_MAX_TOOL_ROUNDS : 0) + actionSlots;
+  const maxCalls = DEFAULT_MAX_TOTAL_TOOL_CALLS + actionSlots;
+  const beforeToolCall: ToolBudgetGuards["beforeToolCall"] = async (ctx, signal) => {
+    if (actionSlots) {
+      if (rounds >= maxRounds || ++calls > maxCalls) {
+        return { block: true, reason: "本次工具调用已达上限，请直接回复。" };
+      }
+      if (external.has(ctx.toolCall.name)) {
+        if (externalFull()) return { block: true, reason: "本轮不再执行外部工具。" };
+        externalCalls++;
+        externalUsed = true;
+        return undefined;
+      }
+      if (workspaceNames.has(ctx.toolCall.name)) {
+        if (workspaceFull()) return { block: true, reason: "本轮工作区只读调用已达上限，请依据已读取内容回复。" };
+        workspaceCalls++;
+        workspaceUsed = true;
+        return undefined;
+      }
+      if (ctx.toolCall.name === clock?.name) {
+        if (clockUsed) return { block: true, reason: "本次已请求时间，请勿重复调用。" };
+        clockUsed = true;
+        return undefined;
+      }
+    }
+    return guards?.beforeToolCall(ctx, signal);
+  };
+  return {
+    declarations,
+    declaredNames,
+    actionAttempted: () => clockUsed || externalUsed || workspaceUsed,
+    externalAttempted: () => externalUsed,
+    beforeToolCall: actionSlots || guards ? beforeToolCall : undefined,
+    streamBudget: hasAdditionalTools ? null : guards,
+    finishTurn({ message, toolResults }: AgentTurnContext) {
+      if (!toolResults.length) return false;
+      if (clock && toolResults.some(result => result.toolName === clock.name)) clockUsed = true;
+      if (toolResults.some(result => external.has(result.toolName))) externalUsed = true;
+      if (toolResults.some(result => workspaceNames.has(result.toolName))) workspaceUsed = true;
+      // Even an invented or malformed call consumes a round. Leave one prose-only step.
+      if (++rounds > (actionSlots ? maxRounds : DEFAULT_MAX_TOOL_ROUNDS + 1)) return true;
+      if (!guards) return false;
+      exchanges.push({ assistantMessage: message, toolResults: [...toolResults] });
+      return guards.onTurnComplete(!hasAdditionalTools || toolResults.some((r) => knowledgeNames.has(r.toolName)));
+    },
+    prepareNextTurn({ context }: AgentTurnContext) {
+      const stripKnowledge = guards && (guards.shouldStripTools() || (hasAdditionalTools && guards.isBudgetExhausted()));
+      const atLimit = actionSlots && (rounds >= maxRounds || calls >= maxCalls);
+      const tools = context.tools?.filter(tool => !atLimit && !(clockUsed && clock?.name === tool.name)
+        && !(externalFull() && external.has(tool.name))
+        && !(workspaceFull() && workspaceNames.has(tool.name))
+        && !(stripKnowledge && knowledgeNames.has(tool.name)));
+      if (tools?.length === context.tools?.length) return;
+      return { context: { ...context, tools } };
+    },
+    resetAttempt() {
+      exchanges.length = 0;
+      guards?.reset();
+      runtime?.resetRecorded();
+    },
+    artifacts() {
+      if (!runtime || !exchanges.length) return null;
+      return buildPersistedToolArtifacts({ exchanges, knowledgeNames, recordedByCallId: runtime.getRecordedByCallId() });
+    },
+  };
+}

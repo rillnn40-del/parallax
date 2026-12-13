@@ -1,0 +1,163 @@
+import {
+  ORDINARY_TOOL_RESULT_LIMIT, PINNED_TOOL_RESULT_LIMIT,
+  type ListToolResultsQuerySchema, type ToolResultList, type ToolResultOverview, type ToolResultSummary,
+} from "@parallax/shared";
+import type * as v from "valibot";
+import { runImmediateTransaction, type SqliteDb } from "../../db/database.ts";
+import { AppError } from "../../lib/errors.ts";
+import {
+  isWorkspaceCitationExecution,
+  readWorkspaceCitationDetail,
+  visibleWorkspaceCitationSummaries,
+} from "../workspace/citations.ts";
+import { preparePublication, requireResult, visibleResults, type TurnResult } from "./result-visibility.ts";
+
+export type { TurnResult } from "./result-visibility.ts";
+
+/** Explicit edits invalidate the original reply, not a star or an append-only Continue. */
+export function invalidateEditedResultsInTx(db: SqliteDb, sessionId: string, nodeId: string) {
+  db.prepare(`DELETE FROM tool_results WHERE session_id=? AND (source_node_id=? OR source_node_id IN
+    (SELECT id FROM message_nodes WHERE session_id=? AND parent_id=? AND role='assistant'))`)
+    .run(sessionId, nodeId, sessionId, nodeId);
+}
+
+// Do traversal, permission checks, decoding and hashing outside the write lock.
+// No yield on this connection; fence intervening WAL commits by other writers.
+function writeChecked<T>(db: SqliteDb, validate: () => T, write: (conn: SqliteDb, checked: T) => void) {
+  try {
+    const version = db.pragma("main.data_version", { simple: true });
+    const checked = db.transaction(validate)();
+    runImmediateTransaction(db, conn => {
+      if (conn.pragma("main.data_version", { simple: true }) !== version) {
+        throw new AppError(409, "TOOL_RESULT_CONFLICT", "Database changed. Review the current result.");
+      }
+      write(conn, checked);
+    });
+  } catch (error) {
+    if (error instanceof AppError) throw error;
+    throw new AppError(500, "TOOL_RESULT_WRITE_FAILED", "Could not update this local result.");
+  }
+}
+
+// Quotas include hidden branches. On unpin reserve one slot
+// for the item being returned, without rewriting its original retention time.
+function trimOrdinary(db: SqliteDb, sessionId: string, protect?: string) {
+  db.prepare(`DELETE FROM tool_results WHERE execution_id IN (
+    SELECT execution_id FROM tool_results WHERE session_id=? AND pinned_at_ms IS NULL AND execution_id IS NOT ?
+    ORDER BY saved_at_ms DESC, execution_id DESC LIMIT -1 OFFSET ?
+  )`).run(sessionId, protect ?? null, ORDINARY_TOOL_RESULT_LIMIT - (protect ? 1 : 0));
+}
+
+export function publishResult(db: SqliteDb, result: TurnResult, sourceNodeId: string) {
+  writeChecked(db, () => preparePublication(db, result, sourceNodeId), (conn, { digest, json }) => {
+    conn.prepare(`INSERT INTO tool_results
+      (execution_id,session_id,source_node_id,server_id,access_digest,content_json,saved_at_ms,ref_number,ref_end)
+      VALUES(?,?,?,?,?,?,?,?,?)`).run(result.executionId, result.sessionId, sourceNodeId, result.serviceId,
+        digest, json, Date.now(), result.refNumber ?? null, result.refEnd ?? null);
+    trimOrdinary(conn, result.sessionId);
+  });
+}
+
+export function listResults(db: SqliteDb, sessionId: string, query: v.InferOutput<typeof ListToolResultsQuerySchema>): ToolResultList {
+  const serverNowMs = Date.now();
+  const { details, fileRefs } = db.transaction(() => ({
+    details: visibleResults(db, sessionId),
+    fileRefs: visibleWorkspaceCitationSummaries(db, sessionId),
+  }))();
+  const term = query.q?.toLowerCase();
+  const candidates: Array<{ readonly summary: ToolResultSummary; readonly searchableText: string }> = [];
+  for (const { content, ...summary } of details) {
+    candidates.push({
+      summary,
+      searchableText: "text" in content && typeof content.text === "string" ? content.text.toLowerCase() : "",
+    });
+  }
+  for (const summary of fileRefs) {
+    const refText = summary.fileRef
+      ? `${summary.fileRef.workspaceAlias} ${summary.fileRef.relativePath}`.toLowerCase()
+      : "";
+    candidates.push({ summary, searchableText: refText });
+  }
+  candidates.sort((a, b) =>
+    a.summary.executionId > b.summary.executionId ? -1 : a.summary.executionId < b.summary.executionId ? 1 : 0,
+  );
+  const items: ToolResultSummary[] = [];
+  let nextCursor: string | null = null;
+  for (const { summary, searchableText } of candidates) {
+    if (query.cursor && summary.executionId >= query.cursor) continue;
+    if (query.saved && String(summary.saved) !== query.saved) continue;
+    if (term && !summary.toolDisplayName.toLowerCase().includes(term) && !searchableText.includes(term)) continue;
+    if (items.length === query.limit) { nextCursor = items.at(-1)!.executionId; break; }
+    items.push(summary);
+  }
+  return { items, nextCursor, serverNowMs };
+}
+
+export function resultOverview(db: SqliteDb, sessionId: string): ToolResultOverview {
+  return db.transaction(() => {
+    const details = visibleResults(db, sessionId);
+    const fileRefs = visibleWorkspaceCitationSummaries(db, sessionId);
+    const references: ToolResultSummary[] = [];
+    let pinnedCount = 0;
+    for (const { content, ...summary } of details) {
+      if (content.kind === "unavailable") continue;
+      references.push(summary);
+      if (summary.saved) pinnedCount++;
+    }
+    const seen = new Set(references.map((item) => item.executionId));
+    for (const ref of fileRefs) {
+      if (!seen.has(ref.executionId)) {
+        seen.add(ref.executionId);
+        references.push(ref);
+      }
+    }
+    references.sort((a, b) =>
+      a.executionId > b.executionId ? -1 : a.executionId < b.executionId ? 1 : 0,
+    );
+    // Every result has exactly one execution. The ledger is independent of the current path.
+    const counts = db.prepare<[string], Pick<ToolResultOverview, "recordCount" | "attentionCount">>(`
+      SELECT count(*) recordCount, count(*) FILTER (WHERE status IN ('pending_approval','unknown')) attentionCount
+      FROM tool_executions WHERE session_id=?`).get(sessionId)!;
+    return { sessionId, ...counts, visibleResultCount: references.length, pinnedCount, references, serverNowMs: Date.now() };
+  })();
+}
+
+export function getResult(
+  db: SqliteDb,
+  sessionId: string,
+  executionId: string,
+  containsSecret?: (text: string) => boolean,
+) {
+  const mcpDetail = db.transaction(() => visibleResults(db, sessionId, executionId)[0] ?? null)();
+  if (mcpDetail) return mcpDetail;
+  const fileDetail = readWorkspaceCitationDetail(db, sessionId, executionId, containsSecret);
+  if (fileDetail) return fileDetail;
+  throw new AppError(404, "TOOL_RESULT_NOT_FOUND", "No visible tool result.");
+}
+
+export function changeResult(db: SqliteDb, sessionId: string, executionId: string, action: "pin" | "unpin" | "delete") {
+  if (isWorkspaceCitationExecution(db, sessionId, executionId)) {
+    throw new AppError(
+      409,
+      "TOOL_RESULT_UNAVAILABLE",
+      "工作区文件引用直接按本机文件读取，不支持收藏或删除正文。",
+    );
+  }
+  writeChecked(db, () => requireResult(db, sessionId, executionId), (conn, detail) => {
+    if (action === "delete") {
+      conn.prepare("DELETE FROM tool_results WHERE session_id=? AND execution_id=?").run(sessionId, executionId);
+      return;
+    }
+    if (detail.kind === "unavailable") throw new AppError(409, "TOOL_RESULT_UNAVAILABLE", "No result body to pin.");
+    const pin = action === "pin";
+    if (pin === detail.saved) return;
+    if (pin) {
+      const count = conn.prepare("SELECT count(*) FROM tool_results WHERE session_id=? AND pinned_at_ms IS NOT NULL")
+        .pluck().get(sessionId);
+      if (Number(count) >= PINNED_TOOL_RESULT_LIMIT) throw new AppError(409, "TOOL_RESULT_LIMIT", "Session pin limit reached.");
+    }
+    conn.prepare("UPDATE tool_results SET pinned_at_ms=? WHERE session_id=? AND execution_id=?")
+      .run(pin ? Date.now() : null, sessionId, executionId);
+    if (!pin) trimOrdinary(conn, sessionId, executionId);
+  });
+}
