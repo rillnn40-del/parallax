@@ -83,6 +83,9 @@ importers:
       valibot:
         specifier: ^1.6.0
         version: 1.6.0(typescript@7.0.2)
+      zh-bm25f-hybrid:
+        specifier: ^0.1.0
+        version: 0.1.0
     devDependencies:
       '@types/better-sqlite3':
         specifier: ^9.6.0
@@ -2277,6 +2280,10 @@ packages:
         optional: true
       utf-8-validate:
         optional: true
+
+  zh-bm25f-hybrid@0.1.0:
+    resolution: {integrity: sha512-6KhWwWzNMzWWs7DNxdiweXYD2iCs6V2K1QC38jktrH1RWoqoA7Z559Ln/SSnReJJCaiNx7HYVsFHdvHg4BwvaQ==}
+    engines: {node: '>=22.18.0'}
 
   zod@4.6.7:
     resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
@@ -4554,6 +4561,8 @@ snapshots:
   why-is-node-running@3.2.1: {}
 
   ws@8.23.1: {}
+
+  zh-bm25f-hybrid@0.1.0: {}
 
   zod@4.6.7: {}
 
