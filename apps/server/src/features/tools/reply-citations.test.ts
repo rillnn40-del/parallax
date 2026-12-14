@@ -49,7 +49,7 @@ it("assigns numbers only while projecting visible results and binds the original
     h.state.reply = "无标注";
     await h.send();
     const next = await overview(h);
-    expect(next).toMatchObject([{ refNumber: 1, refEnd: 3 }, { refNumber: 2 }]);
+    expect(next).toMatchObject([{ refNumber: 3, refEnd: 3 }, { refNumber: 2 }]);
     expect(next[0]!.sourceNodeId).not.toBe(source.id);
     expect(h.requests[0]).not.toContain("second report");
     await h.runtime.shutdown();

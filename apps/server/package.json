@@ -31,8 +31,12 @@
     "png-chunk-text": "^1.0.0",
     "png-chunks-extract": "^1.0.0",
     "re2js": "^2.10.0",
+    "remark-gfm": "4.0.1",
+    "remark-parse": "11.0.0",
     "sqlite-vec": "^0.1.9",
     "undici": "^8.14.1",
+    "unified": "11.0.5",
+    "unist-util-visit": "5.2.0",
     "valibot": "^1.6.0"
   },
   "devDependencies": {

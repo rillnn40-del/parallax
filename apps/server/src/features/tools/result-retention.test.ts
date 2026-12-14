@@ -1,7 +1,7 @@
 import { mkdtempSync, readdirSync, rmdirSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ToolResultListSchema, ToolResultOverviewSchema } from "@parallax/shared";
+import { ToolResultBindingsSchema, ToolResultListSchema, ToolResultOverviewSchema } from "@parallax/shared";
 import * as v from "valibot";
 import { expect, it, vi } from "vitest";
 import { output, setup } from "../../../test/mcp-action-fixture.ts";
@@ -10,6 +10,8 @@ import { MIGRATIONS, runMigrations } from "../../db/migrations.ts";
 import { createId } from "../../lib/ids.ts";
 import { createServer } from "../mcp/servers.ts";
 import { appendAssistantNode, appendUserNode, createSession, getSessionDetail } from "../sessions/service.ts";
+import { publishWorkspaceCitation } from "../workspace/citations.ts";
+import { commitReplyScope } from "./branch-references.ts";
 import { publicationAccess } from "./policy.ts";
 import { publishResult } from "./results.ts";
 
@@ -33,19 +35,42 @@ it.each([false, true])("migrates a populated 0021 idempotently without losing pi
     const update = db.prepare("UPDATE tool_results SET content_json=?");
     const expanded = JSON.stringify({ kind: "text", text: '"'.repeat(32768) });
     expect(() => update.run(expanded)).toThrow();
-    runMigrations(db, MIGRATIONS.filter(m => m.version <= 23));
+    runMigrations(db, MIGRATIONS.filter(m => m.version <= 25));
+    db.prepare("UPDATE tool_results SET ref_number=1,ref_end=6").run();
+    db.prepare("INSERT INTO workspaces VALUES ('ws','Novel','root','key',1,1,1,1,1)").run();
+    db.prepare(`INSERT INTO tool_executions
+      (execution_id,session_id,turn_id,call_id,tool_id,tool_display_name,fingerprint,grant_version,action_digest,
+       branch_revision,effects_json,target_summary,approval_mode,decision_method,status,version,reason,created_at_ms,updated_at_ms)
+      SELECT 'file',session_id,'t','f','workspace.read_file','file','fp','v','hash',0,'[]','target','ask','user',
+        'succeeded',3,'ask',1,1 FROM tool_executions WHERE execution_id='old'`).run();
+    db.prepare(`INSERT INTO workspace_file_citations VALUES
+      ('file',?,?,'ws',1,'notes.md',1,1,1,?,10,1,0,2,6,?,1)`).run(session.id,reply.id,"b".repeat(64),"c".repeat(64));
+    expect(() => db.exec("UPDATE tool_results SET ref_number=13")).toThrow();
     runMigrations(db);
     runMigrations(db);
-    expect(db.prepare("SELECT max(version) FROM schema_migrations").pluck().get()).toBe(25);
+    expect(db.prepare("SELECT max(version) FROM schema_migrations").pluck().get()).toBe(26);
     update.run(expanded);
     expect(() => update.run(JSON.stringify("x".repeat(131073)))).toThrow();
     update.run(body);
     expect(db.prepare("SELECT * FROM tool_results").all()).toMatchObject([{
-      execution_id: "old", ref_number: null, ref_end: null, saved_at_ms: 123, pinned_at_ms: 123, access_digest: "a".repeat(64), content_json: body,
+      execution_id: "old", ref_number: 1, ref_end: 6, saved_at_ms: 123, pinned_at_ms: 123, access_digest: "a".repeat(64), content_json: body,
     }]);
+    expect(db.prepare("SELECT ref_number,ref_end,access_digest FROM workspace_file_citations").get()).toEqual({
+      ref_number: 2, ref_end: 6, access_digest: "c".repeat(64),
+    });
+    for (const table of ["tool_results", "workspace_file_citations"]) {
+      db.exec(`UPDATE ${table} SET ref_number=13`);
+      for (const bad of ["0", "-1", "1.5", "NULL"]) expect(() => db.exec(`UPDATE ${table} SET ref_number=${bad}`)).toThrow();
+    }
     expect(db.pragma("foreign_keys", { simple: true })).toBe(1);
     expect(db.pragma("foreign_key_check")).toEqual([]);
     if (dir) {
+      const pre26 = readdirSync(dir).find(name => name.includes(".pre-m26-"))!;
+      const previous = openDatabase(join(dir, pre26));
+      try {
+        expect(previous.prepare("SELECT max(version) FROM schema_migrations").pluck().get()).toBe(25);
+        expect(previous.prepare("SELECT ref_number FROM workspace_file_citations").pluck().get()).toBe(2);
+      } finally { closeDatabase(previous); }
       const copies = readdirSync(dir).filter(name => name.includes(".pre-m22-"));
       expect(copies).toHaveLength(1);
       const backup = openDatabase(join(dir, copies[0]!));
@@ -75,21 +100,22 @@ async function seed(dbPath?: string) {
     (execution_id,session_id,turn_id,call_id,tool_id,tool_display_name,fingerprint,grant_version,action_digest,
       leaf_id,branch_revision,effects_json,target_summary,approval_mode,decision_method,status,version,reason,summary,created_at_ms,updated_at_ms)
     SELECT ?,session_id,?,call_id,tool_id,tool_display_name,fingerprint,grant_version,action_digest,
-      ?,branch_revision,effects_json,target_summary,approval_mode,decision_method,?,version,reason,summary,created_at_ms,updated_at_ms
+      ?,(SELECT branch_revision FROM sessions WHERE id=session_id),effects_json,target_summary,approval_mode,decision_method,?,version,reason,summary,created_at_ms,updated_at_ms
     FROM tool_executions WHERE execution_id=?`);
   let leaf = getSessionDetail(h.db, h.id).ancestry.at(-1)!.id;
-  const stage = (status = "succeeded") => {
+  const stage = (status = "succeeded", replyText = "OK") => {
     const user = appendUserNode(h.db, h.id, leaf, "q");
     const executionId = createId("exec");
     const turnId = createId("turn");
     insert.run(executionId, turnId, user.id, status, original.executionId);
-    leaf = appendAssistantNode(h.db, h.id, user.id, "OK").id;
+    leaf = appendAssistantNode(h.db, h.id, user.id, replyText).id;
     const result = { sessionId: h.id, executionId, turnId, serviceId: h.serverId, access,
       content: { kind: "text" as const, text: output } };
-    return { result, source: leaf };
+    return { result, source: leaf, user: user.id };
   };
+  const syncLeaf = (nodeId: string) => { leaf = nodeId; };
   const root = `/api/sessions/${h.id}/tool-results`;
-  return { ...h, original, stage, root };
+  return { ...h, original, stage, syncLeaf, root };
 }
 
 it("orders eviction by retention time then ID, protects favorites and the newly unpinned item, and counts beyond pagination", async () => {
@@ -231,4 +257,111 @@ it("rejects publication when a second WAL writer revokes after validation begins
     for (const item of readdirSync(dir)) unlinkSync(join(dir, item));
     rmdirSync(dir);
   }
+});
+
+it("counts 321 verified sources but bounds only the file overview, never history or early bindings", async () => {
+  const h = await seed();
+  h.db.exec("INSERT INTO workspaces VALUES('ws','Novel','root','key',1,1,1,1,1)");
+  h.db.exec("INSERT INTO workspaces VALUES('ws_revoked','Temp','root2','key2',1,1,1,1,1)");
+  const upload = (i: number, options?: { workspaceId?: string; refNumber?: number; replyText?: string }) => {
+    const replyText = options?.replyText ?? "OK";
+    const { result, source, user } = h.stage("succeeded", replyText);
+    const refNumber = options?.refNumber;
+    publishWorkspaceCitation(h.db, {
+      executionId: result.executionId, turnId: result.turnId, sessionId: h.id,
+      workspaceId: options?.workspaceId ?? "ws",
+      workspaceSecurityVersion: 1, relativePath: `notes/ch-${i}.md`, startLine: 1, endLine: 1, totalLines: 1,
+      contentSha256: "b".repeat(64), fileSizeBytes: 1, fileMtimeMs: 1, truncated: false,
+      ...(refNumber === undefined ? {} : { refNumber, refEnd: replyText.length }),
+    }, source);
+    if (refNumber !== undefined) {
+      commitReplyScope(h.db, h.id, user, source, replyText.length, refNumber - 1, refNumber);
+    }
+    return { executionId: result.executionId, source };
+  };
+  const firstEntry = upload(0, { refNumber: 2, replyText: "首读 [[ref:2|ch-0.md]]" });
+  const first = firstEntry.executionId;
+  for (let i = 1; i < 128; i++) upload(i);
+  const read = async () => v.parse(ToolResultOverviewSchema, await (await h.app.request(h.root + "/overview")).json());
+  const before = await read();
+  expect(before.references).toHaveLength(129);
+  const mainHead = upload(128).source;
+  const after = await read();
+  expect(after.visibleResultCount).toBe(130);
+  expect(after.references).toHaveLength(129);
+  expect(after.references.some(r => r.executionId === first)).toBe(false);
+
+  // Interleave newer tampered, revoked-workspace, and sibling-branch file citations:
+  // none may consume a visible overview slot or resolve via /bindings.
+  const hidden = upload(129).executionId;
+  h.db.prepare("UPDATE workspace_file_citations SET access_digest=? WHERE execution_id=?").run("a".repeat(64), hidden);
+  const revoked = upload(130, { workspaceId: "ws_revoked", refNumber: 200, replyText: "撤权 [[ref:200]]" });
+  h.db.prepare("UPDATE workspaces SET enabled=0, security_version=2 WHERE id='ws_revoked'").run();
+  const branchForkPoint = revoked.source;
+  const sibling = upload(131, { refNumber: 201, replyText: "兄弟 [[ref:201]]" });
+
+  // Fork off `branchForkPoint` onto a sibling continuation so `sibling` sits strictly on a non-active branch,
+  // and let this later no-tool follow-up cite the early `first` file (already evicted from overview.references).
+  const followUser = appendUserNode(h.db, h.id, branchForkPoint, "追问早先文件");
+  const followText = "回顾 [[ref:2|ch-0.md]]，并跳过 [[ref:200]] 与 [[ref:201]]。";
+  const followNode = appendAssistantNode(h.db, h.id, followUser.id, followText);
+  commitReplyScope(h.db, h.id, followUser.id, followNode.id, followText.length, 200, 200);
+  h.syncLeaf(followNode.id);
+  expect(mainHead).toBeTruthy();
+
+  const afterNoise = await read();
+  expect(afterNoise.visibleResultCount).toBe(after.visibleResultCount);
+  expect(afterNoise.references).toEqual(after.references);
+
+  const page = async (q: string) => v.parse(ToolResultListSchema, await (await h.app.request(h.root + q)).json());
+  expect((await page("?q=ch-0.md")).items).toMatchObject([{ executionId: first, title: "ch-0.md" }]);
+  const files: string[] = [];
+  let cursor = "";
+  do {
+    const data = await page("?limit=50" + cursor);
+    files.push(...data.items.filter(item => item.kind === "workspace_file").map(item => item.executionId));
+    cursor = data.nextCursor ? "&cursor=" + data.nextCursor : "";
+  } while (cursor);
+  expect(files).toHaveLength(129);
+  expect(files.at(-1)).toBe(first);
+  expect(v.safeParse(ToolResultOverviewSchema, { ...after, references: [...after.references,
+    before.references.find(ref => ref.executionId === first)!] }).success).toBe(false);
+  h.db.prepare("UPDATE tool_results SET pinned_at_ms=1").run();
+  for (let i = 1; i < 192; i++) {
+    const { result, source } = h.stage();
+    publishResult(h.db, result, source);
+    if (i < 128) h.db.prepare("UPDATE tool_results SET pinned_at_ms=1 WHERE execution_id=?").run(result.executionId);
+    if (i === 190) expect((await read()).visibleResultCount).toBe(320);
+  }
+  const full = await read();
+  expect(full.visibleResultCount).toBe(321);
+  expect(full.pinnedCount).toBe(128);
+  expect(full.references).toHaveLength(320);
+  expect(full.references.some(r => r.executionId === first)).toBe(false);
+
+  // Even at 321 visible sources (with `first` outside the 320-item overview window),
+  // both its origin reply and a later no-tool follow-up still resolve via /bindings,
+  // while revoked-workspace and sibling-branch citations produce zero bindings.
+  const bindRes = await h.request(`${h.root}/bindings`, {
+    messages: [
+      { nodeId: firstEntry.source, refNumbers: [2] },
+      { nodeId: followNode.id, refNumbers: [2, 200, 201] },
+      { nodeId: revoked.source, refNumbers: [200] },
+      { nodeId: sibling.source, refNumbers: [201] },
+    ],
+  });
+  expect(bindRes.status).toBe(200);
+  const bound = v.parse(ToolResultBindingsSchema, await bindRes.json()).bindings;
+  expect(bound).toMatchObject([
+    {
+      nodeId: firstEntry.source,
+      offsets: ["首读 ".length],
+      source: { executionId: first, refNumber: 2, title: "ch-0.md", sourceNodeId: firstEntry.source },
+    },
+    {
+      nodeId: followNode.id,
+      offsets: ["回顾 ".length],
+      source: { executionId: first, refNumber: 2, title: "ch-0.md", sourceNodeId: firstEntry.source },
+    },
+  ]);
 });

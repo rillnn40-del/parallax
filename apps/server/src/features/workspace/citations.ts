@@ -1,3 +1,4 @@
+import { posix } from "node:path";
 import { createHash } from "node:crypto";
 import type {
   ToolResultDetail,
@@ -9,7 +10,7 @@ import { runImmediateTransaction, type SqliteDb } from "../../db/database.ts";
 import { AppError } from "../../lib/errors.ts";
 import { activeResultSources } from "../sessions/branches.ts";
 import { readContainedTextSegment } from "./paths.ts";
-import { getAuthorizedWorkspaceForSession } from "./store.ts";
+import { getAuthorizedWorkspaceForSession, snapshotSessionWorkspaces } from "./store.ts";
 
 export interface StagedWorkspaceCitation {
   readonly executionId: string;
@@ -108,6 +109,7 @@ function toSummary(row: CitationRow): ToolResultSummary {
     turnId: row.turnId,
     sourceNodeId: row.sourceNodeId,
     toolId: row.toolId,
+    title: posix.basename(row.relativePath).replace(/[\p{Cc}\p{Cf}]/gu, "").slice(0, 96) || "本地文件",
     toolDisplayName: `${row.workspaceAlias} · ${row.relativePath}`,
     serviceId: row.workspaceId,
     ...(row.refNumber !== null && row.refEnd !== null
@@ -215,14 +217,36 @@ export function invalidateEditedWorkspaceCitationsInTx(
   ).run(sessionId, nodeId, sessionId, nodeId);
 }
 
-function queryVerifiedCitations(
+function* queryVerifiedCitations(
   db: SqliteDb,
   sessionId: string,
   executionId?: string,
-): CitationRow[] {
-  const filter = executionId === undefined ? "" : " AND c.execution_id = @id";
+  options?: { readonly numbers?: readonly number[]; readonly cursor?: string },
+): Generator<CitationRow> {
+  const sources = activeResultSources(db, sessionId);
+  if (sources.size === 0) return;
+  const grants = new Map(snapshotSessionWorkspaces(db, sessionId).map(ws => [ws.workspaceId, ws.securityVersion]));
+
+  if (grants.size === 0) return;
+  const numbers = options?.numbers;
+  const cursor = options?.cursor;
+  const clauses: string[] = [];
+  if (executionId !== undefined) {
+    clauses.push("AND c.execution_id = @id");
+  } else {
+    if (cursor !== undefined) {
+      clauses.push("AND c.execution_id < @cursor");
+    }
+    if (numbers !== undefined) {
+      clauses.push("AND c.ref_number IN (SELECT value FROM json_each(@numbers))");
+    }
+  }
+  const filter = clauses.join(" ");
   const rows = db
-    .prepare<[{ session: string; id: string | null }], CitationRow>(
+    .prepare<
+      [{ session: string; id: string | null; cursor: string | null; numbers: string | null }],
+      CitationRow
+    >(
       `SELECT c.execution_id executionId, c.session_id sessionId, e.turn_id turnId,
               c.source_node_id sourceNodeId, c.workspace_id workspaceId, w.alias workspaceAlias,
               c.workspace_security_version workspaceSecurityVersion, c.relative_path relativePath,
@@ -238,12 +262,12 @@ function queryVerifiedCitations(
        WHERE c.session_id = @session AND e.status = 'succeeded' ${filter}
        ORDER BY c.execution_id DESC`,
     )
-    .all({ session: sessionId, id: executionId ?? null });
-
-  if (rows.length === 0) return [];
-  const sources = activeResultSources(db, sessionId);
-  const authorizedCache = new Map<string, boolean>();
-  const verified: CitationRow[] = [];
+    .iterate({
+      session: sessionId,
+      id: executionId ?? null,
+      cursor: cursor ?? null,
+      numbers: numbers ? JSON.stringify(numbers) : null,
+    });
 
   for (const row of rows) {
     if (!row.leaf || sources.get(row.sourceNodeId) !== row.leaf) continue;
@@ -263,32 +287,21 @@ function queryVerifiedCitations(
     });
     if (expectedDigest !== row.accessDigest) continue;
 
-    // Re-check workspace authorization & security revision (never bound to chat model ID!).
-    const cacheKey = `${row.workspaceId}:${String(row.workspaceSecurityVersion)}`;
-    let allowed = authorizedCache.get(cacheKey);
-    if (allowed === undefined) {
-      allowed = Boolean(
-        getAuthorizedWorkspaceForSession(
-          db,
-          sessionId,
-          row.workspaceId,
-          row.workspaceSecurityVersion,
-        ),
-      );
-      authorizedCache.set(cacheKey, allowed);
-    }
-    if (!allowed) continue;
+    if (grants.get(row.workspaceId) !== row.workspaceSecurityVersion) continue;
 
-    verified.push(row);
+    yield row;
   }
-  return verified;
 }
 
-export function visibleWorkspaceCitationSummaries(
+export function* visibleWorkspaceCitationSummaries(
   db: SqliteDb,
   sessionId: string,
-): ToolResultSummary[] {
-  return queryVerifiedCitations(db, sessionId).map(toSummary);
+  numbersOrOptions?: readonly number[] | { readonly numbers?: readonly number[]; readonly cursor?: string },
+): Generator<ToolResultSummary> {
+  const opts = Array.isArray(numbersOrOptions)
+    ? { numbers: numbersOrOptions }
+    : (numbersOrOptions as { readonly numbers?: readonly number[]; readonly cursor?: string } | undefined);
+  for (const row of queryVerifiedCitations(db, sessionId, undefined, opts)) yield toSummary(row);
 }
 
 function mapReadErrorToUnavailableReason(
@@ -319,7 +332,7 @@ export async function readWorkspaceCitationDetail(
   containsSecret?: (text: string) => boolean,
 ): Promise<ToolResultDetail | null> {
   const [row] = db.transaction(() =>
-    queryVerifiedCitations(db, sessionId, executionId),
+    [...queryVerifiedCitations(db, sessionId, executionId)],
   )();
   if (!row) return null;
 
@@ -366,7 +379,7 @@ export async function readWorkspaceCitationDetail(
     };
   }
   // The branch, grant or source may have changed while the file was open.
-  const [current] = db.transaction(() => queryVerifiedCitations(db, sessionId, executionId))();
+  const [current] = db.transaction(() => [...queryVerifiedCitations(db, sessionId, executionId)])();
   if (!current || current.accessDigest !== row.accessDigest) return null;
   return { ...summary, content };
 }

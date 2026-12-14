@@ -1,9 +1,10 @@
-import { ListToolResultsQuerySchema, SaveToolResultInputSchema } from "@parallax/shared";
+import { ListToolResultsQuerySchema, ResolveToolBindingsInputSchema, SaveToolResultInputSchema } from "@parallax/shared";
 import { Hono } from "hono";
 import * as v from "valibot";
 import type { SqliteDb } from "../../db/database.ts";
 import { AppError } from "../../lib/errors.ts";
 import { jsonValidator } from "../../lib/validate.ts";
+import { resolveToolBindings } from "./branch-references.ts";
 import { changeResult, getResult, listResults, resultOverview } from "./results.ts";
 
 export function createResultRoutes(
@@ -27,6 +28,8 @@ export function createResultRoutes(
       return c.json(listResults(db, c.req.param("id"), query.output), 200);
     })
     .get("/overview", c => c.json(resultOverview(db, c.req.param("id")), 200))
+    .post("/bindings", jsonValidator(ResolveToolBindingsInputSchema, { sensitive: true }),
+      c => c.json(resolveToolBindings(db, c.req.param("id"), c.req.valid("json")), 200))
     .get("/:executionId", async c => c.json(await getResult(db, c.req.param("id"), c.req.param("executionId"), containsSecret), 200))
     .on("POST", ["/:executionId/pin", "/:executionId/save"], emptyBody, c => {
       changeResult(db, c.req.param("id"), c.req.param("executionId"), "pin");

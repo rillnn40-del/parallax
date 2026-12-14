@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join, parse } from "node:path";
 import {
   SessionWorkspacesResponseSchema,
+  ToolResultBindingsSchema,
   ToolResultDetailSchema,
   ToolResultOverviewSchema,
   ValidateWorkspacePathResponseSchema,
@@ -690,6 +691,25 @@ describe("P5 · Authorized workspaces, smart read-only tools, citations, version
       spy.mockRestore();
       pending.mockRestore();
     }
+  });
+
+  it("resolves an earlier file only while authorized, including a no-tool reply", async () => {
+    const { h, ws, sess, ref } = await citedWorkspace();
+    const root = `/api/sessions/${sess.id}`;
+    h.queue.push({ reply: "见 [[ref:1|第一章]]。" });
+    await (await h.jsonReq(root + "/turns", { content: "再说一遍" })).text();
+    const nodeId = getSessionDetail(h.db, sess.id).ancestry.at(-1)!.id;
+    const resolve = async () => {
+      const res = await h.jsonReq(root + "/tool-results/bindings", { messages: [{ nodeId, refNumbers: [1] }] });
+      return v.parse(ToolResultBindingsSchema, await res.json()).bindings;
+    };
+    expect(await resolve()).toMatchObject([{ nodeId, source: {
+      sourceNodeId: ref.sourceNodeId, executionId: ref.executionId, title: "ch01.md",
+    } }]);
+    expect((await h.jsonReq(root + "/workspaces", {
+      expectedVersion: 0, changes: [{ workspaceId: ws.id, choice: "disabled" }],
+    }, "PATCH")).ok).toBe(true);
+    expect(await resolve()).toEqual([]);
   });
 
   it("rechecks authorization after an asynchronous file detail read", async () => {

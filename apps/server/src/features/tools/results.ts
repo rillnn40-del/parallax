@@ -1,5 +1,5 @@
 import {
-  ORDINARY_TOOL_RESULT_LIMIT, PINNED_TOOL_RESULT_LIMIT,
+  MAX_OVERVIEW_FILE_CITATIONS, ORDINARY_TOOL_RESULT_LIMIT, PINNED_TOOL_RESULT_LIMIT,
   type ListToolResultsQuerySchema, type ToolResultList, type ToolResultOverview, type ToolResultSummary,
 } from "@parallax/shared";
 import type * as v from "valibot";
@@ -16,6 +16,9 @@ export type { TurnResult } from "./result-visibility.ts";
 
 /** Explicit edits invalidate the original reply, not a star or an append-only Continue. */
 export function invalidateEditedResultsInTx(db: SqliteDb, sessionId: string, nodeId: string) {
+  db.prepare(`UPDATE reply_reference_scopes SET ref_end=NULL WHERE node_id IN
+    (SELECT id FROM message_nodes WHERE session_id=? AND role='assistant' AND (id=? OR parent_id=?))`)
+    .run(sessionId, nodeId, nodeId);
   db.prepare(`DELETE FROM tool_results WHERE session_id=? AND (source_node_id=? OR source_node_id IN
     (SELECT id FROM message_nodes WHERE session_id=? AND parent_id=? AND role='assistant'))`)
     .run(sessionId, nodeId, sessionId, nodeId);
@@ -51,46 +54,44 @@ function trimOrdinary(db: SqliteDb, sessionId: string, protect?: string) {
 export function publishResult(db: SqliteDb, result: TurnResult, sourceNodeId: string) {
   writeChecked(db, () => preparePublication(db, result, sourceNodeId), (conn, { digest, json }) => {
     conn.prepare(`INSERT INTO tool_results
-      (execution_id,session_id,source_node_id,server_id,access_digest,content_json,saved_at_ms,ref_number,ref_end)
-      VALUES(?,?,?,?,?,?,?,?,?)`).run(result.executionId, result.sessionId, sourceNodeId, result.serviceId,
-        digest, json, Date.now(), result.refNumber ?? null, result.refEnd ?? null);
+      (execution_id,session_id,source_node_id,server_id,access_digest,content_json,saved_at_ms,ref_number,ref_end,title)
+      VALUES(?,?,?,?,?,?,?,?,?,?)`).run(result.executionId, result.sessionId, sourceNodeId, result.serviceId,
+        digest, json, Date.now(), result.refNumber ?? null, result.refEnd ?? null, result.title ?? null);
     trimOrdinary(conn, result.sessionId);
   });
 }
 
 export function listResults(db: SqliteDb, sessionId: string, query: v.InferOutput<typeof ListToolResultsQuerySchema>): ToolResultList {
-  const serverNowMs = Date.now();
-  const { details, fileRefs } = db.transaction(() => ({
-    details: visibleResults(db, sessionId),
-    fileRefs: visibleWorkspaceCitationSummaries(db, sessionId),
-  }))();
-  const term = query.q?.toLowerCase();
-  const candidates: Array<{ readonly summary: ToolResultSummary; readonly searchableText: string }> = [];
-  for (const { content, ...summary } of details) {
-    candidates.push({
-      summary,
-      searchableText: "text" in content && typeof content.text === "string" ? content.text.toLowerCase() : "",
-    });
-  }
-  for (const summary of fileRefs) {
-    const refText = summary.fileRef
-      ? `${summary.fileRef.workspaceAlias} ${summary.fileRef.relativePath}`.toLowerCase()
-      : "";
-    candidates.push({ summary, searchableText: refText });
-  }
-  candidates.sort((a, b) =>
-    a.summary.executionId > b.summary.executionId ? -1 : a.summary.executionId < b.summary.executionId ? 1 : 0,
-  );
-  const items: ToolResultSummary[] = [];
-  let nextCursor: string | null = null;
-  for (const { summary, searchableText } of candidates) {
-    if (query.cursor && summary.executionId >= query.cursor) continue;
-    if (query.saved && String(summary.saved) !== query.saved) continue;
-    if (term && !summary.toolDisplayName.toLowerCase().includes(term) && !searchableText.includes(term)) continue;
-    if (items.length === query.limit) { nextCursor = items.at(-1)!.executionId; break; }
-    items.push(summary);
-  }
-  return { items, nextCursor, serverNowMs };
+  return db.transaction(() => {
+    const term = query.q?.toLowerCase();
+    const candidates: ToolResultSummary[] = [];
+    const accepts = (summary: ToolResultSummary, text: string) =>
+      (!query.cursor || summary.executionId < query.cursor) &&
+      (!query.saved || String(summary.saved) === query.saved) &&
+      (!term || [summary.title, summary.toolDisplayName, text].some(value => value?.toLowerCase().includes(term)));
+
+    // MCP is retention-bounded. File citations are not: merge at most one page plus a sentinel.
+    for (const { content, ...summary } of visibleResults(db, sessionId)) {
+      if (accepts(summary, "text" in content ? content.text ?? "" : "")) candidates.push(summary);
+    }
+    if (query.saved !== "true") {
+      let files = 0;
+      for (const summary of visibleWorkspaceCitationSummaries(db, sessionId, { cursor: query.cursor })) {
+        const file = summary.fileRef!;
+        if (!accepts(summary, file.workspaceAlias + " " + file.relativePath)) continue;
+        candidates.push(summary);
+        if (++files > query.limit) break;
+      }
+    }
+    candidates.sort(newestFirst);
+    const items = candidates.slice(0, query.limit);
+    const nextCursor = candidates.length > items.length ? items.at(-1)!.executionId : null;
+    return { items, nextCursor, serverNowMs: Date.now() };
+  })();
+}
+
+function newestFirst(a: ToolResultSummary, b: ToolResultSummary) {
+  return a.executionId > b.executionId ? -1 : a.executionId < b.executionId ? 1 : 0;
 }
 
 export function resultOverview(db: SqliteDb, sessionId: string): ToolResultOverview {
@@ -104,21 +105,18 @@ export function resultOverview(db: SqliteDb, sessionId: string): ToolResultOverv
       references.push(summary);
       if (summary.saved) pinnedCount++;
     }
-    const seen = new Set(references.map((item) => item.executionId));
+    const mcpIds = new Set(references.map(item => item.executionId));
+    let fileCount = 0;
     for (const ref of fileRefs) {
-      if (!seen.has(ref.executionId)) {
-        seen.add(ref.executionId);
-        references.push(ref);
-      }
+      if (mcpIds.has(ref.executionId)) continue;
+      if (++fileCount <= MAX_OVERVIEW_FILE_CITATIONS) references.push(ref);
     }
-    references.sort((a, b) =>
-      a.executionId > b.executionId ? -1 : a.executionId < b.executionId ? 1 : 0,
-    );
+    references.sort(newestFirst);
     // Every result has exactly one execution. The ledger is independent of the current path.
     const counts = db.prepare<[string], Pick<ToolResultOverview, "recordCount" | "attentionCount">>(`
       SELECT count(*) recordCount, count(*) FILTER (WHERE status IN ('pending_approval','unknown')) attentionCount
       FROM tool_executions WHERE session_id=?`).get(sessionId)!;
-    return { sessionId, ...counts, visibleResultCount: references.length, pinnedCount, references, serverNowMs: Date.now() };
+    return { sessionId, ...counts, visibleResultCount: mcpIds.size + fileCount, pinnedCount, references, serverNowMs: Date.now() };
   })();
 }
 

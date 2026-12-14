@@ -272,7 +272,7 @@ it("reads a pre-simplification binding from the immutable execution even after p
   const body = h.db.prepare("SELECT content_json FROM tool_results").pluck().get();
   const digest = hash([h.id, h.row.executionId, h.row.turnId, h.serverId, source, oldPermission, body]);
   h.db.prepare("UPDATE tool_executions SET grant_version=?").run(`char_legacy:4:2:5:6:${oldExchange}`);
-  h.db.prepare("UPDATE tool_results SET access_digest=?,ref_number=NULL,ref_end=NULL").run(digest);
+  h.db.prepare("UPDATE tool_results SET access_digest=?,ref_number=NULL,ref_end=NULL,title=NULL").run(digest);
   h.bind("another-model");
   expect((await h.patch(1, { changes: [{ toolId: h.def.toolId, choice: "disabled" }] })).ok).toBe(true);
   expect(await (await h.get()).json()).toMatchObject({ content: { text: output } });
@@ -323,6 +323,7 @@ it("paginates pinned and ordinary results together, without reading other branch
   const h = await play();
   await h.save();
   h.requests.length = 0;
+  h.state.batch = [{ q: "other" }];
   h.state.result = { content: [{ type: "text", text: "second" }] };
   await h.send();
   const first = v.parse(ToolResultListSchema, await (await h.get(`${h.url}?limit=1`)).json());

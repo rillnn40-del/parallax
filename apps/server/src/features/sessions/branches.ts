@@ -84,14 +84,18 @@ export function confirmBranchInTx(db: SqliteDb, id: string, leaf: string | null,
 
 /** Only a complete active path is evidence of ownership. UNION terminates even on a corrupt cycle.
  * A result belongs to one assistant reply, not to every Swipe under its user parent. */
-export function activeResultSources(db: SqliteDb, sessionId: string) {
-  const path = db.prepare<[string, string], { id: string; parent: string | null; role: string }>(`
+export const ACTIVE_PATH_CTE = `
     WITH RECURSIVE path(id,parent,role) AS (
       SELECT n.id,n.parent_id,n.role FROM sessions s JOIN message_nodes n ON n.id=s.active_leaf_id
         AND n.session_id=s.id WHERE s.id=?
       UNION
       SELECT n.id,n.parent_id,n.role FROM message_nodes n JOIN path p ON n.id=p.parent WHERE n.session_id=?
-    ) SELECT id,parent,role FROM path`).all(sessionId, sessionId);
+    )`;
+
+export function activeResultSources(db: SqliteDb, sessionId: string) {
+  const path = db.prepare<[string, string], { id: string; parent: string | null; role: string }>(
+    `${ACTIVE_PATH_CTE} SELECT id,parent,role FROM path`,
+  ).all(sessionId, sessionId);
   const replies = new Map<string, string>();
   if (!path.some(node => node.parent === null)) return replies;
   const users = new Set(path.filter(n => n.role === "user").map(n => n.id));

@@ -43,9 +43,11 @@ export const SaveToolResultInputSchema = v.strictObject({});
 export const ToolResultSummarySchema = v.strictObject({
   executionId: v.string(), sessionId: v.string(), turnId: v.string(), sourceNodeId: v.string(),
   toolId: v.string(), toolDisplayName: v.string(), serviceId: v.string(),
+  // Human-readable title is independent of the authoritative tool and service identity.
+  title: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(96), v.regex(/^[^\p{Cc}\p{Cf}]+$/u))),
   // Present only together, on a source actually projected to this reply.
   // refEnd is the original UTF-16 length, excluding any later continuations.
-  refNumber: v.optional(v.pipe(number, v.minValue(1), v.maxValue(WORKSPACE_LIMITS.maxReplyRefs))),
+  refNumber: v.optional(v.pipe(number, v.minValue(1))),
   refEnd: v.optional(v.pipe(number, v.minValue(0))),
   kind: v.picklist(["text", "json", "dice", "unavailable", "workspace_file"]),
   fileRef: v.optional(WorkspaceFileRefSchema),
@@ -70,7 +72,7 @@ export const ToolResultListSchema = v.strictObject({
 });
 export const ORDINARY_TOOL_RESULT_LIMIT = 64;
 export const PINNED_TOOL_RESULT_LIMIT = 128;
-const MAX_OVERVIEW_FILE_CITATIONS = 128;
+export const MAX_OVERVIEW_FILE_CITATIONS = 128;
 const count = v.pipe(number, v.minValue(0));
 export const ToolResultOverviewSchema = v.pipe(v.strictObject({
   sessionId: v.string(), serverNowMs: number,
@@ -85,7 +87,9 @@ export const ToolResultOverviewSchema = v.pipe(v.strictObject({
     references.filter(ref => ref.refNumber !== undefined).length &&
   references.every(ref => ref.sessionId === sessionId && ref.kind !== "unavailable" && ref.expiresAtMs === null) &&
   new Set(references.map(ref => ref.executionId)).size === references.length &&
-  visibleResultCount === references.length && visibleResultCount + attentionCount <= recordCount &&
+  references.filter(ref => ref.kind === "workspace_file").length ===
+    Math.min(MAX_OVERVIEW_FILE_CITATIONS, visibleResultCount - references.filter(ref => ref.kind !== "workspace_file").length) &&
+  visibleResultCount + attentionCount <= recordCount &&
   pinnedCount === references.filter(ref => ref.saved).length && pinnedCount <= PINNED_TOOL_RESULT_LIMIT &&
   references.filter(ref => ref.kind !== "workspace_file" && !ref.saved).length <= ORDINARY_TOOL_RESULT_LIMIT,
 ));
@@ -93,3 +97,36 @@ export type ToolResultOverview = v.InferOutput<typeof ToolResultOverviewSchema>;
 export type ToolResultSummary = v.InferOutput<typeof ToolResultSummarySchema>;
 export type ToolResultDetail = v.InferOutput<typeof ToolResultDetailSchema>;
 export type ToolResultList = v.InferOutput<typeof ToolResultListSchema>;
+
+export const MAX_BINDING_MESSAGES = 32;
+export const MAX_BINDING_PAIRS = 128;
+const nodeId = v.pipe(v.string(), v.minLength(1), v.maxLength(128));
+const positiveRef = v.pipe(number, v.minValue(1));
+export const ResolveToolBindingsInputSchema = v.strictObject({
+  messages: v.pipe(v.array(v.strictObject({
+    nodeId,
+    refNumbers: v.pipe(v.array(positiveRef), v.minLength(1), v.maxLength(MAX_BINDING_PAIRS),
+      v.check(ids => new Set(ids).size === ids.length)),
+  })), v.minLength(1), v.maxLength(MAX_BINDING_MESSAGES),
+    v.check(items => new Set(items.map(item => item.nodeId)).size === items.length &&
+      items.reduce((sum, item) => sum + item.refNumbers.length, 0) <= MAX_BINDING_PAIRS)),
+});
+export type ResolveToolBindingsInput = v.InferOutput<typeof ResolveToolBindingsInputSchema>;
+
+export const ToolResultBindingsSchema = v.pipe(v.strictObject({
+  sessionId: v.string(),
+  serverNowMs: number,
+  bindings: v.pipe(v.array(v.strictObject({
+    nodeId,
+    // UTF-16 offsets in the citing reply, never in the source reply or expanded markup.
+    refEnd: count,
+    offsets: v.pipe(v.array(count), v.minLength(1)),
+    source: ToolResultSummarySchema,
+  })), v.maxLength(MAX_BINDING_PAIRS)),
+}), v.check(({ sessionId, bindings }) =>
+  new Set(bindings.map(b => JSON.stringify([b.nodeId, b.source.refNumber]))).size === bindings.length &&
+  bindings.every(({ source, offsets, refEnd }) => source.sessionId === sessionId &&
+    validReference(source) && source.refNumber !== undefined && source.expiresAtMs === null &&
+    offsets.every((offset, i) => offset < refEnd && (!i || offset > offsets[i - 1]!))),
+));
+export type ToolResultBindings = v.InferOutput<typeof ToolResultBindingsSchema>;

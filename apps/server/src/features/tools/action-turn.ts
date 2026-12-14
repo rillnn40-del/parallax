@@ -10,6 +10,9 @@ import {
   captureWorkspaceTurn,
   createWorkspaceActionTools,
 } from "../workspace/tools.ts";
+import { branchReferenceBase, commitReplyScope } from "./branch-references.ts";
+import { boundProviderSecretMatcher } from "../providers/service.ts";
+import { resultTitle } from "./result-title.ts";
 import { CLOCK_ID } from "./catalog.ts";
 import { clockAction } from "./clock-action.ts";
 import { suppressed, ModelResults } from "./action-projection.ts";
@@ -24,8 +27,8 @@ export interface ActionSource {
   publish: (result: TurnResult, sourceNodeId: string) => void;
   snapshot: (id: string) => ActionGrant[];
   mcp: Pick<McpConnections, "capture">;
+  db: SqliteDb;
   workspace?: {
-    db: SqliteDb;
     publishCitation: (staged: StagedWorkspaceCitation, sourceNodeId: string) => void;
   };
 }
@@ -51,9 +54,12 @@ export function captureActions(source: ActionSource, sessionId: string, leaf: st
     external.push({ turn, capture });
   }
   const workspaceCapture = source.workspace
-    ? captureWorkspaceTurn(source.workspace.db, sessionId, leaf)
+    ? captureWorkspaceTurn(source.db, sessionId, leaf)
     : null;
-  if (!clock && !external.length && !workspaceCapture) return undefined;
+  const base = branchReferenceBase(source.db, sessionId, leaf);
+  const hasActions = Boolean(clock || external.length || workspaceCapture);
+  if (!hasActions && !base) return undefined;
+  const results = new ModelResults(base);
   const pending: TurnResult[] = [];
   const pendingCitations: StagedWorkspaceCitation[] = [];
   const diagnostics = new Set<string>();
@@ -69,11 +75,11 @@ export function captureActions(source: ActionSource, sessionId: string, leaf: st
     if (clock) clock.grant = { ...clock.grant, branchConfirmationRequired: false };
   };
   const prepare = (context: Context) => {
-    const results = new ModelResults();
+    if (!hasActions) return undefined;
     const workspaceTools =
       workspaceCapture && source.workspace
         ? createWorkspaceActionTools({
-            db: source.workspace.db,
+            db: source.db,
             capture: workspaceCapture,
             turnId,
             destination: initial,
@@ -89,7 +95,7 @@ export function captureActions(source: ActionSource, sessionId: string, leaf: st
       clock: clock && clockAction(clock, context),
       mcp: external.filter(({ turn, capture }) => !capture.signal.aborted && turn.executions.authorized(turn.grant))
         .map(({ turn, capture }) => mcpAction(turn, context, capture, results, chat, {
-          reject, claimed, stage: result => pending.push(result), stop: () => { stopped = true; },
+          blocked: boundProviderSecretMatcher(source.db), reject, claimed, stage: result => pending.push(result), stop: () => { stopped = true; },
         })),
       workspace: workspaceTools,
       externalClosed: () => rejected >= 2 || stopped,
@@ -98,6 +104,9 @@ export function captureActions(source: ActionSource, sessionId: string, leaf: st
     };
   };
   const publish = (sourceNodeId: string, originalLength: number) => {
+    // Also seal a no-tool follow-up; partial, aborted, Swipe and Continue paths never publish.
+    try { commitReplyScope(source.db, sessionId, leaf, sourceNodeId, originalLength, base, results.lastNumber); }
+    catch { return "TOOL_RESULT_WRITE_FAILED" as const; }
     let failed = false;
     for (const result of pending.splice(0)) {
       if (result.refNumber !== undefined) result.refEnd = originalLength;
@@ -115,6 +124,7 @@ export function captureActions(source: ActionSource, sessionId: string, leaf: st
 
 function mcpAction(turn: ActionTurn, context: Context, capture: Capture,
   results: ModelResults, chat: ResolvedChatProvider, hooks: {
+    blocked: (text: string) => boolean;
     reject: (message: string) => never; claimed: () => void; stage: (result: TurnResult) => void; stop: () => void;
   }): AgentTool<any> {
   const { executions, destination } = turn;
@@ -155,6 +165,7 @@ function mcpAction(turn: ActionTurn, context: Context, capture: Capture,
         const staged: TurnResult = {
           sessionId: row.sessionId, turnId: row.turnId, executionId: row.executionId, serviceId: def.serviceId,
           access: turn.grant.resultAccess, content: display,
+          title: resultTitle(display, def.displayName, args, text => capture.blocked(text) || hooks.blocked(text)),
         };
         hooks.stage(staged);
         if (forwarded) results.register(details, staged, forwarded, () =>

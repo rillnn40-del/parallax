@@ -599,12 +599,12 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
   const turnRunner = new TurnRunner({
     store: runtimeStore,
     actions: {
+      db,
       executions,
       mcp,
       snapshot: (id) => snapshotActions(db, id, () => mcp.definitions()),
       publish: (result, sourceNodeId) => publishResult(db, result, sourceNodeId),
       workspace: {
-        db,
         publishCitation: (staged, sourceNodeId) =>
           publishWorkspaceCitation(db, staged, sourceNodeId),
       },
