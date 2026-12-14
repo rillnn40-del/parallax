@@ -45,6 +45,8 @@ export const queryKeys = {
     ["tools", "results", sessionId] as const,
   sessionToolResultOverview: (sessionId: string | null) =>
     ["tools", "results", sessionId, "overview"] as const,
+  sessionToolResultBindings: (sessionId: string | null, fingerprint: string) =>
+    ["tools", "results", sessionId, "bindings", fingerprint] as const,
   sessionToolResultsList: (
     sessionId: string | null,
     q: string,

@@ -32,6 +32,7 @@ import {
 import { memo, useMemo, useState } from "react";
 import { resolveToolDisplay } from "../tools/toolPresentation.ts";
 import { ReplyFooter, type ReplySources } from "./ReplyReferences.tsx";
+import type { ToolResultBinding } from "./replyReferenceUtils.ts";
 import { ActionTooltip } from "../shared/ActionTooltip.tsx";
 import { useAppToast } from "../shared/AppToastProvider.tsx";
 import {
@@ -92,6 +93,7 @@ export interface TurnRowProps {
   readonly onEditMemory?: (memoryId: string) => void;
   readonly toolCatalog?: readonly CatalogTool[];
   readonly nodeToolResults?: readonly ToolResultSummary[];
+  readonly nodeToolBindings?: readonly ToolResultBinding[];
   readonly onOpenToolResult?: (summary: ToolResultSummary) => void;
   readonly disableNameMacros?: boolean;
   readonly disableGreetingSwitch?: boolean;
@@ -99,6 +101,7 @@ export interface TurnRowProps {
 }
 
 const EPISTEMIC_LABELS = MEMORY_EPISTEMIC_LABELS;
+const EMPTY_NODE_TOOL_RESULTS: readonly ToolResultSummary[] = [];
 
 function countLookupCapsuleItems(
   items: readonly RetrievedTraceItem[],
@@ -498,6 +501,7 @@ export const TurnRow = memo(function TurnRow({
   onEditMemory,
   toolCatalog,
   nodeToolResults,
+  nodeToolBindings,
   onOpenToolResult,
   disableNameMacros = false,
   disableGreetingSwitch = false,
@@ -527,9 +531,23 @@ export const TurnRow = memo(function TurnRow({
     [characterName, disableNameMacros, personaName, rawContent],
   );
 
-  const sources: ReplySources | undefined = isAssistant && nodeToolResults?.length && onOpenToolResult
-    ? { node, results: nodeToolResults, open: onOpenToolResult, characterName, personaName, disableNameMacros }
-    : undefined;
+  const hasInlineMarker = isAssistant && node.content.includes("[[ref:");
+  const sources: ReplySources | undefined =
+    isAssistant &&
+    onOpenToolResult &&
+    (Boolean(nodeToolResults?.length) ||
+      Boolean(nodeToolBindings?.length) ||
+      hasInlineMarker)
+      ? {
+          node,
+          results: nodeToolResults ?? EMPTY_NODE_TOOL_RESULTS,
+          bindings: nodeToolBindings,
+          open: onOpenToolResult,
+          characterName,
+          personaName,
+          disableNameMacros,
+        }
+      : undefined;
 
   const combinedThinking = useMemo(() => {
     const base = node.metadata.thinking ?? "";

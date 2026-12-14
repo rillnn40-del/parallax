@@ -1,14 +1,29 @@
-import { expandNameMacros, WORKSPACE_LIMITS, type MessageNodeDto, type ToolResultSummary } from "@parallax/shared";
+import {
+  expandNameMacros,
+  type MessageNodeDto,
+  type ToolResultSummary,
+} from "@parallax/shared";
 import type { ReactNode } from "react";
 import type { Components } from "react-markdown";
 import { ActionTooltip } from "../shared/ActionTooltip.tsx";
 import { formatCleanToolTitle } from "../tools/toolPresentation.ts";
 import { ResultKindIcon } from "../workbench/ResultKindIcon.tsx";
-import { TOOL_RESULT_KIND_LABELS, formatResultShortStatus } from "../workbench/resultPresentation.ts";
+import {
+  TOOL_RESULT_KIND_LABELS,
+  formatResultDisplayTitle,
+  formatResultShortStatus,
+} from "../workbench/resultPresentation.ts";
+import {
+  INLINE_REF_MARKER_RE,
+  type ToolResultBinding,
+  isEscapedAt,
+  sanitizeRefAnchor,
+} from "./replyReferenceUtils.ts";
 
 export interface ReplySources {
   readonly node: MessageNodeDto;
   readonly results: readonly ToolResultSummary[];
+  readonly bindings?: readonly ToolResultBinding[];
   readonly open: (summary: ToolResultSummary) => void;
   readonly characterName: string;
   readonly personaName: string;
@@ -18,16 +33,30 @@ export interface ReplySources {
 function visible({ node, results }: ReplySources) {
   const unique = new Map<string, ToolResultSummary>();
   for (const result of results) {
-    if (node.role !== "assistant" || result.sessionId !== node.sessionId ||
-        result.sourceNodeId !== node.id || result.kind === "unavailable") continue;
+    if (
+      node.role !== "assistant" ||
+      result.sessionId !== node.sessionId ||
+      result.sourceNodeId !== node.id ||
+      result.kind === "unavailable"
+    ) {
+      continue;
+    }
     unique.set(result.executionId, result);
   }
   return [...unique.values()];
 }
 
-export function ReplyFooter({ sources, used }: { sources: ReplySources; used?: ReadonlySet<string> }) {
+export function ReplyFooter({
+  sources,
+  used,
+}: {
+  sources: ReplySources;
+  used?: ReadonlySet<string>;
+}) {
   const { node, open: onOpenToolResult } = sources;
-  const nodeToolResults = visible(sources).filter(item => !used?.has(item.executionId));
+  const nodeToolResults = visible(sources).filter(
+    (item) => !used?.has(item.executionId),
+  );
   if (!nodeToolResults.length) return null;
   return (
     <div
@@ -36,52 +65,85 @@ export function ReplyFooter({ sources, used }: { sources: ReplySources; used?: R
       className="mt-2.5 flex flex-col items-start gap-1"
     >
       {nodeToolResults.map((result) => (
-          <button
-            key={result.executionId}
-            type="button"
-            data-testid={`turn-tool-result-ref-${result.executionId}`}
-            onClick={() => onOpenToolResult(result)}
-            className="group/ref -mx-1.5 inline-flex max-w-full items-center gap-1.5 rounded-[var(--oa-r-in)] px-1.5 py-0.5 text-left text-oa-meta text-[var(--oa-gold)] transition-[background-color,color] duration-[120ms] hover:bg-[var(--oa-gold-soft)]"
-          >
-            <ResultKindIcon kind={result.kind} />
-            <span className="truncate font-medium group-hover/ref:underline group-hover/ref:decoration-[var(--oa-gold-line)] group-hover/ref:underline-offset-4">
-              {formatCleanToolTitle(result.toolDisplayName)}
-            </span>
-            <span className="shrink-0 text-oa-micro text-[var(--oa-gold-dim)]">
-              · {TOOL_RESULT_KIND_LABELS[result.kind]} ·{" "}
-              {formatResultShortStatus(result)}
-            </span>
-          </button>
+        <button
+          key={result.executionId}
+          type="button"
+          data-testid={`turn-tool-result-ref-${result.executionId}`}
+          onClick={() => onOpenToolResult(result)}
+          className="group/ref -mx-1.5 inline-flex max-w-full items-center gap-1.5 rounded-[var(--oa-r-in)] px-1.5 py-0.5 text-left text-oa-meta text-[var(--oa-gold)] transition-[background-color,color] duration-[120ms] hover:bg-[var(--oa-gold-soft)]"
+        >
+          <ResultKindIcon kind={result.kind} />
+          <span className="truncate font-medium group-hover/ref:underline group-hover/ref:decoration-[var(--oa-gold-line)] group-hover/ref:underline-offset-4">
+            {formatResultDisplayTitle(result)}
+          </span>
+          <span className="shrink-0 text-oa-micro text-[var(--oa-gold-dim)]">
+            · {TOOL_RESULT_KIND_LABELS[result.kind]} ·{" "}
+            {formatResultShortStatus(result)}
+          </span>
+        </button>
       ))}
     </div>
   );
 }
 
-const marker = /\[\[ref:([1-9]\d*)\]\]/g;
+interface ExpandedMarkerOffsets {
+  readonly bound: ReadonlyMap<number, ToolResultSummary>;
+  readonly literal: ReadonlySet<number>;
+}
 
-// Match literal tokens in the committed prefix, not tokens introduced by name
-// expansion, a continuation, or a later streaming partial. Offsets are UTF-16.
-function eligibleOffsets(sources: ReplySources) {
-  const { node, characterName, personaName, disableNameMacros } = sources;
-  const bindings = new Map<number, ToolResultSummary | null>();
-  for (const item of visible(sources)) {
-    const { refNumber, refEnd } = item;
-    if (!refNumber || !Number.isSafeInteger(refNumber) || refNumber < 1 || refNumber > WORKSPACE_LIMITS.maxReplyRefs ||
-        refEnd === undefined || !Number.isSafeInteger(refEnd) || refEnd > node.content.length) continue;
-    bindings.set(refNumber, bindings.has(refNumber) ? null : item);
+// Align authoritative server UTF-16 offsets (computed on stored raw node.content
+// before name macro expansion and before any streaming continuation) to offsets
+// inside the expanded Markdown string.
+function eligibleExpandedOffsets(sources: ReplySources): ExpandedMarkerOffsets {
+  const { node, bindings, characterName, personaName, disableNameMacros } =
+    sources;
+  const bound = new Map<number, ToolResultSummary>();
+  const literal = new Set<number>();
+  if (node.role !== "assistant" || !node.content.includes("[[ref:")) {
+    return { bound, literal };
   }
-  const offsets = new Map<number, ToolResultSummary>();
+
+  const serverByRawOffset = new Map<number, ToolResultSummary>();
+  for (const binding of bindings ?? []) {
+    if (
+      binding.nodeId !== node.id ||
+      binding.source.sessionId !== node.sessionId ||
+      binding.source.kind === "unavailable" ||
+      binding.refEnd > node.content.length
+    ) {
+      continue;
+    }
+    for (const rawOffset of binding.offsets) {
+      if (rawOffset >= 0 && rawOffset < binding.refEnd) {
+        serverByRawOffset.set(rawOffset, binding.source);
+      }
+    }
+  }
+
   let raw = 0;
   let expanded = 0;
-  for (const match of node.content.matchAll(marker)) {
-    const prefix = node.content.slice(raw, match.index);
-    expanded += disableNameMacros ? prefix.length : expandNameMacros(prefix, characterName, personaName).length;
-    raw = match.index + match[0].length;
-    const ref = bindings.get(Number(match[1]));
-    if (ref?.refEnd !== undefined && raw <= ref.refEnd) offsets.set(expanded, ref);
-    expanded += match[0].length;
+  for (const match of node.content.matchAll(INLINE_REF_MARKER_RE)) {
+    const index = match.index;
+    const prefix = node.content.slice(raw, index);
+    expanded += disableNameMacros
+      ? prefix.length
+      : expandNameMacros(prefix, characterName, personaName).length;
+    const token = match[0];
+    const expandedTokenLen = disableNameMacros
+      ? token.length
+      : expandNameMacros(token, characterName, personaName).length;
+    raw = index + token.length;
+    if (!isEscapedAt(node.content, index)) {
+      literal.add(expanded);
+      const source = serverByRawOffset.get(index);
+      if (source && source.refNumber === Number(match[1])) {
+        bound.set(expanded, source);
+      }
+    }
+    expanded += expandedTokenLen;
   }
-  return offsets;
+
+  return { bound, literal };
 }
 
 interface MarkdownNode {
@@ -92,26 +154,67 @@ interface MarkdownNode {
   position?: { start: { offset?: number }; end: { offset?: number } };
 }
 
+type TextMarkerHit =
+  | { readonly kind: "bound"; readonly source: ToolResultSummary }
+  | { readonly kind: "degrade" };
+
 // Entities and escape sequences can shorten a Markdown text node. Pair only
-// literal occurrences in its source range, failing closed on ambiguous counts.
-function textBindings(text: string, raw: string, start: number, offsets: ReadonlyMap<number, ToolResultSummary>) {
-  const hits = new Map<number, ToolResultSummary>();
-  for (let number = 1; number <= WORKSPACE_LIMITS.maxReplyRefs; number++) {
-    const token = `[[ref:${number}]]`;
-    if (!text.includes(token)) continue;
-    const positions = (value: string) => {
-      const indices: number[] = [];
-      for (let i = value.indexOf(token); i >= 0; i = value.indexOf(token, i + token.length)) indices.push(i);
-      return indices;
-    };
-    const before = positions(raw);
-    const after = positions(text);
-    if (before.length !== after.length) continue;
-    before.forEach((index, i) => {
-      const ref = offsets.get(start + index);
-      if (ref?.refNumber === number) hits.set(after[i]!, ref);
+// exact literal occurrences in its source range, failing closed on ambiguity.
+function textBindings(
+  text: string,
+  raw: string,
+  start: number,
+  { bound, literal }: ExpandedMarkerOffsets,
+): Map<number, TextMarkerHit> {
+  const hits = new Map<number, TextMarkerHit>();
+  const rawTokens = new Map<string, number[]>();
+  for (const match of raw.matchAll(INLINE_REF_MARKER_RE)) {
+    if (isEscapedAt(raw, match.index)) {
+      continue;
+    }
+    const token = match[0];
+    const list = rawTokens.get(token);
+    if (list) {
+      list.push(match.index);
+    } else {
+      rawTokens.set(token, [match.index]);
+    }
+  }
+
+  const textTokens = new Map<
+    string,
+    { indices: number[]; hasAnchor: boolean }
+  >();
+  for (const match of text.matchAll(INLINE_REF_MARKER_RE)) {
+    const token = match[0];
+    const entry = textTokens.get(token);
+    if (entry) {
+      entry.indices.push(match.index);
+    } else {
+      textTokens.set(token, {
+        indices: [match.index],
+        hasAnchor: match[2] !== undefined,
+      });
+    }
+  }
+
+  for (const [token, { indices: after, hasAnchor }] of textTokens) {
+    const before = rawTokens.get(token);
+    if (!before || before.length !== after.length) {
+      continue;
+    }
+    before.forEach((rawIndex, i) => {
+      const expandedPos = start + rawIndex;
+      const textPos = after[i]!;
+      const source = bound.get(expandedPos);
+      if (source) {
+        hits.set(textPos, { kind: "bound", source });
+      } else if (hasAnchor && literal.has(expandedPos)) {
+        hits.set(textPos, { kind: "degrade" });
+      }
     });
   }
+
   return hits;
 }
 
@@ -125,21 +228,27 @@ function formatInlineSourceLabel(source: ToolResultSummary): string {
       ? fileName
       : `${fileName}:${String(ref.startLine)}-${String(ref.endLine)}`;
   }
-  return formatCleanToolTitle(source.toolDisplayName);
+  return formatResultDisplayTitle(source);
 }
 
-function inlineSource(source: ToolResultSummary, open: ReplySources["open"], key: number) {
-  const cleanTitle = formatCleanToolTitle(source.toolDisplayName);
-  const shortLabel = formatInlineSourceLabel(source);
+function inlineSource(
+  source: ToolResultSummary,
+  rawAnchor: string | undefined,
+  open: ReplySources["open"],
+  key: number,
+) {
+  const cleanToolName = formatCleanToolTitle(source.toolDisplayName);
+  const anchorLabel = rawAnchor ? sanitizeRefAnchor(rawAnchor) : "";
+  const shortLabel = anchorLabel || formatInlineSourceLabel(source);
   const tooltipText =
     source.kind === "workspace_file" && source.fileRef
       ? `${source.fileRef.workspaceAlias} · ${source.fileRef.relativePath}（第 ${String(source.fileRef.startLine)}–${String(source.fileRef.endLine)} 行）`
-      : cleanTitle;
+      : cleanToolName;
   return (
     <ActionTooltip
       key={key}
       tooltip={tooltipText}
-      aria-label={`查看来源 ${source.refNumber}：${tooltipText}`}
+      aria-label={`查看来源 ${String(source.refNumber)}：${tooltipText}`}
       data-testid={`reply-inline-ref-${String(source.refNumber)}`}
       onClick={() => open(source)}
       className="mx-0.5 inline-flex max-w-[16rem] items-center gap-1 rounded-[var(--oa-r-in)] border border-[var(--oa-line-soft)] bg-[var(--oa-fill-soft)] px-1.5 py-[1px] align-baseline font-sans text-oa-micro text-[var(--oa-gold)] transition-[background-color,border-color,color] duration-[120ms] hover:border-[var(--oa-gold-line)] hover:bg-[var(--oa-gold-soft)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--oa-gold)]"
@@ -158,22 +267,39 @@ type Decorate = (text: string, offset: number) => ReactNode;
 // highlight completion and workbench state changes. Entries live with the AST.
 const rendered = new WeakMap<object, ReactNode>();
 const components: Components = {
-  span: ({ node, children, className }) => node && rendered.has(node)
-    ? <>{rendered.get(node)}</> : <span className={className}>{children}</span>,
-  div: ({ node, children }) => node && rendered.has(node)
-    ? <>{rendered.get(node)}</> : <div>{children}</div>,
+  span: ({ node, children, className }) =>
+    node && rendered.has(node) ? (
+      <>{rendered.get(node)}</>
+    ) : (
+      <span className={className}>{children}</span>
+    ),
+  div: ({ node, children }) =>
+    node && rendered.has(node) ? (
+      <>{rendered.get(node)}</>
+    ) : (
+      <div>{children}</div>
+    ),
 };
 
 // Run after sanitization. Only nodes created in this pass can become controls.
 // Derive the fallback list in the same walk, without a second Markdown parse.
-export function replyReferences(sources: ReplySources, content: string,
-  formatText: (text: string, parentTag: string | undefined, decorate: Decorate) => ReactNode) {
-  const offsets = eligibleOffsets(sources);
+export function replyReferences(
+  sources: ReplySources,
+  content: string,
+  formatText: (
+    text: string,
+    parentTag: string | undefined,
+    decorate: Decorate,
+  ) => ReactNode,
+) {
+  const expandedOffsets = eligibleExpandedOffsets(sources);
   const plugin = () => (tree: MarkdownNode) => {
     const used = new Set<string>();
     function visit(parent: MarkdownNode) {
       const children = parent.children;
-      if (!children || ["a", "code", "pre"].includes(parent.tagName ?? "")) return;
+      if (!children || ["a", "code", "pre"].includes(parent.tagName ?? "")) {
+        return;
+      }
       children.forEach((child, index) => {
         if (child.type !== "text") return visit(child);
         const text = child.value;
@@ -181,28 +307,56 @@ export function replyReferences(sources: ReplySources, content: string,
         if (!text?.includes("[[ref:") || start === undefined) return;
         const end = child.position?.end.offset;
         if (end === undefined) return;
-        const hits = textBindings(text, content.slice(start, end), start, offsets);
+        const hits = textBindings(
+          text,
+          content.slice(start, end),
+          start,
+          expandedOffsets,
+        );
         if (!hits.size) return;
         const decorate: Decorate = (part, offset) => {
           const nodes: ReactNode[] = [];
           let cursor = 0;
-          for (const match of part.matchAll(marker)) {
+          for (const match of part.matchAll(INLINE_REF_MARKER_RE)) {
             const position = offset + match.index;
-            const ref = hits.get(position);
-            if (!ref) continue;
-            used.add(ref.executionId);
-            nodes.push(part.slice(cursor, match.index), inlineSource(ref, sources.open, position));
-            cursor = match.index + match[0].length;
+            const hit = hits.get(position);
+            if (!hit) continue;
+            const rawAnchor = match[2];
+            if (hit.kind === "bound") {
+              used.add(hit.source.executionId);
+              nodes.push(
+                part.slice(cursor, match.index),
+                inlineSource(hit.source, rawAnchor, sources.open, position),
+              );
+              cursor = match.index + match[0].length;
+            } else {
+              const degraded = rawAnchor ? sanitizeRefAnchor(rawAnchor) : "";
+              if (!degraded) continue;
+              nodes.push(part.slice(cursor, match.index), degraded);
+              cursor = match.index + match[0].length;
+            }
           }
           return cursor ? [...nodes, part.slice(cursor)] : part;
         };
-        const element = { type: "element", tagName: "span", properties: {}, children: [child] };
+        const element = {
+          type: "element",
+          tagName: "span",
+          properties: {},
+          children: [child],
+        };
         children[index] = element;
         rendered.set(element, formatText(text, parent.tagName, decorate));
       });
     }
-    if (offsets.size) visit(tree);
-    const footer = { type: "element", tagName: "div", properties: {}, children: [] };
+    if (expandedOffsets.bound.size || expandedOffsets.literal.size) {
+      visit(tree);
+    }
+    const footer = {
+      type: "element",
+      tagName: "div",
+      properties: {},
+      children: [],
+    };
     rendered.set(footer, <ReplyFooter sources={sources} used={used} />);
     tree.children?.push(footer);
   };

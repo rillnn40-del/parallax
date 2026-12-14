@@ -12,6 +12,7 @@ import {
   type ToolResultList,
   ToolResultListSchema,
   type ToolResultOverview,
+  ToolResultBindingsSchema,
   ToolResultOverviewSchema,
   type ToolResultSummary,
   type UserPersonaDto,
@@ -331,7 +332,7 @@ class P46WorkbenchBackend {
           id: "prov_1",
           name: "Local Faux",
           kind: "faux",
-          baseUrl: "http://127.0.0.1:3001",
+          baseUrl: "https://parallax.local",
           apiKeyMask: "••••",
           hasApiKey: true,
           defaultModel: "faux-rp",
@@ -544,7 +545,7 @@ class P46WorkbenchBackend {
           : input instanceof URL
             ? input.toString()
             : input.url;
-      const url = new URL(rawUrl, "http://127.0.0.1:3001");
+      const url = new URL(rawUrl, "https://parallax.local");
       const method = (
         init?.method ??
         (typeof input === "object" && "method" in input ? input.method : "GET")
@@ -677,6 +678,62 @@ class P46WorkbenchBackend {
         const sid = overviewMatch[1];
         this.overviewQueries.push({ sessionId: sid });
         return jsonResponse(this.buildOverview(sid));
+      }
+
+      const bindingsMatch = /^\/api\/sessions\/([^/]+)\/tool-results\/bindings$/.exec(
+        path,
+      );
+      if (bindingsMatch?.[1] && method === "POST") {
+        const sid = bindingsMatch[1];
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          messages?: Array<{ nodeId: string; refNumbers: number[] }>;
+        };
+        const detail = this.makeSessionDetail(sid);
+        const byNode = new Map(detail.ancestry.map((n) => [n.id, n]));
+        const visible = this.getBranchScopedResults(sid).filter(
+          (item) => item.kind !== "unavailable" && item.refNumber !== undefined && item.refEnd !== undefined,
+        );
+        const bindings: Array<{
+          nodeId: string;
+          refEnd: number;
+          offsets: number[];
+          source: ToolResultSummary;
+        }> = [];
+        for (const reqMsg of body.messages ?? []) {
+          const node = byNode.get(reqMsg.nodeId);
+          if (!node || node.role !== "assistant") continue;
+          const own = visible.filter((r) => r.sourceNodeId === node.id);
+          const masked = node.content
+            .replace(/~~~[\s\S]*?(?:~~~|$)/g, (m) => " ".repeat(m.length))
+            .replace(/```[\s\S]*?(?:```|$)/g, (m) => " ".repeat(m.length))
+            .replace(/`[^`\n]+`/g, (m) => " ".repeat(m.length))
+            .replace(/\[[^\]\n]+\]\([^)\n]+\)/g, (m) => " ".repeat(m.length));
+          for (const refNum of reqMsg.refNumbers) {
+            const matched = own.find((r) => r.refNumber === refNum);
+            if (!matched || matched.refEnd === undefined) continue;
+            const prefix = masked.slice(0, matched.refEnd);
+            const offsets: number[] = [];
+            const re = new RegExp(`\\[\\[ref:${String(refNum)}(?:\\|[^[\\]\\r\\n]+)?\\]\\]`, "g");
+            for (const m of prefix.matchAll(re)) {
+              offsets.push(m.index);
+            }
+            if (offsets.length > 0) {
+              bindings.push({
+                nodeId: node.id,
+                refEnd: matched.refEnd,
+                offsets,
+                source: { ...toSummary(matched), expiresAtMs: null },
+              });
+            }
+          }
+        }
+        return jsonResponse(
+          parseSchema(
+            ToolResultBindingsSchema,
+            { sessionId: sid, serverNowMs: NOW, bindings },
+            "ToolResultBindingsSchema",
+          ),
+        );
       }
 
       const resultsListMatch = /^\/api\/sessions\/([^/]+)\/tool-results$/.exec(path);

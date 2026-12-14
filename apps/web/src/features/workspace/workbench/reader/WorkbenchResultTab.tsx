@@ -44,6 +44,8 @@ import { formatCleanToolTitle } from "../../tools/toolPresentation.ts";
 import {
   TOOL_RESULT_KIND_LABELS,
   TOOL_RESULT_UNAVAILABLE_REASONS,
+  formatResultAuthoritativeMeta,
+  formatResultDisplayTitle,
 } from "../resultPresentation.ts";
 import {
   useSessionToolResultDetail,
@@ -357,12 +359,20 @@ export function WorkbenchResultTab({
     }
   }, [rawText]);
 
+  const title = detail
+    ? formatResultDisplayTitle(detail)
+    : formatCleanToolTitle(fallbackTitle);
+  const authoritativeToolMeta =
+    detail && detail.kind !== "workspace_file"
+      ? formatResultAuthoritativeMeta(detail)
+      : null;
+
   const handleConfirmDelete = useCallback(async () => {
     if (!detail) {
       return;
     }
     const outcome = await mutations.deleteResult(executionId, {
-      title: detail.toolDisplayName,
+      title: formatResultDisplayTitle(detail),
       wasPinned: detail.saved,
     });
     setConfirmDeleteOpen(false);
@@ -370,8 +380,6 @@ export function WorkbenchResultTab({
       onCloseTab(tabId);
     }
   }, [detail, executionId, mutations, onCloseTab, tabId]);
-
-  const title = formatCleanToolTitle(detail?.toolDisplayName ?? fallbackTitle);
   const retentionLabel = detail
     ? detail.kind === "unavailable"
       ? "未保留正文"
@@ -413,6 +421,17 @@ export function WorkbenchResultTab({
             {detail ? (
               <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-oa-micro text-[var(--oa-ink-3)]">
                 <span>{TOOL_RESULT_KIND_LABELS[detail.kind]}</span>
+                {authoritativeToolMeta ? (
+                  <>
+                    <span>·</span>
+                    <span
+                      data-testid="doc-result-tool-meta"
+                      className="truncate text-[var(--oa-ink-3)]"
+                    >
+                      {authoritativeToolMeta}
+                    </span>
+                  </>
+                ) : null}
                 {retentionLabel ? (
                   <>
                     <span>·</span>

@@ -82,6 +82,7 @@ import {
 import { useWorkspaceViewMemory } from "./useWorkspaceViewMemory.ts";
 import { WorkspaceSidebar } from "./WorkspaceSidebar.tsx";
 import { ChatWorkbenchPane } from "../workbench/ChatWorkbenchPane.tsx";
+import { formatResultDisplayTitle } from "../workbench/resultPresentation.ts";
 import { useWorkspaceWorkbenchCoordinator } from "../workbench/useWorkspaceWorkbenchCoordinator.ts";
 
 export type { DirtyGuardHandler } from "./useWorkspaceDirtyGuard.ts";
@@ -233,6 +234,7 @@ export function WorkspaceShell({
 
   const workbenchCoord = useWorkspaceWorkbenchCoordinator({
     resolvedSessionId,
+    activeSessionDetail: data.activeSessionDetail,
     activeView: search.view,
     railCollapsed: nav.railCollapsed,
     expandRail: nav.expandRail,
@@ -795,10 +797,11 @@ export function WorkspaceShell({
                   workbench.openRecordsTab({ filter: "all" })
                 }
                 sessionToolResults={workbenchCoord.chatReferences}
+                sessionToolBindings={workbenchCoord.chatBindingsByNodeId}
                 onOpenToolResult={(summary) =>
                   workbench.openResultTab({
                     executionId: summary.executionId,
-                    title: summary.toolDisplayName,
+                    title: formatResultDisplayTitle(summary),
                     resultKind: summary.kind,
                     sourceNodeId: summary.sourceNodeId,
                   })

@@ -1,4 +1,5 @@
 import type {
+  SessionDetailDto,
   ToolExecution,
   ToolResultOverview,
   ToolResultSummary,
@@ -12,7 +13,10 @@ import {
   useState,
 } from "react";
 import type { WorkspaceView } from "../navigation.ts";
-import { useSessionToolResultOverview } from "./useToolResults.ts";
+import {
+  useSessionToolResultBindings,
+  useSessionToolResultOverview,
+} from "./useToolResults.ts";
 import { useWorkbenchStore } from "./useWorkbenchStore.ts";
 import {
   cancelWaapiAnimation,
@@ -70,6 +74,7 @@ export interface ClosingWorkbenchSnapshot {
 
 export interface UseWorkspaceWorkbenchCoordinatorOptions {
   readonly resolvedSessionId: string | null;
+  readonly activeSessionDetail?: SessionDetailDto | null;
   readonly activeView: WorkspaceView;
   readonly railCollapsed: boolean;
   readonly expandRail: () => void;
@@ -95,6 +100,7 @@ const EMPTY_REFERENCES: readonly ToolResultSummary[] = [];
  */
 export function useWorkspaceWorkbenchCoordinator({
   resolvedSessionId,
+  activeSessionDetail,
   activeView,
   railCollapsed,
   expandRail,
@@ -105,6 +111,18 @@ export function useWorkspaceWorkbenchCoordinator({
   const overviewQuery = useSessionToolResultOverview(resolvedSessionId, {
     enabled: Boolean(resolvedSessionId),
   });
+  const matchingDetail =
+    activeSessionDetail && activeSessionDetail.session.id === resolvedSessionId
+      ? activeSessionDetail
+      : null;
+  const bindingsQuery = useSessionToolResultBindings(
+    resolvedSessionId,
+    matchingDetail?.ancestry,
+    {
+      enabled: Boolean(resolvedSessionId) && activeView === "chat",
+      activeLeafId: matchingDetail?.session.activeLeafId ?? null,
+    },
+  );
 
   const [viewportMode, setViewportMode] = useState<WorkspaceViewportMode>(() =>
     readViewportMode(),
@@ -448,6 +466,7 @@ export function useWorkspaceWorkbenchCoordinator({
     mainRef,
     overview,
     chatReferences,
+    chatBindingsByNodeId: bindingsQuery.bindingsByNodeId,
     workbenchVisible,
     isNarrowViewport,
     effectiveRailCollapsed,

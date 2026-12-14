@@ -1,10 +1,14 @@
 import {
+  type MessageNodeDto,
   ORDINARY_TOOL_RESULT_LIMIT,
   PINNED_TOOL_RESULT_LIMIT,
+  type ToolResultBindings,
+  ToolResultBindingsSchema,
   type ToolResultDetail,
   ToolResultDetailSchema,
   type ToolResultList,
   type ToolResultOverview,
+  ToolResultOverviewSchema,
   type ToolResultSummary,
 } from "@parallax/shared";
 import {
@@ -25,8 +29,15 @@ import {
   fetchSessionToolResultOverview,
   fetchSessionToolResults,
   pinSessionToolResult,
+  resolveSessionToolResultBindings,
   unpinSessionToolResult,
 } from "../../../lib/api.ts";
+import {
+  type ToolResultBinding,
+  chunkBindingRequests,
+  extractBindingRequests,
+  indexBindingsByNodeId,
+} from "../chat/replyReferenceUtils.ts";
 import { queryKeys } from "../../../lib/queryKeys.ts";
 import { useAppToast } from "../shared/AppToastProvider.tsx";
 
@@ -157,31 +168,7 @@ export function formatToolResultError(
   };
 }
 
-function isValidToolResultOverview(
-  sessionId: string,
-  data: ToolResultOverview | undefined,
-): data is ToolResultOverview {
-  if (!data || typeof data !== "object") {
-    return false;
-  }
-  if (
-    data.sessionId !== sessionId ||
-    typeof data.recordCount !== "number" ||
-    typeof data.attentionCount !== "number" ||
-    typeof data.visibleResultCount !== "number" ||
-    typeof data.pinnedCount !== "number" ||
-    !Array.isArray(data.references)
-  ) {
-    return false;
-  }
-  return data.references.every(
-    (item) =>
-      Boolean(item) &&
-      typeof item.executionId === "string" &&
-      item.sessionId === sessionId &&
-      item.kind !== "unavailable",
-  );
-}
+
 
 function isValidResultListPage(
   sessionId: string,
@@ -225,18 +212,152 @@ export function useSessionToolResultOverview(
       if (!sessionId) {
         throw new Error("Missing session ID");
       }
-      return fetchSessionToolResultOverview(sessionId);
+      const raw = await fetchSessionToolResultOverview(sessionId);
+      const parsed = await ToolResultOverviewSchema["~standard"].validate(raw);
+      if (parsed.issues || parsed.value.sessionId !== sessionId) {
+        throw new Error("工具结果概览格式无效，请刷新后重试。");
+      }
+      return parsed.value;
     },
   });
 
   const overview =
-    sessionId && isValidToolResultOverview(sessionId, query.data)
+    sessionId && query.data && query.data.sessionId === sessionId
       ? query.data
       : null;
 
   return {
     ...query,
     overview,
+  } as const;
+}
+
+export interface UseSessionToolResultBindingsOptions {
+  readonly enabled?: boolean;
+  readonly activeLeafId?: string | null;
+}
+
+const EMPTY_BINDINGS_BY_NODE_ID: ReadonlyMap<
+  string,
+  readonly ToolResultBinding[]
+> = new Map();
+
+/**
+ * Batch-resolves authoritative inline citation bindings for committed assistant
+ * replies containing `[[ref:` along the active ancestry via
+ * `POST /api/sessions/:id/tool-results/bindings` (`<= 32` messages / `<= 128` pairs
+ * per request). Makes zero requests on pure RP sessions without markers, never
+ * depends on the bounded overview window or workbench open state, and fails
+ * closed on invalid or mismatched responses.
+ */
+export function useSessionToolResultBindings(
+  sessionId: string | null,
+  ancestry: readonly MessageNodeDto[] | undefined,
+  options?: UseSessionToolResultBindingsOptions,
+) {
+  const plan = useMemo(
+    () => extractBindingRequests(sessionId, ancestry, options?.activeLeafId),
+    [ancestry, options?.activeLeafId, sessionId],
+  );
+  const enabled =
+    Boolean(sessionId) &&
+    (options?.enabled ?? true) &&
+    plan.messages.length > 0;
+
+  const query = useQuery<ToolResultBindings>({
+    queryKey: queryKeys.sessionToolResultBindings(sessionId, plan.fingerprint),
+    enabled,
+    retry: false,
+    placeholderData: (previousData, previousQuery) => {
+      if (!previousData || !sessionId || previousData.sessionId !== sessionId) {
+        return undefined;
+      }
+      const prevKey = previousQuery?.queryKey;
+      const prevFingerprint =
+        Array.isArray(prevKey) && typeof prevKey[4] === "string"
+          ? prevKey[4]
+          : "";
+      if (!prevFingerprint || !plan.fingerprint || !ancestry?.length) {
+        return undefined;
+      }
+      const prevParts = prevFingerprint.split("|");
+      const prevLeafId = prevParts[0] ?? "";
+      // Only preserve verified bindings when strictly extending the same branch
+      // (previous active leaf remains an ancestor in the current ancestry).
+      if (!prevLeafId || !ancestry.some((node) => node.id === prevLeafId)) {
+        return undefined;
+      }
+      const currentSpecs = new Set(plan.fingerprint.split("|").slice(1));
+      const unchangedNodeIds = new Set<string>();
+      for (const spec of prevParts.slice(1)) {
+        if (currentSpecs.has(spec)) {
+          const at = spec.indexOf("@");
+          if (at > 0) {
+            unchangedNodeIds.add(spec.slice(0, at));
+          }
+        }
+      }
+      if (unchangedNodeIds.size === 0) {
+        return undefined;
+      }
+      const kept = previousData.bindings.filter((b) =>
+        unchangedNodeIds.has(b.nodeId),
+      );
+      return kept.length > 0
+        ? {
+            sessionId,
+            serverNowMs: previousData.serverNowMs,
+            bindings: kept,
+          }
+        : undefined;
+    },
+    queryFn: async () => {
+      if (!sessionId) {
+        throw new Error("Missing session ID");
+      }
+      const batches = chunkBindingRequests(plan.messages);
+      const responses = await Promise.all(
+        batches.map(async (batch) => {
+          const raw = await resolveSessionToolResultBindings(sessionId, {
+            messages: [...batch],
+          });
+          const parsed =
+            await ToolResultBindingsSchema["~standard"].validate(raw);
+          if (parsed.issues || parsed.value.sessionId !== sessionId) {
+            throw new Error("引用绑定格式无效，请刷新后重试。");
+          }
+          return parsed.value;
+        }),
+      );
+      const mergedBindings: ToolResultBinding[] = [];
+      let serverNowMs = 0;
+      for (const res of responses) {
+        serverNowMs = Math.max(serverNowMs, res.serverNowMs);
+        mergedBindings.push(...res.bindings);
+      }
+      return {
+        sessionId,
+        serverNowMs,
+        bindings: mergedBindings,
+      };
+    },
+  });
+
+  const bindingsByNodeId = useMemo(() => {
+    if (
+      !enabled ||
+      !sessionId ||
+      !query.data ||
+      query.data.sessionId !== sessionId
+    ) {
+      return EMPTY_BINDINGS_BY_NODE_ID;
+    }
+    return indexBindingsByNodeId(query.data.bindings);
+  }, [enabled, query.data, sessionId]);
+
+  return {
+    ...query,
+    bindingsByNodeId,
   } as const;
 }
 

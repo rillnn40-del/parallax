@@ -50,6 +50,8 @@ import { useSessionToolExecutions } from "../tools/useToolExecutions.ts";
 import { ResultKindIcon } from "./ResultKindIcon.tsx";
 import {
   TOOL_RESULT_KIND_LABELS,
+  formatResultAuthoritativeMeta,
+  formatResultDisplayTitle,
   formatResultShortStatus,
 } from "./resultPresentation.ts";
 import {
@@ -296,7 +298,7 @@ export function WorkbenchRecordsTab({
         executionsQuery.refetch(),
         filter !== "attention" ? resultsQuery.refetch() : Promise.resolve(),
         queryClient.invalidateQueries({
-          queryKey: queryKeys.sessionToolResultOverview(sessionId),
+          queryKey: queryKeys.sessionToolResults(sessionId),
         }),
       ]);
     } finally {
@@ -500,11 +502,12 @@ export function WorkbenchRecordsTab({
           <ul className="divide-y divide-[var(--oa-rule)]">
             {rows.map((row) => {
               const { execution, result } = row;
-              const title = formatCleanToolTitle(
-                result?.toolDisplayName ??
-                  execution?.toolDisplayName ??
-                  "工具操作",
-              );
+              const title = result
+                ? formatResultDisplayTitle(result)
+                : formatCleanToolTitle(execution?.toolDisplayName ?? "工具操作");
+              const authoritativeMeta = result
+                ? formatResultAuthoritativeMeta(result)
+                : null;
               const isExpanded = expandedIds.has(row.executionId);
               const isMutatingResult = resultMutations.busyExecutionIds.has(
                 row.executionId,
@@ -576,6 +579,15 @@ export function WorkbenchRecordsTab({
                         ) : null}
                       </div>
 
+                      {authoritativeMeta ? (
+                        <p
+                          data-testid={`record-source-meta-${row.executionId}`}
+                          className="truncate text-oa-micro text-[var(--oa-ink-4)]"
+                        >
+                          {authoritativeMeta}
+                        </p>
+                      ) : null}
+
                       {subtitle && subtitle !== "无摘要" ? (
                         <p
                           className={`line-clamp-2 break-words text-oa-micro leading-[1.55] text-[var(--oa-ink-2)] ${
@@ -633,7 +645,7 @@ export function WorkbenchRecordsTab({
                         onClick={() =>
                           onOpenResultTab({
                             executionId: result.executionId,
-                            title: result.toolDisplayName,
+                            title,
                             resultKind: result.kind,
                             sourceNodeId: result.sourceNodeId,
                           })
@@ -657,7 +669,7 @@ export function WorkbenchRecordsTab({
                             void resultMutations.unpinResult(
                               result.executionId,
                               {
-                                title: result.toolDisplayName,
+                                title,
                               },
                             );
                           }}
@@ -673,7 +685,7 @@ export function WorkbenchRecordsTab({
                           data-testid={`record-pin-result-${row.executionId}`}
                           onClick={() => {
                             void resultMutations.pinResult(result.executionId, {
-                              title: result.toolDisplayName,
+                              title,
                             });
                           }}
                           className="inline-flex h-7 items-center gap-1 rounded-[var(--oa-r-ctl)] px-2 text-oa-micro text-[var(--oa-ink-3)] transition-[background-color,color] duration-[120ms] hover:bg-[var(--oa-fill)] hover:text-[var(--oa-ink-1)] disabled:opacity-40"
@@ -889,8 +901,8 @@ export function WorkbenchRecordsTab({
         title={pendingDelete?.saved ? "删除该收藏资料正文？" : "删除该结果正文？"}
         description={
           pendingDelete?.saved
-            ? `将永久删除「${pendingDelete.toolDisplayName}」的结果正文（若仅需移出收藏请使用「取消收藏」），不影响对话消息与执行记录。`
-            : `将立即删除「${pendingDelete?.toolDisplayName ?? "该工具"}」的结果正文，不影响对话消息与执行记录。`
+            ? `将永久删除「${formatResultDisplayTitle(pendingDelete)}」的结果正文（若仅需移出收藏请使用「取消收藏」），不影响对话消息与执行记录。`
+            : `将立即删除「${pendingDelete ? formatResultDisplayTitle(pendingDelete) : "该工具"}」的结果正文，不影响对话消息与执行记录。`
         }
         confirmLabel="确认删除"
         tone="danger"
@@ -904,7 +916,7 @@ export function WorkbenchRecordsTab({
             return;
           }
           await resultMutations.deleteResult(pendingDelete.executionId, {
-            title: pendingDelete.toolDisplayName,
+            title: formatResultDisplayTitle(pendingDelete),
             wasPinned: pendingDelete.saved,
           });
           setPendingDelete(null);

@@ -72,6 +72,7 @@ import { useRestoreScroll } from "../shared/useRestoreScroll.ts";
 import { ComposerDock } from "./ComposerDock.tsx";
 import { SafeRpMarkdown } from "./SafeRpMarkdown.tsx";
 import { TurnRow } from "./TurnRow.tsx";
+import type { ToolResultBinding } from "./replyReferenceUtils.ts";
 import {
   SessionRecoveredExecutionsStrip,
   TurnExecutionList,
@@ -128,6 +129,7 @@ export interface ChatStageProps {
   readonly onToggleWorkbench?: () => void;
   readonly onOpenWorkbenchRecords?: () => void;
   readonly sessionToolResults?: readonly ToolResultSummary[];
+  readonly sessionToolBindings?: ReadonlyMap<string, readonly ToolResultBinding[]>;
   readonly onOpenToolResult?: (summary: ToolResultSummary) => void;
   readonly busyExecutionIds?: ReadonlySet<string>;
   readonly onApproveExecution?: (
@@ -216,6 +218,7 @@ export function ChatStage({
   onToggleWorkbench,
   onOpenWorkbenchRecords,
   sessionToolResults,
+  sessionToolBindings,
   onOpenToolResult,
   busyExecutionIds,
   onApproveExecution,
@@ -1628,6 +1631,7 @@ export function ChatStage({
                     onEditMemory={onEditMemory}
                     toolCatalog={toolCatalog}
                     nodeToolResults={resultsByNodeId.get(node.id)}
+                    nodeToolBindings={sessionToolBindings?.get(node.id)}
                     onOpenToolResult={onOpenToolResult}
                     disableNameMacros={isGeneral}
                     disableGreetingSwitch={isGeneral}

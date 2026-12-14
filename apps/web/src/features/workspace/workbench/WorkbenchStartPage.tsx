@@ -11,6 +11,8 @@ import { ResultKindIcon } from "./ResultKindIcon.tsx";
 import {
   TOOL_RESULT_KIND_LABELS,
   TOOL_RESULT_RETENTION_NOTICE,
+  formatResultAuthoritativeMeta,
+  formatResultDisplayTitle,
   formatResultShortStatus,
 } from "./resultPresentation.ts";
 import { useSessionToolResults } from "./useToolResults.ts";
@@ -70,6 +72,7 @@ export function WorkbenchStartPage({
   });
 
   const recordCount = overview?.recordCount ?? 0;
+  const visibleResultCount = overview?.visibleResultCount ?? 0;
   const pinnedCount = overview?.pinnedCount ?? 0;
   const effectiveAttentionCount = overview?.attentionCount ?? attentionCount;
   const recentResults = useMemo(
@@ -227,15 +230,19 @@ export function WorkbenchStartPage({
 
                   {searchQuery.items.length > 0 ? (
                     <ul className="divide-y divide-[var(--oa-rule)] rounded-[var(--oa-r-card)] bg-[var(--oa-fill-soft)]">
-                      {searchQuery.items.map((item) => (
+                      {searchQuery.items.map((item) => {
+                        const displayTitle = formatResultDisplayTitle(item);
+                        const sourceMeta = formatResultAuthoritativeMeta(item);
+                        return (
                         <li key={item.executionId}>
                           <button
                             type="button"
                             data-testid={`workbench-search-hit-${item.executionId}`}
+                            title={sourceMeta ? `${displayTitle} · ${sourceMeta}` : displayTitle}
                             onClick={() =>
                               onOpenResult({
                                 executionId: item.executionId,
-                                title: item.toolDisplayName,
+                                title: displayTitle,
                                 resultKind: item.kind,
                                 sourceNodeId: item.sourceNodeId,
                               })
@@ -246,9 +253,16 @@ export function WorkbenchStartPage({
                               <span className="text-[var(--oa-gold)]">
                                 <ResultKindIcon kind={item.kind} />
                               </span>
-                              <span className="truncate text-oa-meta text-[var(--oa-ink-1)]">
-                                {item.toolDisplayName}
-                              </span>
+                              <div className="min-w-0">
+                                <span className="block truncate text-oa-meta text-[var(--oa-ink-1)]">
+                                  {displayTitle}
+                                </span>
+                                {sourceMeta ? (
+                                  <span className="block truncate text-oa-micro text-[var(--oa-ink-4)]">
+                                    {sourceMeta}
+                                  </span>
+                                ) : null}
+                              </div>
                             </div>
                             <div className="flex shrink-0 items-center gap-1.5 text-oa-micro text-[var(--oa-ink-3)]">
                               <span
@@ -264,7 +278,8 @@ export function WorkbenchStartPage({
                             </div>
                           </button>
                         </li>
-                      ))}
+                        );
+                      })}
                     </ul>
                   ) : !searchQuery.isFetching &&
                     matchingOpenTabs.length === 0 ? (
@@ -439,7 +454,17 @@ export function WorkbenchStartPage({
                 {recentResults.length > 0 ? (
                   <section className="space-y-1">
                     <div className="flex items-center justify-between px-2 pb-0.5 text-oa-meta text-[var(--oa-ink-3)]">
-                      <span>近期可见结果</span>
+                      <span className="inline-flex items-baseline gap-1.5">
+                        <span>近期可见结果</span>
+                        {visibleResultCount > 0 ? (
+                          <span
+                            data-testid="workbench-start-visible-count"
+                            className="oa-tnum text-oa-micro text-[var(--oa-ink-4)]"
+                          >
+                            共 {String(visibleResultCount)} 份
+                          </span>
+                        ) : null}
+                      </span>
                       <button
                         type="button"
                         onClick={() => onOpenRecords("all")}
@@ -449,15 +474,19 @@ export function WorkbenchStartPage({
                       </button>
                     </div>
                     <ul className="flex flex-col gap-0.5">
-                      {recentResults.map((item) => (
+                      {recentResults.map((item) => {
+                        const displayTitle = formatResultDisplayTitle(item);
+                        const sourceMeta = formatResultAuthoritativeMeta(item);
+                        return (
                         <li key={item.executionId}>
                           <button
                             type="button"
                             data-testid={`workbench-start-recent-${item.executionId}`}
+                            title={sourceMeta ? `${displayTitle} · ${sourceMeta}` : displayTitle}
                             onClick={() =>
                               onOpenResult({
                                 executionId: item.executionId,
-                                title: item.toolDisplayName,
+                                title: displayTitle,
                                 resultKind: item.kind,
                                 sourceNodeId: item.sourceNodeId,
                               })
@@ -468,9 +497,16 @@ export function WorkbenchStartPage({
                               <span className="text-[var(--oa-gold)]">
                                 <ResultKindIcon kind={item.kind} />
                               </span>
-                              <span className="truncate text-oa-ctl text-[var(--oa-ink-2)] group-hover/item:text-[var(--oa-ink-1)]">
-                                {item.toolDisplayName}
-                              </span>
+                              <div className="min-w-0">
+                                <span className="block truncate text-oa-ctl text-[var(--oa-ink-2)] group-hover/item:text-[var(--oa-ink-1)]">
+                                  {displayTitle}
+                                </span>
+                                {sourceMeta ? (
+                                  <span className="block truncate text-oa-micro text-[var(--oa-ink-4)]">
+                                    {sourceMeta}
+                                  </span>
+                                ) : null}
+                              </div>
                             </div>
                             <div className="flex shrink-0 items-center gap-1.5 text-oa-micro text-[var(--oa-ink-3)]">
                               <span
@@ -492,7 +528,8 @@ export function WorkbenchStartPage({
                             </div>
                           </button>
                         </li>
-                      ))}
+                        );
+                      })}
                     </ul>
                   </section>
                 ) : null}

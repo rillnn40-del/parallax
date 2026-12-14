@@ -10,6 +10,7 @@ import {
   type ToolResultList,
   ToolResultListSchema,
   type ToolResultOverview,
+  ToolResultBindingsSchema,
   ToolResultOverviewSchema,
   type UserPersonaDto,
   type ValidateWorkspacePathResponse,
@@ -137,7 +138,7 @@ function makeBootstrap(sessions: BootstrapResponse["sessions"]): BootstrapRespon
         id: "prov_1",
         name: "Local Faux",
         kind: "faux",
-        baseUrl: "http://127.0.0.1:3001",
+        baseUrl: "https://parallax.local",
         apiKeyMask: "••••",
         hasApiKey: true,
         defaultModel: "faux-rp",
@@ -385,7 +386,7 @@ function createWorkspaceHarness(initial?: Partial<WorkspaceMockState>) {
           : input instanceof URL
             ? input.toString()
             : input.url,
-        "http://127.0.0.1:4321",
+        "https://parallax.local",
       );
       const path = url.pathname;
       const method = (init?.method ?? "GET").toUpperCase();
@@ -679,6 +680,38 @@ function createWorkspaceHarness(initial?: Partial<WorkspaceMockState>) {
           "ToolResultOverviewSchema",
         );
         return jsonResponse(payload);
+      }
+
+      const bindingsMatch = /^\/api\/sessions\/([^/]+)\/tool-results\/bindings$/.exec(path);
+      if (bindingsMatch?.[1] && method === "POST") {
+        const sid = decodeURIComponent(bindingsMatch[1]!);
+        const ws = isCitationVisibleForSession(sid);
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          messages?: Array<{ nodeId: string; refNumbers: number[] }>;
+        };
+        const bindings = [];
+        if (ws) {
+          const summary = buildCitationSummary(ws);
+          const replyText = "根据设定文件，林岚在细雨中推开了档案室的门 [[ref:1]]。";
+          const pos = replyText.indexOf("[[ref:1]]");
+          for (const reqMsg of body.messages ?? []) {
+            if (reqMsg.nodeId === "node_a2" && reqMsg.refNumbers.includes(1) && pos >= 0) {
+              bindings.push({
+                nodeId: "node_a2",
+                refEnd: summary.refEnd ?? replyText.length,
+                offsets: [pos],
+                source: summary,
+              });
+            }
+          }
+        }
+        return jsonResponse(
+          parseSchema(
+            ToolResultBindingsSchema,
+            { sessionId: sid, serverNowMs: NOW, bindings },
+            "ToolResultBindingsSchema",
+          ),
+        );
       }
 
       const listMatch = /^\/api\/sessions\/([^/]+)\/tool-results$/.exec(path);
@@ -1205,7 +1238,7 @@ describe("P5 Frontend · Authorized Workspaces, Session Scope & File Citation Vi
             : input instanceof URL
               ? input.toString()
               : input.url,
-          "http://127.0.0.1:4321",
+          "https://parallax.local",
         );
         if (url.pathname === "/api/sessions/sess_a" && (!init?.method || init.method === "GET")) {
           const orig = await baseFetch(input, init);
@@ -1242,6 +1275,22 @@ describe("P5 Frontend · Authorized Workspaces, Session Scope & File Citation Vi
                 serverNowMs: NOW,
               },
               "ToolResultOverviewSchema",
+            ),
+          );
+        }
+        if (url.pathname === "/api/sessions/sess_a/tool-results/bindings" && init?.method === "POST") {
+          const pos = mcpReply.indexOf("[[ref:1]]");
+          return jsonResponse(
+            parseSchema(
+              ToolResultBindingsSchema,
+              {
+                sessionId: "sess_a",
+                serverNowMs: NOW,
+                bindings: pos >= 0
+                  ? [{ nodeId: "node_a2", refEnd: mcpReply.length, offsets: [pos], source: summary }]
+                  : [],
+              },
+              "ToolResultBindingsSchema",
             ),
           );
         }

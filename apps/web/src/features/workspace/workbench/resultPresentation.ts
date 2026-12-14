@@ -5,6 +5,7 @@ import {
   type ToolResultSummary,
   type WorkspaceFileUnavailableReason,
 } from "@parallax/shared";
+import { formatCleanToolTitle } from "../tools/toolPresentation.ts";
 
 export const TOOL_RESULT_KIND_LABELS: Readonly<
   Record<ToolResultSummary["kind"], string>
@@ -82,4 +83,28 @@ export function formatResultShortStatus(
     return "仅摘要";
   }
   return item.saved ? "已收藏" : "已保留";
+}
+
+export function formatResultDisplayTitle(
+  item: Pick<ToolResultSummary, "title" | "toolDisplayName" | "kind" | "fileRef">,
+): string {
+  const semantic = item.title?.trim();
+  if (semantic && semantic.length > 0) {
+    return semantic;
+  }
+  if (item.kind === "workspace_file" && item.fileRef) {
+    return item.fileRef.relativePath.split("/").pop() || item.fileRef.relativePath;
+  }
+  return formatCleanToolTitle(item.toolDisplayName);
+}
+
+export function formatResultAuthoritativeMeta(
+  item: Pick<ToolResultSummary, "title" | "toolDisplayName" | "kind" | "fileRef">,
+): string | null {
+  if (item.kind === "workspace_file" && item.fileRef) {
+    return `${item.fileRef.workspaceAlias} · ${item.fileRef.relativePath}`;
+  }
+  const displayTitle = formatResultDisplayTitle(item);
+  const cleanTool = formatCleanToolTitle(item.toolDisplayName);
+  return cleanTool && cleanTool !== displayTitle ? cleanTool : null;
 }

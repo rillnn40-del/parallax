@@ -22,6 +22,8 @@ import type {
   ToolCatalogResponse,
   ToolExecution,
   ToolPolicyResponse,
+  ResolveToolBindingsInput,
+  ToolResultBindings,
   ToolResultDetail,
   ToolResultList,
   ToolResultOverview,
@@ -474,6 +476,20 @@ export async function fetchSessionToolResultOverview(
   const url = `/api/sessions/${encodeURIComponent(sessionId)}/tool-results/overview`;
   const res = await fetch(url, { credentials: "same-origin" });
   return readApiJson<ToolResultOverview>(res);
+}
+
+export async function resolveSessionToolResultBindings(
+  sessionId: string,
+  input: ResolveToolBindingsInput,
+): Promise<ToolResultBindings> {
+  const url = `/api/sessions/${encodeURIComponent(sessionId)}/tool-results/bindings`;
+  const res = await fetch(url, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  return readApiJson<ToolResultBindings>(res);
 }
 
 export async function fetchSessionToolResultDetail(
