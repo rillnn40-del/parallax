@@ -568,6 +568,8 @@ export function collectTier1Candidates(args: {
   readonly directorsNote?: string;
   readonly sceneBrief?: string;
   readonly staticRetrievalBlock?: string;
+  readonly staticSkillsBlock?: string;
+  readonly explicitSkillsBlock?: string;
   readonly mode: "turn" | "swipe" | "continue" | "impersonate";
   readonly charName: string;
   readonly userName: string;
@@ -665,6 +667,26 @@ export function collectTier1Candidates(args: {
       label: "档案检索目录",
       content: rawStaticRetrieval,
       isStatic: true,
+    });
+  }
+
+  const rawStaticSkills = args.staticSkillsBlock?.trim() ?? "";
+  if (rawStaticSkills.length > 0) {
+    coreCandidates.push({
+      id: "static-skills-catalog",
+      label: "可用技能目录",
+      content: rawStaticSkills,
+      isStatic: true,
+    });
+  }
+
+  const rawExplicitSkills = args.explicitSkillsBlock?.trim() ?? "";
+  if (rawExplicitSkills.length > 0) {
+    coreCandidates.push({
+      id: "explicit-skills",
+      label: "本轮指定技能",
+      content: rawExplicitSkills,
+      isStatic: false,
     });
   }
 

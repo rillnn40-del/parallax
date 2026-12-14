@@ -14,6 +14,7 @@ export const WORKSPACE_VIEWS = [
   "presets",
   "preset-edit",
   "tools",
+  "skills",
   "providers",
   "provider-edit",
 ] as const;
@@ -34,6 +35,7 @@ export type StudioNavKey =
   | "personas"
   | "presets"
   | "tools"
+  | "skills"
   | "providers";
 
 import {
@@ -194,6 +196,8 @@ export function getActiveStudioKey(view: WorkspaceView): StudioNavKey | null {
       return "presets";
     case "tools":
       return "tools";
+    case "skills":
+      return "skills";
     case "providers":
     case "provider-edit":
       return "providers";
@@ -244,6 +248,7 @@ export function getParentViewSearch(current: WorkspaceSearch): WorkspaceSearch {
         );
       }
       return buildWorkspaceSearch({ view: "chat" }, session);
+    case "skills":
     case "providers":
     case "new-chat":
     case "chat":

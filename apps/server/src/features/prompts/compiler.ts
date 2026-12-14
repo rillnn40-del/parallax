@@ -57,6 +57,8 @@ export interface PromptCompilerInput {
   readonly directorsNote?: string;
   readonly sceneBrief?: string;
   readonly staticRetrievalBlock?: string;
+  readonly staticSkillsBlock?: string;
+  readonly explicitSkillsBlock?: string;
   readonly objectiveDossier?: string;
   readonly objectiveDossierRefs?: readonly RetrievedTraceRef[];
   readonly reservedDossierTokens?: number;
@@ -146,6 +148,8 @@ export function compilePrompt(input: PromptCompilerInput): CompilePromptOutput {
     directorsNote: input.directorsNote,
     sceneBrief: profile === "rp" ? input.sceneBrief : undefined,
     staticRetrievalBlock: general ? undefined : input.staticRetrievalBlock,
+    staticSkillsBlock: input.staticSkillsBlock,
+    explicitSkillsBlock: input.explicitSkillsBlock,
     mode,
     charName,
     userName,

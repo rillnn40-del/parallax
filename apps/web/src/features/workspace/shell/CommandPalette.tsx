@@ -16,6 +16,7 @@ import {
   Plus,
   Search,
   SlidersHorizontal,
+  Sparkles,
   UserRound,
   Users,
   Wrench,
@@ -209,6 +210,15 @@ export function CommandPalette({
         searchText: "工具 能力 权限 开关 tool",
         icon: Wrench,
         target: buildWorkspaceSearch({ view: "tools" }, activeSessionId),
+      },
+      {
+        id: "mod-skills",
+        group: "工坊模块",
+        title: "技能",
+        subtitle: "内置使用指南与本地 Markdown 技能手册",
+        searchText: "技能 使用指南 skill markdown 手册",
+        icon: Sparkles,
+        target: buildWorkspaceSearch({ view: "skills" }, activeSessionId),
       },
       {
         id: "mod-workspaces",

@@ -41,6 +41,8 @@ import { usePresets } from "../presets/usePresets.ts";
 import { ProviderEditView } from "../providers/ProviderEditView.tsx";
 import { ProviderOverviewView } from "../providers/ProviderOverviewView.tsx";
 import { useProviders } from "../providers/useProviders.ts";
+import { SkillsView } from "../skills/SkillsView.tsx";
+import { useSessionSkills } from "../skills/useSkills.ts";
 import { ToolsView } from "../tools/ToolsView.tsx";
 import {
   useResolveToolApproval,
@@ -294,6 +296,19 @@ export function WorkspaceShell({
   const activeSession =
     data.displaySessionDetail?.session ?? activeSessionSummary;
   const activeSessionProfile = resolveSessionProfile(activeSession);
+  const activeSessionSkillsQuery = useSessionSkills(resolvedSessionId, {
+    enabled:
+      Boolean(resolvedSessionId) &&
+      search.view === "chat" &&
+      activeSessionProfile !== "rp",
+  });
+  const activeSessionEnabledSkills = useMemo(
+    () =>
+      (activeSessionSkillsQuery.data?.skills ?? []).filter(
+        (s) => s.effectiveEnabled,
+      ),
+    [activeSessionSkillsQuery.data?.skills],
+  );
   const isGeneralActiveSession = activeSessionProfile === "general";
 
   const activeCharacter = useMemo(() => {
@@ -769,6 +784,15 @@ export function WorkspaceShell({
                     ),
                   );
                 }}
+                activeSessionSkills={activeSessionEnabledSkills}
+                onOpenSkills={() => {
+                  requestNavigate(
+                    buildWorkspaceSearch(
+                      { view: "skills" },
+                      resolvedSessionId,
+                    ),
+                  );
+                }}
                 onOpenWorkspaces={() => {
                   requestNavigate(
                     buildWorkspaceSearch(
@@ -848,7 +872,7 @@ export function WorkspaceShell({
                       )
                     : false
                 }
-                onSendTurn={(content, directorsNote) => {
+                onSendTurn={(content, directorsNote, skillIds) => {
                   if (!resolvedSessionId) {
                     return Promise.resolve({ ok: false as const });
                   }
@@ -856,6 +880,7 @@ export function WorkspaceShell({
                     sessionId: resolvedSessionId,
                     content,
                     directorsNote,
+                    skillIds,
                   });
                 }}
                 onStopTurn={() => {
@@ -1733,6 +1758,8 @@ export function WorkspaceShell({
               }}
               onRegisterDirtyGuard={registerDirtyGuard}
             />
+          ) : search.view === "skills" ? (
+            <SkillsView />
           ) : search.view === "tools" ? (
             <ToolsView
               activeTab={activeToolsTab}

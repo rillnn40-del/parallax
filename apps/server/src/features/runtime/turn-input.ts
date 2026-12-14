@@ -50,6 +50,8 @@ export type PromptCompilerFn = (args: {
   readonly ancestry: readonly MessageNodeDto[];
   readonly directorsNote?: string;
   readonly sceneBrief?: string;
+  readonly staticSkillsBlock?: string;
+  readonly explicitSkillsBlock?: string;
   readonly mode: TurnMode;
   readonly draftHint?: string;
   readonly targetModelId?: string;

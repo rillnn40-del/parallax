@@ -1,5 +1,5 @@
 import type { AgentTool, AgentTurnContext } from "@earendil-works/pi-agent-core";
-import { MCP_LIMITS, WORKSPACE_LIMITS } from "@parallax/shared";
+import { MCP_LIMITS, SKILL_LIMITS, WORKSPACE_LIMITS } from "@parallax/shared";
 import { catalog } from "../tools/catalog.ts";
 import { createToolBudgetGuards, DEFAULT_MAX_TOOL_ROUNDS, DEFAULT_MAX_TOTAL_TOOL_CALLS, type ToolBudgetGuards } from "./tool-budget.ts";
 import { buildPersistedToolArtifacts, type CapturedToolExchange } from "./tool-history.ts";
@@ -43,13 +43,19 @@ export function createTurnTools(
   runtime: TurnRetrievalRuntime | null, additional?: readonly AgentTool<any>[], clock?: AgentTool<any>,
   mcp: readonly AgentTool<any>[] = [], externalClosed: () => boolean = () => false,
   workspace: readonly AgentTool<any>[] = [],
+  skillTool?: AgentTool<any>,
 ) {
   const knowledgeNames = new Set(runtime?.tools.map((tool) => tool.name));
   const guards = runtime ? knowledgeGuards(runtime, knowledgeNames) : null;
   const builtins = clock ? [...(runtime?.tools ?? []), clock] : runtime?.tools;
   const external = new Set(mcp.map(t => t.name));
   const workspaceNames = new Set(workspace.map(t => t.name));
-  const extraTools = [...(additional ?? []), ...mcp, ...workspace];
+  const extraTools = [
+    ...(additional ?? []),
+    ...mcp,
+    ...workspace,
+    ...(skillTool ? [skillTool] : []),
+  ];
   const declarations = composeTurnTools(builtins, extraTools.length ? extraTools : undefined);
   const declaredNames = new Set(declarations?.map((tool) => tool.name));
   const hasAdditionalTools = declaredNames.size > knowledgeNames.size;
@@ -61,17 +67,25 @@ export function createTurnTools(
   let externalCalls = 0;
   let workspaceUsed = false;
   let workspaceCalls = 0;
+  let skillCalls = 0;
   const externalFull = () => externalCalls >= MCP_LIMITS.calls || externalClosed();
   const workspaceFull = () => workspaceCalls >= WORKSPACE_LIMITS.maxCalls;
+  const skillFull = () => skillCalls >= SKILL_LIMITS.maxTurnReadCalls;
   const actionSlots = Number(!!clock)
     + (external.size ? MCP_LIMITS.calls + 1 : 0)
-    + (workspaceNames.size ? WORKSPACE_LIMITS.maxCalls : 0);
+    + (workspaceNames.size ? WORKSPACE_LIMITS.maxCalls : 0)
+    + (skillTool ? SKILL_LIMITS.maxTurnReadCalls : 0);
   const maxRounds = (guards ? DEFAULT_MAX_TOOL_ROUNDS : 0) + actionSlots;
   const maxCalls = DEFAULT_MAX_TOTAL_TOOL_CALLS + actionSlots;
   const beforeToolCall: ToolBudgetGuards["beforeToolCall"] = async (ctx, signal) => {
     if (actionSlots) {
       if (rounds >= maxRounds || ++calls > maxCalls) {
         return { block: true, reason: "本次工具调用已达上限，请直接回复。" };
+      }
+      if (skillTool && ctx.toolCall.name === skillTool.name) {
+        if (skillFull()) return { block: true, reason: "本轮技能阅读次数已达上限，请直接基于已有说明回复。" };
+        skillCalls++;
+        return undefined;
       }
       if (external.has(ctx.toolCall.name)) {
         if (externalFull()) return { block: true, reason: "本轮不再执行外部工具。" };
@@ -117,12 +131,16 @@ export function createTurnTools(
       const tools = context.tools?.filter(tool => !atLimit && !(clockUsed && clock?.name === tool.name)
         && !(externalFull() && external.has(tool.name))
         && !(workspaceFull() && workspaceNames.has(tool.name))
+        && !(skillTool && skillFull() && tool.name === skillTool.name)
         && !(stripKnowledge && knowledgeNames.has(tool.name)));
       if (tools?.length === context.tools?.length) return;
       return { context: { ...context, tools } };
     },
     resetAttempt() {
       exchanges.length = 0;
+      calls = 0;
+      rounds = 0;
+      skillCalls = 0;
       guards?.reset();
       runtime?.resetRecorded();
     },

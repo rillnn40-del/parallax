@@ -581,7 +581,7 @@ describe("P5 · Authorized workspaces, smart read-only tools, citations, version
     h.queue.push({ reply: "分叉回复" });
     await (await h.jsonReq(`/api/sessions/${forkedId}/turns`, { content: "hi" })).text();
     expect(h.requests.length).toBe(reqCountBeforeForkTurn + 1);
-    expect(h.requests.at(-1)!.tools).toBeUndefined();
+    expect(((h.requests.at(-1)!.tools as Array<{ function?: { name?: string } }> | undefined) ?? []).filter((t) => t.function?.name?.startsWith("workspace_"))).toEqual([]);
 
     // Swipe never declares workspace tools
     const reqCountBeforeSwipe = h.requests.length;

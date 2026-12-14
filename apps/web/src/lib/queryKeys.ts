@@ -68,4 +68,11 @@ export const queryKeys = {
   sessionWorkspacesRoot: () => ["workspaces", "session"] as const,
   sessionWorkspaces: (sessionId: string | null) =>
     ["workspaces", "session", sessionId] as const,
+  skillsRoot: () => ["skills"] as const,
+  skillsList: () => ["skills", "list"] as const,
+  skillDetail: (skillId: string | null, refPath = "") =>
+    ["skills", "detail", skillId, refPath] as const,
+  sessionSkillsRoot: () => ["skills", "session"] as const,
+  sessionSkills: (sessionId: string | null) =>
+    ["skills", "session", sessionId] as const,
 } as const;

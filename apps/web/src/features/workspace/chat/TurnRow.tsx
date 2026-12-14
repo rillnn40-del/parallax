@@ -47,6 +47,7 @@ import { useImeGuard } from "../shared/useImeGuard.ts";
 import { DiagnosticEmptyCard } from "./DiagnosticEmptyCard.tsx";
 import { RelativeTimestamp } from "./RelativeTimestamp.tsx";
 import { SafeRpMarkdown } from "./SafeRpMarkdown.tsx";
+import { SkillTraceCapsule } from "./SkillTraceCapsule.tsx";
 
 export interface TurnRowProps {
   readonly node: MessageNodeDto;
@@ -902,6 +903,16 @@ export const TurnRow = memo(function TurnRow({
               ) : null}
             </Collapsible.Panel>
           </Collapsible.Root>
+        ) : null}
+
+        {/* Collapsible lightweight skill reference capsule */}
+        {node.role === "assistant" &&
+        node.metadata.skillTrace &&
+        node.metadata.skillTrace.length > 0 ? (
+          <SkillTraceCapsule
+            nodeId={node.id}
+            items={node.metadata.skillTrace}
+          />
         ) : null}
 
         {/* Collapsible transparent lookup records capsule */}

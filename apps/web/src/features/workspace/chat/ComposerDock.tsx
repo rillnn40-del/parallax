@@ -1,5 +1,5 @@
-import type { AssistantProfile } from "@parallax/shared";
-import { ArrowUp, Compass, Feather, Square } from "lucide-react";
+import type { AssistantProfile, SessionSkillDto } from "@parallax/shared";
+import { ArrowUp, Compass, Feather, Sparkles, Square, X } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { ActionTooltip } from "../shared/ActionTooltip.tsx";
 import { OaKbd } from "../shared/Primitives.tsx";
@@ -75,7 +75,12 @@ export interface ComposerDockProps {
   readonly onDirectorNoteChange?: (note: string) => void;
   readonly onAssistError?: (message: string) => void;
   readonly toolsSlot?: ReactNode;
+  readonly skillsSlot?: ReactNode;
   readonly approvalModeSlot?: ReactNode;
+  readonly selectedSkills?: readonly SessionSkillDto[];
+  readonly slashSkills?: readonly SessionSkillDto[];
+  readonly onSelectSlashSkill?: (skill: SessionSkillDto) => void;
+  readonly onRemoveSelectedSkill?: (skillId: string) => void;
 }
 
 /**
@@ -98,7 +103,12 @@ export function ComposerDock({
   onDirectorNoteChange,
   onAssistError,
   toolsSlot,
+  skillsSlot,
   approvalModeSlot,
+  selectedSkills,
+  slashSkills,
+  onSelectSlashSkill,
+  onRemoveSelectedSkill,
 }: ComposerDockProps) {
   const isRp = assistantProfile === "rp";
   const isGeneral = assistantProfile === "general";
@@ -109,6 +119,7 @@ export function ComposerDock({
     sessionId ? workspaceStorage.readDirectorDraft(sessionId) : "",
   );
   const [directorOpen, setDirectorOpen] = useState(false);
+  const [slashDismissed, setSlashDismissed] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const ime = useImeGuard();
@@ -281,6 +292,25 @@ export function ComposerDock({
     }
   };
 
+  const slashQuery =
+    !slashDismissed &&
+    draft.startsWith("/") &&
+    !draft.includes("\n") &&
+    !draft.includes(" ") &&
+    (slashSkills?.length ?? 0) > 0
+      ? draft.slice(1).trim().toLowerCase()
+      : null;
+  const slashMatches =
+    slashQuery !== null
+      ? (slashSkills ?? []).filter(
+          (s) =>
+            slashQuery.length === 0 ||
+            s.name.toLowerCase().includes(slashQuery) ||
+            s.title.toLowerCase().includes(slashQuery) ||
+            s.description.toLowerCase().includes(slashQuery),
+        )
+      : [];
+  const showSlashPicker = slashQuery !== null && slashMatches.length > 0;
   const hasDirectorNote = isRp && directorNote.trim().length > 0;
   const effectiveSendDisabled = !canSend || draft.trim().length === 0;
   const effectiveSendReason = !canSend
@@ -349,6 +379,69 @@ export function ComposerDock({
             </div>
           ) : null}
 
+          {selectedSkills && selectedSkills.length > 0 ? (
+            <div
+              data-testid="composer-selected-skills"
+              className="mb-2 flex flex-wrap items-center gap-1.5"
+            >
+              {selectedSkills.map((skill) => (
+                <span
+                  key={skill.id}
+                  data-testid={`selected-skill-chip-${skill.id}`}
+                  className="inline-flex h-7 items-center gap-1.5 rounded-full border border-[var(--oa-gold-line)] bg-[var(--oa-gold-soft)] px-2.5 text-oa-micro text-[var(--oa-gold)]"
+                >
+                  <Sparkles className="size-3 shrink-0" aria-hidden="true" />
+                  <span>{skill.title}</span>
+                  {onRemoveSelectedSkill ? (
+                    <button
+                      type="button"
+                      aria-label={`移除本轮技能：${skill.title}`}
+                      data-testid={`remove-skill-chip-${skill.id}`}
+                      onClick={() => onRemoveSelectedSkill(skill.id)}
+                      className="inline-flex size-4 items-center justify-center rounded-full text-[var(--oa-gold)]/80 hover:bg-[var(--oa-gold)]/20 hover:text-[var(--oa-gold)]"
+                    >
+                      <X className="size-3" aria-hidden="true" />
+                    </button>
+                  ) : null}
+                </span>
+              ))}
+            </div>
+          ) : null}
+
+          {showSlashPicker ? (
+            <div
+              role="listbox"
+              aria-label="快捷选择本轮技能"
+              data-testid="composer-slash-skills"
+              className="mb-2 max-h-[180px] space-y-1 overflow-y-auto rounded-[var(--oa-r-ctl)] border border-[var(--oa-line)] bg-[var(--oa-rail)] p-1.5"
+            >
+              {slashMatches.slice(0, 6).map((skill) => (
+                <button
+                  key={skill.id}
+                  type="button"
+                  role="option"
+                  aria-selected={false}
+                  data-testid={`slash-skill-option-${skill.id}`}
+                  onClick={() => {
+                    onSelectSlashSkill?.(skill);
+                    updateDraft("");
+                    setSlashDismissed(false);
+                    textareaRef.current?.focus();
+                  }}
+                  className="flex w-full items-center justify-between gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-oa-meta text-[var(--oa-ink-1)] transition-colors duration-[120ms] hover:bg-[var(--oa-fill)]"
+                >
+                  <span className="inline-flex min-w-0 items-center gap-1.5">
+                    <Sparkles className="size-3.5 shrink-0 text-[var(--oa-gold)]" aria-hidden="true" />
+                    <span className="truncate font-medium">{skill.title}</span>
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-right text-oa-micro text-[var(--oa-ink-3)]">
+                    {skill.description}
+                  </span>
+                </button>
+              ))}
+            </div>
+          ) : null}
+
           <textarea
             ref={textareaRef}
             rows={1}
@@ -368,7 +461,10 @@ export function ComposerDock({
                     : `回应 ${characterName}…`
                 : (disabledReason ?? "请先连接模型端点后再开始对话")
             }
-            onChange={(e) => updateDraft(e.target.value)}
+            onChange={(e) => {
+              setSlashDismissed(false);
+              updateDraft(e.target.value);
+            }}
             {...ime.compositionProps}
             onKeyDown={(e) => {
               if (ime.isConfirmBlocked(e)) {
@@ -376,6 +472,22 @@ export function ComposerDock({
                   e.stopPropagation();
                 }
                 return;
+              }
+              if (showSlashPicker && e.key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
+                setSlashDismissed(true);
+                return;
+              }
+              if (showSlashPicker && e.key === "Enter" && !e.shiftKey) {
+                const first = slashMatches[0];
+                if (first) {
+                  e.preventDefault();
+                  onSelectSlashSkill?.(first);
+                  updateDraft("");
+                  setSlashDismissed(false);
+                  return;
+                }
               }
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
@@ -461,6 +573,7 @@ export function ComposerDock({
               </ActionTooltip>
 
               {toolsSlot}
+              {skillsSlot}
               {approvalModeSlot}
             </div>
 

@@ -24,6 +24,7 @@ import {
   Plus,
   Search,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
   UserRound,
   Users,
@@ -433,15 +434,19 @@ export function WorkspaceSidebar({
       readonly sessions: readonly SessionSummaryDto[];
     }> = [];
 
+    const generalList = groupedMap.get(GENERAL_GROUP_KEY) ?? [];
+    if (normalizedQuery.length === 0 || generalList.length > 0) {
+      groups.push({
+        groupKey: GENERAL_GROUP_KEY,
+        kind: "general",
+        name: GENERAL_ASSISTANT_DISPLAY_NAME,
+        avatarUrl: null,
+        sessions: generalList,
+      });
+    }
+
     for (const [groupKey, list] of groupedMap.entries()) {
       if (groupKey === GENERAL_GROUP_KEY) {
-        groups.push({
-          groupKey,
-          kind: "general",
-          name: GENERAL_ASSISTANT_DISPLAY_NAME,
-          avatarUrl: null,
-          sessions: list,
-        });
         continue;
       }
       const ch = charById.get(groupKey);
@@ -655,10 +660,12 @@ export function WorkspaceSidebar({
             {sessionGroups.length > 0 ? (
               <div className="flex flex-col gap-1">
                 {sessionGroups.map((group) => {
-                  const isExpanded =
-                    normalizedQuery.length > 0 ||
-                    !collapsedSet.has(group.groupKey);
                   const isGeneralGroup = group.kind === "general";
+                  const hasGroupSessions = group.sessions.length > 0;
+                  const isExpanded =
+                    hasGroupSessions &&
+                    (normalizedQuery.length > 0 ||
+                      !collapsedSet.has(group.groupKey));
                   return (
                     <div
                       key={group.groupKey}
@@ -672,8 +679,14 @@ export function WorkspaceSidebar({
                       <div className="group flex items-center gap-0.5 rounded-[var(--oa-r-ctl)] transition-colors duration-[140ms] hover:bg-[var(--oa-fill-soft)]">
                         <button
                           type="button"
-                          aria-expanded={isExpanded}
-                          onClick={() => onToggleCharCollapsed(group.groupKey)}
+                          aria-expanded={hasGroupSessions ? isExpanded : undefined}
+                          onClick={() =>
+                            hasGroupSessions
+                              ? onToggleCharCollapsed(group.groupKey)
+                              : isGeneralGroup
+                                ? onOpenNewChat(undefined, "general")
+                                : onToggleCharCollapsed(group.groupKey)
+                          }
                           className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left text-oa-body font-medium text-[var(--oa-ink-1)]"
                         >
                           {isGeneralGroup ? (
@@ -713,12 +726,14 @@ export function WorkspaceSidebar({
                               待审批
                             </span>
                           ) : null}
-                          <ChevronRight
-                            aria-hidden="true"
-                            className={`size-3.5 shrink-0 text-[var(--oa-ink-4)] transition-transform duration-[140ms] ${
-                              isExpanded ? "rotate-90" : "rotate-0"
-                            }`}
-                          />
+                          {hasGroupSessions ? (
+                            <ChevronRight
+                              aria-hidden="true"
+                              className={`size-3.5 shrink-0 text-[var(--oa-ink-4)] transition-transform duration-[140ms] ${
+                                isExpanded ? "rotate-90" : "rotate-0"
+                              }`}
+                            />
+                          ) : null}
                         </button>
                         <ActionTooltip
                           tooltip={
@@ -741,7 +756,7 @@ export function WorkspaceSidebar({
                               ? onOpenNewChat(undefined, "general")
                               : onOpenNewChat(group.characterId)
                           }
-                          className="oa-hover-reveal oa-touch-target mr-1 inline-flex size-6 shrink-0 items-center justify-center rounded-[var(--oa-r-in)] text-[var(--oa-ink-3)] transition-[background-color,color,opacity] duration-[140ms] hover:bg-[var(--oa-fill)] hover:text-[var(--oa-ink-1)]"
+                          className={`${isGeneralGroup && !hasGroupSessions ? "" : "oa-hover-reveal "}oa-touch-target mr-1 inline-flex size-6 shrink-0 items-center justify-center rounded-[var(--oa-r-in)] text-[var(--oa-ink-3)] transition-[background-color,color,opacity] duration-[140ms] hover:bg-[var(--oa-fill)] hover:text-[var(--oa-ink-1)]`} 
                         >
                           <Plus className="size-3.5" aria-hidden="true" />
                         </ActionTooltip>
@@ -930,6 +945,13 @@ export function WorkspaceSidebar({
                 active={activeStudioKey === "tools"}
                 testId="studio-nav-tools"
                 onClick={() => onNavigateStudio("tools")}
+              />
+              <StudioNavButton
+                icon={Sparkles}
+                label="技能"
+                active={activeStudioKey === "skills"}
+                testId="studio-nav-skills"
+                onClick={() => onNavigateStudio("skills")}
               />
               <StudioNavButton
                 icon={Cpu}

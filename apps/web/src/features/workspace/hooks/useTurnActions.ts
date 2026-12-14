@@ -25,12 +25,14 @@ export function useTurnActions({
       readonly sessionId: string;
       readonly content: string;
       readonly directorsNote?: string;
+      readonly skillIds?: readonly string[];
     }) => {
       const trimmed = args.content.trim();
       if (trimmed.length === 0) {
         return { ok: false as const };
       }
       const note = args.directorsNote?.trim();
+      const skillIds = args.skillIds?.filter((id) => id.trim().length > 0);
       let verifiedRolledBack: boolean | undefined;
       const result = await stream.startStream({
         sessionId: args.sessionId,
@@ -39,6 +41,7 @@ export function useTurnActions({
         body: {
           content: trimmed,
           ...(note && note.length > 0 ? { directorsNote: note } : {}),
+          ...(skillIds && skillIds.length > 0 ? { skillIds } : {}),
         },
         optimisticUserText: trimmed,
         onExecutionUpdate: (execution) => {

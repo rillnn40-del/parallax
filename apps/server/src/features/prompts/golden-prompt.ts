@@ -47,6 +47,8 @@ export type BuildGoldenPromptArgs = Parameters<PromptCompilerFn>[0] & {
   readonly excludeDynamicLoreIds?: ReadonlySet<string>;
   /** Optional byte-stable retrieval policy & catalog appended to `staticSystemPrefix`. */
   readonly staticRetrievalBlock?: string;
+  readonly staticSkillsBlock?: string;
+  readonly explicitSkillsBlock?: string;
   /** Optional `auto` books promoted statically when catalog compression is too low. */
   readonly extraStaticBookIds?: ReadonlySet<string>;
 };
@@ -207,6 +209,8 @@ export async function buildGoldenPrompt(
     directorsNote: args.directorsNote,
     sceneBrief: args.sceneBrief,
     staticRetrievalBlock: args.staticRetrievalBlock,
+    staticSkillsBlock: args.staticSkillsBlock,
+    explicitSkillsBlock: args.explicitSkillsBlock,
     mode: args.mode,
     draftHint: args.draftHint,
     targetModelId: args.targetModelId,
@@ -283,6 +287,7 @@ export async function inspectSessionPrompt(
     readonly skipDynamicStLore?: boolean;
     readonly excludeDynamicLoreIds?: ReadonlySet<string>;
     readonly staticRetrievalBlock?: string;
+    readonly staticSkillsBlock?: string;
     readonly extraStaticBookIds?: ReadonlySet<string>;
   },
 ): Promise<CompilePromptOutput["inspector"]> {
@@ -313,6 +318,7 @@ export async function inspectSessionPrompt(
     skipDynamicStLore: options?.skipDynamicStLore,
     excludeDynamicLoreIds: options?.excludeDynamicLoreIds,
     staticRetrievalBlock: options?.staticRetrievalBlock,
+    staticSkillsBlock: options?.staticSkillsBlock,
     extraStaticBookIds: options?.extraStaticBookIds,
   });
   return out.inspector;

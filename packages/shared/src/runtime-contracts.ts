@@ -1,6 +1,7 @@
 import { ToolApprovalRequiredFrameSchema, ToolApprovalResolvedFrameSchema, ToolExecutionUpdateFrameSchema } from "./tool-execution-contracts.ts";
 import * as v from "valibot";
 import { estimateTokens } from "./tokens.ts";
+import { TurnSkillIdListSchema } from "./skill-contracts.ts";
 import { ToolRetrievalArmSchema } from "./tool-contracts.ts";
 
 export const ExecutionModeSchema = v.picklist(["classic", "singularity"]);
@@ -402,6 +403,7 @@ export const SendTurnInputSchema = v.object({
   content: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(100_000)),
   parentNodeId: v.optional(v.nullable(v.string())),
   directorsNote: v.optional(v.pipe(v.string(), v.maxLength(2000))),
+  skillIds: v.optional(TurnSkillIdListSchema),
   rollbackOnPreChunkFailure: v.optional(v.boolean()),
 });
 

@@ -78,6 +78,8 @@ import {
   TurnExecutionList,
 } from "./tools/InlineApprovalCard.tsx";
 import { SessionApprovalModeMenu } from "./tools/SessionApprovalModeMenu.tsx";
+import { SKILL_LIMITS, type SessionSkillDto } from "@parallax/shared";
+import { SessionSkillsMenu } from "./skills/SessionSkillsMenu.tsx";
 import { SessionToolsMenu } from "./tools/SessionToolsMenu.tsx";
 import {
   LIVE_STREAM_ANCHOR_ID,
@@ -121,6 +123,8 @@ export interface ChatStageProps {
   readonly onOpenPersonaPicker: () => void;
   readonly onOpenCharacterSettings?: () => void;
   readonly onOpenTools?: () => void;
+  readonly onOpenSkills?: () => void;
+  readonly activeSessionSkills?: readonly SessionSkillDto[];
   readonly onOpenWorkspaces?: () => void;
   readonly onOpenExecutions?: (executionId?: string) => void;
   readonly workbenchOpen?: boolean;
@@ -146,6 +150,7 @@ export interface ChatStageProps {
   readonly onSendTurn: (
     content: string,
     directorsNote: string,
+    skillIds?: readonly string[],
   ) => Promise<{
     readonly ok: boolean;
     readonly aborted?: boolean;
@@ -186,6 +191,7 @@ export interface ChatStageProps {
 }
 
 const EMPTY_ANCESTRY: readonly MessageNodeDto[] = [];
+const EMPTY_SESSION_SKILLS: readonly SessionSkillDto[] = [];
 
 export function ChatStage({
   sessionId,
@@ -210,6 +216,8 @@ export function ChatStage({
   onOpenPersonaPicker,
   onOpenCharacterSettings,
   onOpenTools,
+  onOpenSkills,
+  activeSessionSkills = EMPTY_SESSION_SKILLS,
   onOpenWorkspaces,
   onOpenExecutions,
   workbenchOpen = false,
@@ -304,6 +312,41 @@ export function ChatStage({
   const isGeneral = assistantProfile === "general";
   const isCharacterAssistant = assistantProfile === "character_assistant";
   const isRp = assistantProfile === "rp";
+  const [selectedSkillIds, setSelectedSkillIds] = useState<readonly string[]>(
+    [],
+  );
+
+  const selectedSkills = useMemo(
+    () => activeSessionSkills.filter((s) => selectedSkillIds.includes(s.id)),
+    [activeSessionSkills, selectedSkillIds],
+  );
+  useEffect(() => {
+    setSelectedSkillIds([]);
+  }, [sessionId]);
+  const handleToggleSelectedSkill = useCallback((skill: SessionSkillDto) => {
+    setSelectedSkillIds((prev) => {
+      if (prev.includes(skill.id)) {
+        return prev.filter((id) => id !== skill.id);
+      }
+      if (prev.length >= SKILL_LIMITS.maxExplicitPerTurn) {
+        return prev;
+      }
+      return [...prev, skill.id];
+    });
+  }, []);
+  const handleSelectSlashSkill = useCallback((skill: SessionSkillDto) => {
+    setSelectedSkillIds((prev) => {
+      if (prev.includes(skill.id) || prev.length >= SKILL_LIMITS.maxExplicitPerTurn) {
+        return prev;
+      }
+      return [...prev, skill.id];
+    });
+  }, []);
+  const handleRemoveSelectedSkill = useCallback((skillId: string) => {
+    setSelectedSkillIds((prev) => prev.filter((id) => id !== skillId));
+  }, []);
+
+
   const showMarginNotesControl =
     !isGeneral ||
     memories.length > 0 ||
@@ -1965,7 +2008,19 @@ export function ChatStage({
               setScrollTopProgrammatic(el, el.scrollHeight, false);
             }
           });
-          return onSendTurn(content, isRp ? note : "");
+          const snapshotSkillIds = selectedSkills.map((s) => s.id);
+          if (snapshotSkillIds.length > 0) {
+            setSelectedSkillIds([]);
+          }
+          const sendResult = await onSendTurn(
+            content,
+            isRp ? note : "",
+            snapshotSkillIds.length > 0 ? snapshotSkillIds : undefined,
+          );
+          if (sendResult.rolledBack === true && snapshotSkillIds.length > 0) {
+            setSelectedSkillIds(snapshotSkillIds);
+          }
+          return sendResult;
         }}
         onStop={onStopTurn}
         onStartAssist={onStartAssist}
@@ -1983,6 +2038,22 @@ export function ChatStage({
             />
           ) : undefined
         }
+        skillsSlot={
+          onOpenSkills ? (
+            <SessionSkillsMenu
+              sessionId={sessionId}
+              assistantProfile={assistantProfile}
+              isStreaming={Boolean(isStreaming)}
+              selectedSkillIds={selectedSkillIds}
+              onToggleSelectedSkill={handleToggleSelectedSkill}
+              onOpenSkills={onOpenSkills}
+            />
+          ) : undefined
+        }
+        selectedSkills={selectedSkills}
+        slashSkills={activeSessionSkills}
+        onSelectSlashSkill={handleSelectSlashSkill}
+        onRemoveSelectedSkill={handleRemoveSelectedSkill}
         approvalModeSlot={
           onOpenTools ? (
             <SessionApprovalModeMenu

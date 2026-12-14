@@ -82,6 +82,13 @@ import {
   invalidateEditedWorkspaceCitationsInTx,
   publishWorkspaceCitation,
 } from "./features/workspace/citations.ts";
+import { createSkillRoutes } from "./features/skills/routes.ts";
+import { buildSkillsCatalogBlock, prepareTurnSkills } from "./features/skills/runtime.ts";
+import { defaultBuiltinSkillsDir } from "./features/skills/scanner.ts";
+import {
+  type SkillStoreConfig,
+  resolveEffectiveTurnSkillRecords,
+} from "./features/skills/store.ts";
 import { createWorkspaceRoutes } from "./features/workspace/routes.ts";
 import { snapshotWorkspaceGrant } from "./features/workspace/tools.ts";
 import { createSessionRoutes } from "./features/sessions/routes.ts";
@@ -127,6 +134,8 @@ export interface ServerAppOptions {
   readonly allowedHosts?: readonly string[];
   readonly requireHostHeader?: boolean;
   readonly staticDistDir?: string;
+  readonly builtinSkillsDir?: string;
+  readonly userSkillsDir?: string;
 }
 
 const APP_VERSION = "0.1.0";
@@ -153,6 +162,15 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
   ensureDefaultPromptPreset(db);
 
   let isDraining = false;
+  const skillStoreConfig: SkillStoreConfig = {
+    db,
+    builtinDir: options.builtinSkillsDir ?? defaultBuiltinSkillsDir(),
+    defaultLocalDir:
+      options.userSkillsDir ??
+      (options.dbPath && options.dbPath !== ":memory:"
+        ? join(dirname(options.dbPath), "skills")
+        : join(import.meta.dirname, "__parallax_memory_skills_disabled__")),
+  };
   const mcp = new McpConnections(db, taskTracker, options.lookupFn);
   const executions = new ExecutionService(
     db,
@@ -598,6 +616,13 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
 
   const turnRunner = new TurnRunner({
     store: runtimeStore,
+    resolveTurnSkills: ({ session, explicitSkillIds }) =>
+      prepareTurnSkills({
+        config: skillStoreConfig,
+        sessionId: session.id,
+        assistantProfile: session.assistantProfile ?? "rp",
+        explicitSkillIds,
+      }),
     actions: {
       db,
       executions,
@@ -807,27 +832,42 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
                   modelContextWindow,
                 })
               : null;
+          const staticSkillsBlock = session
+            ? buildSkillsCatalogBlock(
+                resolveEffectiveTurnSkillRecords(
+                  skillStoreConfig,
+                  session.id,
+                  session.assistantProfile ?? "rp",
+                ),
+              )
+            : undefined;
           return inspectSessionPrompt(
             goldenPromptDeps,
             sessionId,
             directorsNote,
             chatSlot?.modelId,
             modelContextWindow,
-            retrievalCtx
+            retrievalCtx || staticSkillsBlock
               ? {
-                  skipDynamicStLore: !retrievalCtx.config.includeStKeywords,
-                  excludeDynamicLoreIds: retrievalCtx.config.includeStKeywords
-                    ? collectActiveToolReadLoreIds(resolveAncestry(db, sessionId))
-                    : undefined,
-                  staticRetrievalBlock: retrievalCtx.staticRetrievalBlock,
-                  extraStaticBookIds: retrievalCtx.extraStaticBookIds,
+                  ...(retrievalCtx
+                    ? {
+                        skipDynamicStLore: !retrievalCtx.config.includeStKeywords,
+                        excludeDynamicLoreIds: retrievalCtx.config.includeStKeywords
+                          ? collectActiveToolReadLoreIds(resolveAncestry(db, sessionId))
+                          : undefined,
+                        staticRetrievalBlock: retrievalCtx.staticRetrievalBlock,
+                        extraStaticBookIds: retrievalCtx.extraStaticBookIds,
+                      }
+                    : {}),
+                  ...(staticSkillsBlock ? { staticSkillsBlock } : {}),
                 }
               : undefined,
           );
         },
       }),
     )
-    .route("/api", createMemoryRoutes(memoryDeps));
+    .route("/api", createMemoryRoutes(memoryDeps))
+    .route("/api", createSkillRoutes(skillStoreConfig));
 
   if (options.staticDistDir) {
     registerStaticHosting(apiApp, options.staticDistDir);

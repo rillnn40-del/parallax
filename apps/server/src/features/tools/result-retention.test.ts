@@ -48,7 +48,7 @@ it.each([false, true])("migrates a populated 0021 idempotently without losing pi
     expect(() => db.exec("UPDATE tool_results SET ref_number=13")).toThrow();
     runMigrations(db);
     runMigrations(db);
-    expect(db.prepare("SELECT max(version) FROM schema_migrations").pluck().get()).toBe(26);
+    expect(db.prepare("SELECT max(version) FROM schema_migrations").pluck().get()).toBe(27);
     update.run(expanded);
     expect(() => update.run(JSON.stringify("x".repeat(131073)))).toThrow();
     update.run(body);

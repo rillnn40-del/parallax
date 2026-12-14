@@ -16,7 +16,11 @@ import type {
   ResolveToolApprovalInput,
   SessionDetailDto,
   SessionExportFormat,
+  SessionSkillsResponse,
   SessionWorkspacesResponse,
+  SkillDetailResponse,
+  SkillListResponse,
+  SkillSummaryDto,
   SetMcpTrustInput,
   TestDateTimeResponse,
   ToolCatalogResponse,
@@ -31,7 +35,10 @@ import type {
   UpdateMcpServerInput,
   UpdatePromptPresetInput,
   UpdateSessionToolPolicyInput,
+  UpdateSessionSkillsInput,
   UpdateSessionWorkspacesInput,
+  UpdateSkillGlobalInput,
+  UpdateSkillSettingsInput,
   UpdateToolPolicyInput,
   UpdateWorkspaceInput,
   ValidateWorkspacePathResponse,
@@ -758,6 +765,81 @@ export async function updateSessionWorkspaces(
     },
   );
   return readApiJson<SessionWorkspacesResponse>(res);
+}
+
+export async function fetchSkills(): Promise<SkillListResponse> {
+  const res = await fetch("/api/skills", { credentials: "same-origin" });
+  return readApiJson<SkillListResponse>(res);
+}
+
+export async function refreshSkills(): Promise<SkillListResponse> {
+  const res = await fetch("/api/skills/refresh", {
+    method: "POST",
+    credentials: "same-origin",
+  });
+  return readApiJson<SkillListResponse>(res);
+}
+
+export async function fetchSkillDetail(
+  id: string,
+  refPath?: string,
+): Promise<SkillDetailResponse> {
+  const qs = refPath ? `?ref=${encodeURIComponent(refPath)}` : "";
+  const res = await fetch(`/api/skills/${encodeURIComponent(id)}${qs}`, {
+    credentials: "same-origin",
+  });
+  return readApiJson<SkillDetailResponse>(res);
+}
+
+export async function updateSkillGlobal(
+  id: string,
+  input: UpdateSkillGlobalInput,
+): Promise<SkillSummaryDto> {
+  const res = await fetch(`/api/skills/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  return readApiJson<SkillSummaryDto>(res);
+}
+
+export async function updateSkillSettings(
+  input: UpdateSkillSettingsInput,
+): Promise<SkillListResponse> {
+  const res = await fetch("/api/skills/settings", {
+    method: "PATCH",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  return readApiJson<SkillListResponse>(res);
+}
+
+export async function fetchSessionSkills(
+  sessionId: string,
+): Promise<SessionSkillsResponse> {
+  const res = await fetch(
+    `/api/sessions/${encodeURIComponent(sessionId)}/skills`,
+    { credentials: "same-origin" },
+  );
+  return readApiJson<SessionSkillsResponse>(res);
+}
+
+export async function updateSessionSkills(
+  sessionId: string,
+  input: UpdateSessionSkillsInput,
+): Promise<SessionSkillsResponse> {
+  const res = await fetch(
+    `/api/sessions/${encodeURIComponent(sessionId)}/skills`,
+    {
+      method: "PATCH",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    },
+  );
+  return readApiJson<SessionSkillsResponse>(res);
 }
 
 export function formatCalibratedRelativeTime(

@@ -1,5 +1,6 @@
 import * as v from "valibot";
 import { EmptyCompletionReasonSchema, ExecutionModeSchema } from "./runtime-contracts.ts";
+import { SKILL_LIMITS, SkillTraceItemSchema } from "./skill-contracts.ts";
 import {
   ArchivistDiagSchema,
   PersistedToolExchangeSchema,
@@ -35,6 +36,9 @@ export const MessageNodeMetadataSchema = v.object({
     v.pipe(v.array(PersistedToolExchangeSchema), v.maxLength(4)),
   ),
   archivistDiag: v.optional(ArchivistDiagSchema),
+  skillTrace: v.optional(
+    v.pipe(v.array(SkillTraceItemSchema), v.maxLength(SKILL_LIMITS.maxTraceItems)),
+  ),
 });
 
 export const MessageNodeDtoSchema = v.object({

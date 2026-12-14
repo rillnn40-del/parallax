@@ -33,6 +33,7 @@ if (!devMode) {
 const runtime = createServerRuntime({
   devMode,
   dbPath,
+  userSkillsDir: join(dataDir, "skills"),
   requireHostHeader: true,
   staticDistDir,
 });

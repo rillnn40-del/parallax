@@ -563,6 +563,22 @@ async function cleanRoomSmokeTest(archivePath, bundleDirName) {
         );
       }
 
+      const skillsRes = await fetch(`${baseUrl}/api/skills`);
+      if (skillsRes.status !== 200) {
+        throw new Error(
+          `Portable /api/skills failed with HTTP ${String(skillsRes.status)}\n${logs.join("")}`,
+        );
+      }
+      const skillsJson = await skillsRes.json();
+      if (
+        !Array.isArray(skillsJson.skills) ||
+        !skillsJson.skills.some((s) => s && s.id === "builtin:parallax-guide")
+      ) {
+        throw new Error(
+          `Portable bundle missing built-in parallax-guide skill: ${JSON.stringify(skillsJson)}`,
+        );
+      }
+
       const appRes = await fetch(`${baseUrl}/app`);
       const csp = appRes.headers.get("content-security-policy") ?? "";
       const html = await appRes.text();

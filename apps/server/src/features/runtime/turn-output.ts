@@ -1,11 +1,13 @@
 import type { AgentEvent } from "@earendil-works/pi-agent-core";
 import { type Api, contentText } from "@earendil-works/pi-ai";
-import type {
-  EmptyCompletionReason,
-  MessageNodeMetadata,
-  PersistedToolExchange,
-  RetrievedTraceItem,
-  SseFrame,
+import {
+  type EmptyCompletionReason,
+  type MessageNodeMetadata,
+  type PersistedToolExchange,
+  type RetrievedTraceItem,
+  SKILL_LIMITS,
+  type SkillTraceItem,
+  type SseFrame,
 } from "@parallax/shared";
 import { normalizeStepOutputTokens, readReasoningTokens } from "./pi-client.ts";
 import { type ThinkSplitChunk, ThinkStreamSplitter } from "./think-splitter.ts";
@@ -21,6 +23,20 @@ function safeSerializeArgs(args: unknown): string {
 }
 
 function summarizeToolResult(result: unknown): string {
+  if (result && typeof result === "object" && "details" in result) {
+    const details = (result as { details?: unknown }).details;
+    if (
+      details &&
+      typeof details === "object" &&
+      "summary" in details &&
+      typeof (details as { summary?: unknown }).summary === "string"
+    ) {
+      const clean = (details as { summary: string }).summary.trim();
+      if (clean.length > 0) {
+        return clean.length > 200 ? `${clean.slice(0, 200)}…` : clean;
+      }
+    }
+  }
   if (result && typeof result === "object" && "content" in result) {
     const maybeContent = (result as { content?: unknown }).content;
     if (Array.isArray(maybeContent)) {
@@ -62,6 +78,7 @@ export interface LoopExecutionSummary {
   readonly timeoutKind: "connect" | "idle" | "deadline" | null;
   readonly toolExchanges?: readonly PersistedToolExchange[];
   readonly retrievedTrace?: readonly RetrievedTraceItem[];
+  readonly skillTrace?: readonly SkillTraceItem[];
 }
 
 function buildCacheUsageMetadata(
@@ -321,6 +338,9 @@ export function buildTurnMetadata(
       : {}),
     ...(compiled.archivistDiag
       ? { archivistDiag: compiled.archivistDiag }
+      : {}),
+    ...(summary.skillTrace && summary.skillTrace.length > 0
+      ? { skillTrace: summary.skillTrace.slice(0, SKILL_LIMITS.maxTraceItems) }
       : {}),
   };
 }

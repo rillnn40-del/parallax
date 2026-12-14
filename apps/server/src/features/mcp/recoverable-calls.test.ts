@@ -61,7 +61,7 @@ it.each([{ count: null }, { count: 0 }, { count: 7 }, { count: 1, label: "" },
     h.state.next = [[args]];
     const frames = await h.send();
     expect(h.requests).toHaveLength(3);
-    expect(JSON.parse(h.requests[2]!).tools ?? []).toEqual([]);
+    expect((JSON.parse(h.requests[2]!).tools ?? []).filter((t: { function?: { name?: string } }) => t.function?.name?.startsWith("mcp_"))).toEqual([]);
     expect(await h.list()).toEqual([]);
     expect(h.calls).toEqual([]);
     for (const text of [token, input]) expect(frames + h.stored() + h.requests.join()).not.toContain(text);
@@ -75,7 +75,7 @@ it("spends no execution slot on invalid arguments and caps a mixed batch at thre
   await h.send();
   expect(h.calls).toHaveLength(3);
   expect(await h.list()).toHaveLength(3);
-  expect(JSON.parse(h.requests[2]!).tools ?? []).toEqual([]);
+  expect((JSON.parse(h.requests[2]!).tools ?? []).filter((t: { function?: { name?: string } }) => t.function?.name?.startsWith("mcp_"))).toEqual([]);
 });
 
 it("allows a slow call and reuses the same connection", async () => {

@@ -5,7 +5,8 @@
   "type": "module",
   "files": [
     "src/**/*.ts",
-    "!src/**/*.test.ts"
+    "!src/**/*.test.ts",
+    "assets/skills/**"
   ],
   "exports": {
     "./app": "./src/app.ts"

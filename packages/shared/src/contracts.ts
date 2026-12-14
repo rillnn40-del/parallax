@@ -15,6 +15,7 @@ export * from "./tool-execution-contracts.ts";
 export * from "./tool-result-contracts.ts";
 export * from "./mcp-contracts.ts";
 export * from "./workspace-contracts.ts";
+export * from "./skill-contracts.ts";
 export {
   type MessageNodeDto,
   type MessageNodeMetadata,

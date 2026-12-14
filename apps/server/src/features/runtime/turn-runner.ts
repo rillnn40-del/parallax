@@ -28,6 +28,7 @@ import {
   extractWireStaticPrefix,
 } from "../prompts/prefix-diagnostics.ts";
 import type { ProviderSecretRecord } from "../providers/service.ts";
+import type { TurnSkillsRuntime } from "../skills/runtime.ts";
 import { createFauxStreamFn } from "./faux-stream.ts";
 import {
   buildPiModel,
@@ -126,6 +127,10 @@ export interface TurnRunnerDeps extends TurnTimeouts {
   readonly fauxChunkDelayMs?: number;
   readonly tools?: AgentTool<any>[];
   readonly actions?: ActionSource;
+  readonly resolveTurnSkills?: (args: {
+    readonly session: SessionDetailDto["session"];
+    readonly explicitSkillIds?: readonly string[];
+  }) => TurnSkillsRuntime | null;
   readonly resolveRetrievalRuntime?: (args: {
     readonly session: SessionDetailDto["session"];
     readonly character: CharacterDto;
@@ -223,6 +228,7 @@ export class TurnRunner {
     readonly samplingParams: SessionSamplingParams;
     readonly disableTools?: boolean;
     readonly actions?: ReturnType<typeof captureActions>;
+    readonly turnSkills?: TurnSkillsRuntime | null;
     readonly emit: (frame: SseFrame) => void;
     readonly signal: AbortSignal;
   }): Promise<LoopExecutionSummary> {
@@ -263,6 +269,7 @@ export class TurnRunner {
       actions?.mcp,
       actions?.externalClosed,
       actions?.workspace,
+      enabled ? args.turnSkills?.tool : undefined,
     );
     const { declarations, declaredNames } = turnTools;
     let emptyProseRetryUsed = false;
@@ -396,6 +403,7 @@ export class TurnRunner {
       lastHttpStatus = null;
       output.resetAttempt();
       turnTools.resetAttempt();
+      args.turnSkills?.resetAttempt();
     };
 
     try {
@@ -450,7 +458,7 @@ export class TurnRunner {
 
         const shouldFailOpenTools =
           canFailOpenRetry &&
-          (retrievalRuntime !== null || actions !== undefined) &&
+          (retrievalRuntime !== null || actions !== undefined || (args.turnSkills ?? null) !== null) &&
           !toolsDowngradeUsed &&
           isToolsUnsupportedError(lastHttpStatus, errorMessage);
 
@@ -566,6 +574,9 @@ export class TurnRunner {
         : {}),
       ...(toolArtifacts && toolArtifacts.retrievedTrace.length > 0
         ? { retrievedTrace: toolArtifacts.retrievedTrace }
+        : {}),
+      ...(args.turnSkills && args.turnSkills.getSkillTrace().length > 0
+        ? { skillTrace: args.turnSkills.getSkillTrace() }
         : {}),
     };
   }
@@ -688,10 +699,17 @@ export class TurnRunner {
 
       let compiled: CompiledTurnPrompt;
       let actions: ReturnType<typeof captureActions>;
+      let turnSkills: TurnSkillsRuntime | null = null;
       try {
         if (!isSingularity && this.deps.actions) {
           actions = captureActions(this.deps.actions, sessionId, userNode.id, turnId,
             resources.resolvedProvider, this.deps.resolveChatProvider, canProceed);
+        }
+        if (!isSingularity && this.deps.resolveTurnSkills) {
+          turnSkills = this.deps.resolveTurnSkills({
+            session: refreshed.session,
+            explicitSkillIds: input.skillIds,
+          });
         }
         compiled = await this.compilePrompt({
           session: refreshed.session,
@@ -699,6 +717,8 @@ export class TurnRunner {
           persona: resources.persona,
           ancestry: ancestryForPrompt,
           directorsNote: input.directorsNote,
+          staticSkillsBlock: turnSkills?.staticSkillsBlock,
+          explicitSkillsBlock: turnSkills?.explicitSkillsBlock,
           mode: "turn",
           targetModelId: resources.resolvedProvider.modelId,
           modelContextWindow: resolveKnownModelContextWindow(
@@ -812,6 +832,7 @@ export class TurnRunner {
           samplingParams: refreshed.session.samplingParams,
           disableTools: isSingularity,
           actions,
+          turnSkills,
           emit: emitWithConfirm,
           signal,
         });
