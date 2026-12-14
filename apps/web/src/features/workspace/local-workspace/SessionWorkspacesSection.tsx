@@ -87,8 +87,8 @@ export function SessionWorkspacesSection({
             size="sm"
             data-testid="session-workspaces-conflict-reload-btn"
             onClick={() => {
-              void query.refetch().then(() => {
-                actions.clearConflict();
+              void query.refetch().then((result) => {
+                if (result.isSuccess && result.data.sessionId === sessionId) actions.clearConflict(sessionId);
               });
             }}
           >
@@ -103,7 +103,14 @@ export function SessionWorkspacesSection({
         </p>
       ) : null}
 
-      {workspaces.length === 0 ? (
+      {!data && query.isPending ? (
+        <p role="status" className="text-oa-micro text-[var(--oa-ink-3)]">正在加载工作区…</p>
+      ) : !data ? (
+        <div role="alert" className="flex items-center justify-between gap-2 text-oa-micro text-[var(--oa-warn)]">
+          无法加载会话授权。
+          <OaButton variant="secondary" size="sm" onClick={() => void query.refetch()}>重试</OaButton>
+        </div>
+      ) : workspaces.length === 0 ? (
         <p className="text-oa-micro text-[var(--oa-ink-3)]">
           尚未登记本机工作区，可在工具中心登记只读目录。
         </p>
@@ -114,7 +121,7 @@ export function SessionWorkspacesSection({
         >
           {workspaces.map((ws) => {
             const status = resolveSessionWorkspaceStatus(ws);
-            const isBusy = actions.busyWorkspaceIds.has(ws.workspaceId);
+            const isBusy = actions.isBusy;
             return (
               <li
                 key={ws.workspaceId}
@@ -155,7 +162,7 @@ export function SessionWorkspacesSection({
                     const blockedByGlobal =
                       opt.value === "enabled" && !ws.globalEnabled;
                     const disabled =
-                      isStreaming || isBusy || !data || blockedByGlobal;
+                      isStreaming || isBusy || Boolean(actions.conflictMessage) || blockedByGlobal;
                     const disabledReason = isStreaming
                       ? "回复生成中，请稍后再调整"
                       : blockedByGlobal

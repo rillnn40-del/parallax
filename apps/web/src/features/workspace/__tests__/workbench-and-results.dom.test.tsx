@@ -2231,14 +2231,19 @@ describe("P4.5 & P4.6 Frontend · Workbench, Persistent Results, Favorites & Mai
         (img.getAttribute("src") ?? "").startsWith("https://"),
       ),
     ).toBe(false);
-    fireEvent.click(within(richHost).getByTestId("doc-safe-image-trigger"));
+    const trigger = within(richHost).getByTestId("doc-safe-image-trigger");
+    trigger.focus();
+    fireEvent.click(trigger);
     await screen.findByTestId("doc-image-zoom-overlay");
+    await waitFor(() => expect(document.activeElement === screen.getByTestId("doc-image-zoom-close")).toBe(true));
+    expect(trigger.closest('[aria-hidden="true"], [inert]')).not.toBeNull();
     fireEvent.click(screen.getByTestId("doc-image-zoom-in"));
     expect(screen.getByTestId("doc-image-zoom-level").textContent).toBe("125%");
     fireEvent.click(screen.getByTestId("doc-image-zoom-reset"));
     expect(screen.getByTestId("doc-image-zoom-level").textContent).toBe("100%");
-    fireEvent.click(screen.getByTestId("doc-image-zoom-close"));
-    expect(screen.queryByTestId("doc-image-zoom-overlay")).toBeNull();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("doc-image-zoom-overlay")).toBeNull());
+    await waitFor(() => expect(document.activeElement === trigger).toBe(true));
 
     // TOC outline popover lists extracted headings
     fireEvent.click(screen.getByTestId("doc-toc-btn"));

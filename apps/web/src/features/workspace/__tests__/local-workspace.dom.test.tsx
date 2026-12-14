@@ -38,6 +38,10 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { WorkspaceEditView } from "../local-workspace/WorkspaceEditView.tsx";
+import { SessionWorkspacesSection } from "../local-workspace/SessionWorkspacesSection.tsx";
+import { extractReadableJsonDocument } from "../workbench/reader/jsonDocument.ts";
+import { splitHighlightedText } from "../workbench/reader/findHighlight.tsx";
 import { AppToastProvider } from "../shared/AppToastProvider.tsx";
 import { WorkspaceShell } from "../shell/WorkspaceShell.tsx";
 
@@ -61,7 +65,7 @@ function parseSchema<T>(
   label: string,
 ): T {
   const res = schema["~standard"].validate(value);
-  if (res instanceof Promise || !("value" in res)) {
+  if (res instanceof Promise || "issues" in res || !("value" in res)) {
     throw new Error(`${label} invalid: ${JSON.stringify(res)}`);
   }
   return res.value;
@@ -356,7 +360,8 @@ function createWorkspaceHarness(initial?: Partial<WorkspaceMockState>) {
     refEnd: sessionDetails.sess_a!.ancestry[1]!.content.length,
     saved: false,
     createdAtMs: NOW - 9_000,
-    savedAtMs: null,
+    turnId: "turn_1",
+    serviceId: ws.id,
     expiresAtMs: null,
     fileRef: {
       workspaceId: ws.id,
@@ -723,7 +728,6 @@ function createWorkspaceHarness(initial?: Partial<WorkspaceMockState>) {
                   currentTotalLines: fc.currentTotalLines,
                   versionChanged: fc.versionChanged,
                 },
-            serverNowMs: NOW,
           },
           "ToolResultDetailSchema",
         );
@@ -774,9 +778,150 @@ describe("P5 Frontend · Authorized Workspaces, Session Scope & File Citation Vi
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
-  it("validates paths via server, requires disclosure confirmation, previews subdirectories, recovers from 412 conflict, and removes via confirmation", async () => {
+  const existing: WorkspaceDto = {
+    id: "ws_novel", alias: "小说设定集", rootPath: HOST_SECRET_PATH, enabled: true,
+    exists: true, version: 1, securityVersion: 1, createdAtMs: NOW, updatedAtMs: NOW,
+  };
+
+  function renderWorkspace(mode: "edit" | "session") {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    const view = (id: string) => (
+      <QueryClientProvider client={client}>
+        <AppToastProvider>
+          {mode === "edit" ? (
+            <WorkspaceEditView workspaceId={id} onBack={vi.fn()} onCreatedNavigate={vi.fn()} onRegisterDirtyGuard={vi.fn()} />
+          ) : (
+            <SessionWorkspacesSection sessionId={id} enabled isStreaming={false} onOpenWorkspaces={vi.fn()} />
+          )}
+        </AppToastProvider>
+      </QueryClientProvider>
+    );
+    const { rerender } = render(view(mode === "edit" ? existing.id : "sess_a"));
+    return (id: string) => rerender(view(id));
+  }
+
+  it.each(["edit", "session"] as const)("distinguishes loading and failure from an empty %s query", async mode => {
+    const h = createWorkspaceHarness({ workspaces: [existing] });
+    h.fetchMock.mockResolvedValueOnce(errorEnvelope(500, "INTERNAL_ERROR", "稍后重试"));
+    vi.stubGlobal("fetch", h.fetchMock);
+    renderWorkspace(mode);
+    expect(screen.queryByText(/尚未登记本机工作区/)).toBeNull();
+    const retry = await screen.findByRole("button", { name: "重试" });
+    expect(screen.queryByTestId("workspace-alias-input")).toBeNull();
+    fireEvent.click(retry);
+    await screen.findByTestId(mode === "edit" ? "workspace-alias-input" : "session-workspace-row-ws_novel");
+  });
+
+  it("serializes grants per session and isolates a late response after switching", async () => {
+    const h = createWorkspaceHarness({ workspaces: [existing, { ...existing, id: "ws_other", alias: "其他" }] });
+    let resume!: () => void;
+    const waiting = new Promise<void>(resolve => { resume = resolve; });
+    let writes = 0;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "PATCH" && ++writes === 1) await waiting;
+      return h.fetchMock(input, init);
+    });
+    const switchTo = renderWorkspace("session");
+    const choice = (id: string) => screen.findByTestId("session-workspace-choice-" + id + "-disabled");
+    fireEvent.click(await choice(existing.id));
+    fireEvent.click(await choice("ws_other"));
+    expect(writes).toBe(1);
+    switchTo("sess_b");
+    fireEvent.click(await choice("ws_other"));
+    await waitFor(() => expect(writes).toBe(2));
+    resume();
+    await waitFor(() => expect(h.state.sessionVersion.sess_a).toBe(1));
+    expect(screen.queryByTestId("session-workspaces-conflict-bar")).toBeNull();
+  });
+
+  it("requires a successful refresh and a new choice after a session version conflict", async () => {
+    const h = createWorkspaceHarness({ workspaces: [existing] });
+    vi.stubGlobal("fetch", h.fetchMock);
+    renderWorkspace("session");
+    const choice = await screen.findByTestId("session-workspace-choice-ws_novel-disabled");
+    h.state.sessionVersion.sess_a = 1;
+    fireEvent.click(choice);
+    const reload = await screen.findByTestId("session-workspaces-conflict-reload-btn");
+    h.fetchMock.mockResolvedValueOnce(errorEnvelope(500, "INTERNAL_ERROR", "稍后重试"));
+    fireEvent.click(reload);
+    await waitFor(() => expect(h.fetchMock.mock.calls.length).toBeGreaterThanOrEqual(3));
+    expect(screen.getByTestId("session-workspaces-conflict-bar")).toBeTruthy();
+    fireEvent.click(reload);
+    await waitFor(() => expect(screen.queryByTestId("session-workspaces-conflict-bar")).toBeNull());
+    expect(h.calls.filter(call => call.method === "PATCH")).toHaveLength(1);
+    fireEvent.click(screen.getByTestId("session-workspace-choice-ws_novel-disabled"));
+    await waitFor(() => expect(h.state.sessionVersion.sess_a).toBe(2));
+  });
+
+  it("keeps drafts on a failed reload and uses the version from the explicit successful retry", async () => {
+    const h = createWorkspaceHarness({ workspaces: [existing], nextWorkspaceConflictOnce: true });
+    let fail = false;
+    let resume!: () => void;
+    const waiting = new Promise<void>(resolve => { resume = resolve; });
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "PATCH") await waiting;
+      if (fail && String(input).endsWith("/workspaces")) return errorEnvelope(500, "INTERNAL_ERROR", "稍后重试");
+      return h.fetchMock(input, init);
+    });
+    renderWorkspace("edit");
+    const alias = await screen.findByTestId("workspace-alias-input") as HTMLInputElement;
+    fireEvent.change(alias, { target: { value: "本地草稿" } });
+    const save = () => fireEvent.click(within(screen.getByTestId("dirty-save-bar")).getByRole("button", { name: /保存更改/ }));
+    save();
+    expect.soft((screen.getByTestId("workspace-edit-delete-btn") as HTMLButtonElement).disabled).toBe(true);
+    resume();
+    const reload = await screen.findByRole("button", { name: "刷新最新内容" });
+    fail = true;
+    fireEvent.click(reload);
+    await screen.findByText(/刷新失败/);
+    expect(alias.value).toBe("本地草稿");
+    fail = false;
+    h.state.workspaces[0] = { ...existing, enabled: false, version: 3 };
+    fireEvent.click(screen.getByRole("button", { name: "刷新最新内容" }));
+    await waitFor(() => expect(screen.queryByTestId("version-conflict-bar")).toBeNull());
+    save();
+    await waitFor(() => expect(h.state.workspaces[0]).toMatchObject({ alias: "本地草稿", enabled: false, version: 4 }));
+  });
+
+  it("does not apply a delayed conflict refresh to a newly selected workspace", async () => {
+    const second = { ...existing, id: "ws_other", alias: "另一个工作区" };
+    const h = createWorkspaceHarness({ workspaces: [existing, second], nextWorkspaceConflictOnce: true });
+    let resume!: () => void;
+    const waiting = new Promise<void>(resolve => { resume = resolve; });
+    let hold = false;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (hold && String(input).endsWith("/workspaces")) await waiting;
+      return h.fetchMock(input, init);
+    });
+    const switchTo = renderWorkspace("edit");
+    fireEvent.change(await screen.findByTestId("workspace-alias-input"), { target: { value: "旧草稿" } });
+    fireEvent.click(within(screen.getByTestId("dirty-save-bar")).getByRole("button", { name: /保存更改/ }));
+    const reload = await screen.findByRole("button", { name: "刷新最新内容" });
+    hold = true;
+    fireEvent.click(reload);
+    switchTo(second.id);
+    const input = await screen.findByTestId("workspace-alias-input") as HTMLInputElement;
+    expect(input.value).toBe(second.alias);
+    fireEvent.change(input, { target: { value: "新草稿" } });
+    const before = h.calls.length;
+    resume();
+    await waitFor(() => expect(h.calls.length).toBeGreaterThan(before));
+    expect(input.value).toBe("新草稿");
+    expect(screen.queryByTestId("version-conflict-bar")).toBeNull();
+  });
+
+  it("preserves literal metadata keys and highlights by original character offsets", () => {
+    const doc = extractReadableJsonDocument('{"data.text":"literal","data":{"text":"body","a":1},"data.a":2}');
+    expect(new Set(doc.metadata.map(item => item.id)).size).toBe(3);
+    expect(doc.metadata.map(item => item.value)).toEqual(["literal", "1", "2"]);
+    const { container } = render(<div>{splitHighlightedText("İX", "x", { count: 0 }, 0)}</div>);
+    expect(container.querySelector("mark")?.textContent).toBe("X");
+  });
+
+  it("validates paths via server, requires disclosure confirmation, previews subdirectories and removes via confirmation", async () => {
     const harness = createWorkspaceHarness();
     vi.stubGlobal("fetch", harness.fetchMock);
 
@@ -853,47 +998,6 @@ describe("P5 Frontend · Authorized Workspaces, Session Scope & File Citation Vi
       ).toBeTruthy();
     });
 
-    // 412 conflict retains dirty alias draft without overwriting, then saves cleanly after reload
-    harness.state.nextWorkspaceConflictOnce = true;
-    const editAliasInput = screen.getByTestId(
-      "workspace-alias-input",
-    ) as HTMLInputElement;
-    fireEvent.change(editAliasInput, { target: { value: "小说主线设定集" } });
-    fireEvent.click(
-      within(screen.getByTestId("dirty-save-bar")).getByRole("button", {
-        name: /保存更改/,
-      }),
-    );
-
-    await waitFor(() => {
-      expect(screen.getByTestId("version-conflict-bar")).toBeTruthy();
-    });
-    expect(
-      (screen.getByTestId("workspace-alias-input") as HTMLInputElement).value,
-    ).toBe("小说主线设定集");
-
-    fireEvent.click(
-      within(screen.getByTestId("version-conflict-bar")).getByRole("button", {
-        name: "刷新最新内容",
-      }),
-    );
-    await waitFor(() => {
-      expect(screen.queryByTestId("version-conflict-bar")).toBeNull();
-    });
-    expect(
-      (screen.getByTestId("workspace-alias-input") as HTMLInputElement).value,
-    ).toBe("小说主线设定集");
-
-    fireEvent.click(
-      within(screen.getByTestId("dirty-save-bar")).getByRole("button", {
-        name: /保存更改/,
-      }),
-    );
-    await waitFor(() => {
-      expect(harness.state.workspaces[0]?.alias).toBe("小说主线设定集");
-    });
-
-    // Navigate back to list, toggle off, and delete via ConfirmDialog
     fireEvent.click(screen.getByTestId("workspace-edit-back-btn"));
     await waitFor(() => {
       expect(screen.getByTestId("workspace-row-ws_created_1")).toBeTruthy();
@@ -1086,9 +1190,11 @@ describe("P5 Frontend · Authorized Workspaces, Session Scope & File Citation Vi
           title: "恶意脚本链接",
           url: "javascript:alert(1)",
         },
+        ...Array.from({ length: 1000 }, (_, i) => ({ url: "https://a.test/" + String(i) })),
       ],
-    });
+    }).slice(0, -1) + ', "n":9007199254740993,"k":1,"k":2, "z":-0}\r\n';
 
+    let invalidDetail = false;
     const baseFetch = harness.fetchMock;
     vi.stubGlobal(
       "fetch",
@@ -1118,7 +1224,8 @@ describe("P5 Frontend · Authorized Workspaces, Session Scope & File Citation Vi
           refEnd: mcpReply.length,
           saved: false,
           createdAtMs: NOW - 5_000,
-          savedAtMs: null,
+          turnId: "turn_1",
+          serviceId: "exa",
           expiresAtMs: null,
         };
         if (url.pathname === "/api/sessions/sess_a/tool-results/overview") {
@@ -1139,13 +1246,13 @@ describe("P5 Frontend · Authorized Workspaces, Session Scope & File Citation Vi
           );
         }
         if (url.pathname === "/api/sessions/sess_a/tool-results/exec_json_agent") {
+          if (invalidDetail) return jsonResponse({ ...summary, content: { kind: "future", text: "invalid" } });
           return jsonResponse(
             parseSchema(
               ToolResultDetailSchema,
               {
                 ...summary,
                 content: { kind: "json", text: jsonPayload },
-                serverNowMs: NOW,
               },
               "ToolResultDetailSchema",
             ),
@@ -1185,7 +1292,11 @@ describe("P5 Frontend · Authorized Workspaces, Session Scope & File Citation Vi
     expect(safeLink.getAttribute("target")).toBe("_blank");
     expect(within(citations).queryByText("恶意脚本链接")).toBeNull();
 
-    // Extra metadata fields collapse cleanly and Raw tab preserves full formatted JSON
+    expect.soft(citations.querySelectorAll("li")).toHaveLength(50);
+    fireEvent.click(within(citations).getByRole("button", { name: /显示更多/ }));
+    expect.soft(citations.querySelectorAll("li")).toHaveLength(100);
+
+    // Extra metadata fields collapse cleanly and Raw tab preserves original JSON
     fireEvent.click(screen.getByTestId("doc-json-meta-toggle"));
     await waitFor(() => {
       expect(screen.getByTestId("doc-json-meta-panel").textContent).toContain(
@@ -1193,10 +1304,20 @@ describe("P5 Frontend · Authorized Workspaces, Session Scope & File Citation Vi
       );
     });
     fireEvent.click(screen.getByTestId("doc-mode-raw"));
-    await waitFor(() => {
-      expect(screen.getByTestId("doc-raw-content").textContent).toContain(
-        '"citations"',
-      );
-    });
+    const raw = await screen.findByTestId("doc-raw-content");
+    expect.soft(raw.textContent === jsonPayload).toBe(true);
+    const copy = vi.fn().mockResolvedValue(undefined);
+    const old = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: copy } });
+    try {
+      fireEvent.click(screen.getByTestId("doc-copy-all-btn"));
+      expect(copy.mock.calls[0]?.[0] === jsonPayload).toBe(true);
+    } finally {
+      if (old) Object.defineProperty(navigator, "clipboard", old);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    }
+    invalidDetail = true;
+    fireEvent.click(screen.getByTestId("doc-refresh-result-btn"));
+    await screen.findByTestId("doc-result-error");
   });
 });

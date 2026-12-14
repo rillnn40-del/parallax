@@ -68,8 +68,6 @@ export function captureActions(source: ActionSource, sessionId: string, leaf: st
     for (const { turn } of external) turn.grant = { ...turn.grant, branchConfirmationRequired: false };
     if (clock) clock.grant = { ...clock.grant, branchConfirmationRequired: false };
   };
-  const containsSecret = (text: string) =>
-    !!chat.provider.apiKey && text.includes(chat.provider.apiKey);
   const prepare = (context: Context) => {
     const results = new ModelResults();
     const workspaceTools =
@@ -84,7 +82,7 @@ export function captureActions(source: ActionSource, sessionId: string, leaf: st
             canProceed,
             results,
             stageCitation: (citation) => pendingCitations.push(citation),
-            containsSecret,
+            containsChatSecret: text => Boolean(chat.provider.apiKey && text.includes(chat.provider.apiKey)),
           })
         : [];
     return {

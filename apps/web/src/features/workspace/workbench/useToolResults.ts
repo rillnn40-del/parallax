@@ -2,6 +2,7 @@ import {
   ORDINARY_TOOL_RESULT_LIMIT,
   PINNED_TOOL_RESULT_LIMIT,
   type ToolResultDetail,
+  ToolResultDetailSchema,
   type ToolResultList,
   type ToolResultOverview,
   type ToolResultSummary,
@@ -361,7 +362,12 @@ export function useSessionToolResultDetail(
       if (!sessionId || !executionId) {
         throw new Error("Missing result identity");
       }
-      return fetchSessionToolResultDetail(sessionId, executionId);
+      const raw = await fetchSessionToolResultDetail(sessionId, executionId);
+      const parsed = await ToolResultDetailSchema["~standard"].validate(raw);
+      if (parsed.issues || parsed.value.sessionId !== sessionId || parsed.value.executionId !== executionId) {
+        throw new Error("结果格式与当前页面不匹配，请刷新后重试。");
+      }
+      return parsed.value;
     },
   });
 

@@ -48,18 +48,22 @@ export interface AuthorizedWorkspaceSnapshot {
   readonly grantVersion: string;
 }
 
-function toDto(row: WorkspaceRow): WorkspaceDto {
+function toDto(row: WorkspaceRow, exists: boolean): WorkspaceDto {
   return {
     id: row.id,
     alias: row.alias,
     rootPath: row.root_path,
     enabled: row.enabled === 1,
-    exists: workspaceRootExists(row.root_path, row.canonical_key),
+    exists,
     version: row.version,
     securityVersion: row.security_version,
     createdAtMs: row.created_at_ms,
     updatedAtMs: row.updated_at_ms,
   };
+}
+
+async function probeDto(row: WorkspaceRow): Promise<WorkspaceDto> {
+  return toDto(row, await workspaceRootExists(row.root_path, row.canonical_key));
 }
 
 function requireWorkspaceRow(
@@ -92,11 +96,11 @@ function assertSessionExists(db: SqliteDb, sessionId: string): void {
   }
 }
 
-export function validateWorkspacePathOnHost(
+export async function validateWorkspacePathOnHost(
   rawPath: string,
   protectedDbPath?: string,
-): ValidateWorkspacePathResponse {
-  const checked = validateWorkspaceRoot(rawPath, protectedDbPath);
+): Promise<ValidateWorkspacePathResponse> {
+  const checked = await validateWorkspaceRoot(rawPath, protectedDbPath);
   return {
     valid: true,
     normalizedPath: checked.rootPath,
@@ -107,19 +111,20 @@ export function validateWorkspacePathOnHost(
   };
 }
 
-export function listWorkspaces(db: SqliteDb): WorkspaceDto[] {
+export async function listWorkspaces(db: SqliteDb): Promise<WorkspaceDto[]> {
   const rows = db
     .prepare<[], WorkspaceRow>("SELECT * FROM workspaces ORDER BY id ASC")
     .all();
-  return rows.map(toDto);
+  return Promise.all(rows.map(probeDto));
 }
 
-export function createWorkspace(
+export async function createWorkspace(
   db: SqliteDb,
   input: CreateWorkspaceInput,
-  protectedDbPath?: string,
-): WorkspaceDto {
-  const checked = validateWorkspaceRoot(input.path, protectedDbPath);
+  protectedDbPath: string | undefined,
+  onCommitted: () => void,
+): Promise<WorkspaceDto> {
+  const checked = await validateWorkspaceRoot(input.path, protectedDbPath);
   const now = Date.now();
   const id = createId("ws");
   const enabledInt = input.enabled ? 1 : 0;
@@ -157,19 +162,21 @@ export function createWorkspace(
       .get(id, input.alias, checked.rootPath, checked.canonicalKey, enabledInt, now, now);
   });
 
-  return toDto(row!);
+  onCommitted();
+  return probeDto(row!);
 }
 
-export function updateWorkspace(
+export async function updateWorkspace(
   db: SqliteDb,
   id: string,
   input: UpdateWorkspaceInput,
-  protectedDbPath?: string,
-): WorkspaceDto {
+  protectedDbPath: string | undefined,
+  onCommitted: () => void,
+): Promise<WorkspaceDto> {
   const before = requireWorkspaceRow(db, id, input.expectedVersion);
   const validatedPath =
     input.path !== undefined
-      ? validateWorkspaceRoot(input.path, protectedDbPath)
+      ? await validateWorkspaceRoot(input.path, protectedDbPath)
       : null;
 
   const nextAlias = input.alias ?? before.alias;
@@ -233,7 +240,8 @@ export function updateWorkspace(
       "工作区配置已在别处更新，请刷新后再保存。",
     );
   }
-  return toDto(row);
+  onCommitted();
+  return probeDto(row);
 }
 
 export function deleteWorkspace(db: SqliteDb, id: string): void {
@@ -247,18 +255,19 @@ export function deleteWorkspace(db: SqliteDb, id: string): void {
   });
 }
 
-export function previewWorkspaceDirectory(
+export async function previewWorkspaceDirectory(
   db: SqliteDb,
   id: string,
   relativePath = "",
-): WorkspacePreviewResponse {
+): Promise<WorkspacePreviewResponse> {
   const row = requireWorkspaceRow(db, id);
-  const listed = listContainedDirectory(
+  const listed = await listContainedDirectory(
     row.root_path,
     row.canonical_key,
     relativePath,
     WORKSPACE_LIMITS.maxListEntries,
   );
+  requireWorkspaceRow(db, id, row.version);
   return {
     workspaceId: row.id,
     alias: row.alias,
@@ -303,11 +312,11 @@ function readSessionWorkspaceVersion(db: SqliteDb, sessionId: string): number {
   return row?.version ?? 0;
 }
 
-export function getSessionWorkspaces(
+export async function getSessionWorkspaces(
   db: SqliteDb,
   sessionId: string,
-): SessionWorkspacesResponse {
-  return db.transaction(() => {
+): Promise<SessionWorkspacesResponse> {
+  const { forkOptIn, version, wsRows, grantMap } = db.transaction(() => {
     assertSessionExists(db, sessionId);
     const forkOptIn = externalActionsOptIn(db, sessionId);
     const version = readSessionWorkspaceVersion(db, sessionId);
@@ -321,38 +330,40 @@ export function getSessionWorkspaces(
       .all(sessionId);
     const grantMap = new Map(grantRows.map((g) => [g.workspace_id, g]));
 
-    const workspaces: SessionWorkspaceEntry[] = wsRows.map((row) => {
-      const state = resolveSessionGrantState(
-        row,
-        grantMap.get(row.id),
-        forkOptIn,
-      );
-      return {
-        workspaceId: row.id,
-        alias: row.alias,
-        globalEnabled: row.enabled === 1,
-        exists: workspaceRootExists(row.root_path, row.canonical_key),
-        choice: state.choice,
-        effective: state.effective,
-        reason: state.reason,
-      };
-    });
-
-    return {
-      sessionId,
-      version,
-      forkOptIn,
-      workspaces,
-      serverNowMs: Date.now(),
-    };
+    return { forkOptIn, version, wsRows, grantMap };
   })();
+
+  const workspaces: SessionWorkspaceEntry[] = await Promise.all(wsRows.map(async (row) => {
+    const state = resolveSessionGrantState(
+      row,
+      grantMap.get(row.id),
+      forkOptIn,
+    );
+    return {
+      workspaceId: row.id,
+      alias: row.alias,
+      globalEnabled: row.enabled === 1,
+      exists: await workspaceRootExists(row.root_path, row.canonical_key),
+      choice: state.choice,
+      effective: state.effective,
+      reason: state.reason,
+    };
+  }));
+
+  return {
+    sessionId,
+    version,
+    forkOptIn,
+    workspaces,
+    serverNowMs: Date.now(),
+  };
 }
 
 export function updateSessionWorkspaces(
   db: SqliteDb,
   sessionId: string,
   input: UpdateSessionWorkspacesInput,
-): SessionWorkspacesResponse {
+): void {
   runImmediateTransaction(db, (conn) => {
     assertSessionExists(conn, sessionId);
     const currentVersion = readSessionWorkspaceVersion(conn, sessionId);
@@ -386,8 +397,6 @@ export function updateSessionWorkspaces(
       upsert.run(sessionId, change.workspaceId, change.choice, nextVersion, now);
     }
   });
-
-  return getSessionWorkspaces(db, sessionId);
 }
 
 /**

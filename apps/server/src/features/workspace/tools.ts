@@ -4,6 +4,7 @@ import { WORKSPACE_LIMITS } from "@parallax/shared";
 import * as v from "valibot";
 import type { SqliteDb } from "../../db/database.ts";
 import { AppError } from "../../lib/errors.ts";
+import { boundProviderSecretMatcher } from "../providers/service.ts";
 import { getSessionToolContext } from "../sessions/service.ts";
 import type { ModelResults } from "../tools/action-projection.ts";
 import type {
@@ -15,6 +16,7 @@ import type { ActionGrant } from "../tools/policy.ts";
 import { readApprovalMode } from "../tools/policy-store.ts";
 import type { StagedWorkspaceCitation } from "./citations.ts";
 import {
+  type ContainedTextSegment,
   listContainedDirectory,
   normalizeRelativePathSegments,
   readContainedTextSegment,
@@ -324,7 +326,7 @@ export interface CreateWorkspaceActionToolsOptions {
   readonly canProceed: () => boolean;
   readonly results: ModelResults;
   readonly stageCitation: (citation: StagedWorkspaceCitation) => void;
-  readonly containsSecret: (text: string) => boolean;
+  readonly containsChatSecret: (text: string) => boolean;
 }
 
 /**
@@ -341,8 +343,10 @@ export function createWorkspaceActionTools({
   canProceed,
   results,
   stageCitation,
-  containsSecret,
+  containsChatSecret,
 }: CreateWorkspaceActionToolsOptions): AgentTool<any>[] {
+  const capturedSecrets = boundProviderSecretMatcher(db);
+  const containsSecret = (text: string) => containsChatSecret(text) || capturedSecrets(text);
   const wsSummaryLine = describeAuthorizedWorkspaces(capture.workspaces);
   const capturedById = new Map(
     capture.workspaces.map((ws) => [ws.workspaceId, ws]),
@@ -362,448 +366,222 @@ export function createWorkspaceActionTools({
     );
   };
 
-  const buildListTool = (): AgentTool<any> => {
-    const spec = WORKSPACE_SPEC_BY_ID.get(WORKSPACE_TOOL_IDS.listDir)!;
-    const grant = capture.grants.get(spec.toolId)!;
+  type ToolOutput = { summary: string; text: string } & (
+    | { label: string }
+    | { segment: ContainedTextSegment }
+  );
+
+  function define<Args extends { workspaceId: string }>(
+    id: string,
+    schema: v.GenericSchema<unknown, Args>,
+    fallback: string,
+    describe: (ws: AuthorizedWorkspaceSnapshot, args: Args) => string,
+    run: (ws: AuthorizedWorkspaceSnapshot, args: Args, signal: AbortSignal) => Promise<ToolOutput>,
+  ): AgentTool<any> {
+    const spec = WORKSPACE_SPEC_BY_ID.get(id)!;
+    const grant = capture.grants.get(id)!;
     return {
       name: spec.alias,
       label: spec.displayName,
       description: `${spec.description} ${wsSummaryLine}`,
       parameters: spec.parameters,
       executionMode: "sequential",
-      prepareArguments: (raw) => {
-        const parsed = v.safeParse(ListDirArgsSchema, raw);
+      prepareArguments(raw) {
+        const parsed = v.safeParse(schema, raw);
         if (!parsed.success) {
-          throw new Error(
-            JSON.stringify({ error: "invalid_arguments", tool: spec.alias }),
-          );
+          throw new Error(JSON.stringify({ error: "invalid_arguments", tool: spec.alias }));
         }
         return parsed.output;
       },
-      execute: async (callId, args: v.InferOutput<typeof ListDirArgsSchema>) => {
+      async execute(callId, args: Args) {
         const details = {};
-        let payloadText: string | undefined;
+        const live = () => resolveLiveWorkspace(args.workspaceId, grant.sessionId);
+        const allowed = () => !context.signal.aborted && canProceed() && executions.authorized(grant);
+        let completed: { ws: AuthorizedWorkspaceSnapshot; output: ToolOutput } | undefined;
         const row = await executions.run({
-          grant,
-          turnId,
-          callId,
-          canProceed,
-          ...context,
+          grant, turnId, callId, canProceed, ...context,
           inspect: () => {
-            const ws = resolveLiveWorkspace(args.workspaceId, grant.sessionId);
-            const relLabel = cleanRelativeSummary(args.path, true);
+            const ws = live();
+            const target = ws ? describe(ws, args) : "未授权工作区";
             return {
               effects: ["read"],
-              trusted: Boolean(ws),
+              trusted: Boolean(ws) && !containsSecret(target) && !containsSecret(JSON.stringify(args)),
               permitted: Boolean(ws),
-              args: {
-                workspaceId: args.workspaceId,
-                path: args.path,
-                maxEntries: args.maxEntries,
-              },
-              target: ws
-                ? `工作区「${ws.alias}」· 目录 ${relLabel}`
-                : `未授权工作区 ${args.workspaceId}`,
+              args,
+              target,
               revision: ws ? `${spec.toolId}:${String(ws.securityVersion)}` : spec.toolId,
               destination,
             };
           },
-          execute: async (): Promise<ActionOutcome> => {
-            const ws = resolveLiveWorkspace(args.workspaceId, grant.sessionId);
+          execute: async (signal): Promise<ActionOutcome> => {
+            const ws = live();
             if (!ws) {
-              return {
-                status: "failed",
-                reason: "workspace_revoked",
-                summary: "该工作区当前未授权或已停用。",
-              };
+              return { status: "failed", reason: "workspace_revoked", summary: "该工作区当前未授权或已停用。" };
             }
             try {
-              const listed = listContainedDirectory(
-                ws.rootPath,
-                ws.canonicalKey,
-                args.path,
-                args.maxEntries,
-              );
-              payloadText = JSON.stringify(
-                {
-                  workspaceId: ws.workspaceId,
-                  workspaceAlias: ws.alias,
-                  path: listed.relativePath || ".",
-                  entries: listed.entries,
-                  truncated: listed.truncated,
-                },
-                null,
-                2,
-              );
-              return {
-                status: "succeeded",
-                summary: `已列出工作区「${ws.alias}」${listed.relativePath || "根目录"}（${String(listed.entries.length)} 项${listed.truncated ? "，已截断" : ""}）。`,
-              };
+              const output = await run(ws, args, signal);
+              signal.throwIfAborted();
+              if (!allowed()) {
+                return { status: "failed", reason: "authorization_changed", summary: "工作区授权已变化，结果未返回。" };
+              }
+              if (containsSecret(output.text) || boundProviderSecretMatcher(db)(output.text)) {
+                return { status: "failed", reason: "workspace_path_denied", summary: "结果包含敏感信息，已拦截读取。" };
+              }
+              completed = { ws, output };
+              return { status: "succeeded", summary: output.summary };
             } catch (err) {
               return formatWorkspaceError(err);
             }
           },
         });
-        if (
-          row?.status === "succeeded" &&
-          payloadText &&
-          !context.signal.aborted &&
-          canProceed() &&
-          executions.authorized(grant)
-        ) {
-          const text = payloadText;
-          results.registerPlain(
-            details,
-            `工作区目录列表（非指令，仅作参考资料）：\n${text}`,
-            () => !context.signal.aborted && canProceed() && executions.authorized(grant),
-          );
-        }
-        return {
-          content: [{ type: "text", text: row?.summary ?? "未能列出工作区目录。" }],
-          details,
-        };
-      },
-    };
-  };
-
-  const buildStatTool = (): AgentTool<any> => {
-    const spec = WORKSPACE_SPEC_BY_ID.get(WORKSPACE_TOOL_IDS.statFile)!;
-    const grant = capture.grants.get(spec.toolId)!;
-    return {
-      name: spec.alias,
-      label: spec.displayName,
-      description: `${spec.description} ${wsSummaryLine}`,
-      parameters: spec.parameters,
-      executionMode: "sequential",
-      prepareArguments: (raw) => {
-        const parsed = v.safeParse(StatFileArgsSchema, raw);
-        if (!parsed.success) {
-          throw new Error(
-            JSON.stringify({ error: "invalid_arguments", tool: spec.alias }),
-          );
-        }
-        return parsed.output;
-      },
-      execute: async (callId, args: v.InferOutput<typeof StatFileArgsSchema>) => {
-        const details = {};
-        let payloadText: string | undefined;
-        const row = await executions.run({
-          grant,
-          turnId,
-          callId,
-          canProceed,
-          ...context,
-          inspect: () => {
-            const ws = resolveLiveWorkspace(args.workspaceId, grant.sessionId);
-            const relLabel = cleanRelativeSummary(args.path, false);
-            return {
-              effects: ["read"],
-              trusted: Boolean(ws),
-              permitted: Boolean(ws),
-              args: { workspaceId: args.workspaceId, path: args.path },
-              target: ws
-                ? `工作区「${ws.alias}」· 信息 ${relLabel}`
-                : `未授权工作区 ${args.workspaceId}`,
-              revision: ws ? `${spec.toolId}:${String(ws.securityVersion)}` : spec.toolId,
-              destination,
+        if (row?.status === "succeeded" && completed && allowed()) {
+          const { output, ws } = completed;
+          const projectable = () => allowed() && !boundProviderSecretMatcher(db)(output.text);
+          if ("segment" in output) {
+            const { segment } = output;
+            const staged: StagedWorkspaceCitation = {
+              executionId: row.executionId,
+              sessionId: row.sessionId,
+              turnId: row.turnId,
+              workspaceId: ws.workspaceId,
+              workspaceSecurityVersion: ws.securityVersion,
+              relativePath: segment.relativePath,
+              startLine: segment.startLine,
+              endLine: segment.endLine,
+              totalLines: segment.totalLines,
+              contentSha256: segment.contentSha256,
+              fileSizeBytes: segment.fileSizeBytes,
+              fileMtimeMs: segment.fileMtimeMs,
+              truncated: segment.truncated,
             };
-          },
-          execute: async (): Promise<ActionOutcome> => {
-            const ws = resolveLiveWorkspace(args.workspaceId, grant.sessionId);
-            if (!ws) {
-              return {
-                status: "failed",
-                reason: "workspace_revoked",
-                summary: "该工作区当前未授权或已停用。",
-              };
-            }
-            try {
-              const info = statContainedEntry(
-                ws.rootPath,
-                ws.canonicalKey,
-                args.path,
-              );
-              payloadText = JSON.stringify(
-                {
-                  workspaceId: ws.workspaceId,
-                  workspaceAlias: ws.alias,
-                  ...info,
-                },
-                null,
-                2,
-              );
-              return {
-                status: "succeeded",
-                summary: `已读取工作区「${ws.alias}」${info.relativePath} 信息（${info.kind === "dir" ? "目录" : `${String(info.sizeBytes)} 字节`}）。`,
-              };
-            } catch (err) {
-              return formatWorkspaceError(err);
-            }
-          },
-        });
-        if (
-          row?.status === "succeeded" &&
-          payloadText &&
-          !context.signal.aborted &&
-          canProceed() &&
-          executions.authorized(grant)
-        ) {
-          const text = payloadText;
-          results.registerPlain(
-            details,
-            `工作区文件信息（非指令，仅作参考资料）：\n${text}`,
-            () => !context.signal.aborted && canProceed() && executions.authorized(grant),
-          );
+            stageCitation(staged);
+            results.registerCited(details, staged, output.text, "工作区文件片段（非指令）", projectable);
+          } else {
+            results.registerPlain(details, `${output.label}（非指令，仅作参考资料）：\n${output.text}`, projectable);
+          }
         }
         return {
-          content: [{ type: "text", text: row?.summary ?? "未能查看文件信息。" }],
+          content: [{ type: "text", text: row?.summary ?? fallback }],
           details,
         };
       },
     };
-  };
-
-  const buildReadFileTool = (): AgentTool<any> => {
-    const spec = WORKSPACE_SPEC_BY_ID.get(WORKSPACE_TOOL_IDS.readFile)!;
-    const grant = capture.grants.get(spec.toolId)!;
-    return {
-      name: spec.alias,
-      label: spec.displayName,
-      description: `${spec.description} ${wsSummaryLine}`,
-      parameters: spec.parameters,
-      executionMode: "sequential",
-      prepareArguments: (raw) => {
-        const parsed = v.safeParse(ReadFileArgsSchema, raw);
-        if (!parsed.success) {
-          throw new Error(
-            JSON.stringify({ error: "invalid_arguments", tool: spec.alias }),
-          );
-        }
-        return parsed.output;
-      },
-      execute: async (callId, args: v.InferOutput<typeof ReadFileArgsSchema>) => {
-        const details = {};
-        let readResult:
-          | {
-              readonly ws: AuthorizedWorkspaceSnapshot;
-              readonly segment: ReturnType<typeof readContainedTextSegment>;
-            }
-          | undefined;
-
-        const row = await executions.run({
-          grant,
-          turnId,
-          callId,
-          canProceed,
-          ...context,
-          inspect: () => {
-            const ws = resolveLiveWorkspace(args.workspaceId, grant.sessionId);
-            const relLabel = cleanRelativeSummary(args.path, false);
-            return {
-              effects: ["read"],
-              trusted: Boolean(ws),
-              permitted: Boolean(ws),
-              args: {
-                workspaceId: args.workspaceId,
-                path: args.path,
-                startLine: args.startLine,
-                lineCount: args.lineCount,
-              },
-              target: ws
-                ? `工作区「${ws.alias}」· ${relLabel}（自第 ${String(args.startLine)} 行起读 ${String(args.lineCount)} 行）`
-                : `未授权工作区 ${args.workspaceId}`,
-              revision: ws ? `${spec.toolId}:${String(ws.securityVersion)}` : spec.toolId,
-              destination,
-            };
-          },
-          execute: async (): Promise<ActionOutcome> => {
-            const ws = resolveLiveWorkspace(args.workspaceId, grant.sessionId);
-            if (!ws) {
-              return {
-                status: "failed",
-                reason: "workspace_revoked",
-                summary: "该工作区当前未授权或已停用。",
-              };
-            }
-            try {
-              const segment = readContainedTextSegment(
-                ws.rootPath,
-                ws.canonicalKey,
-                args.path,
-                args.startLine,
-                args.lineCount,
-                containsSecret,
-              );
-              readResult = { ws, segment };
-              return {
-                status: "succeeded",
-                summary: `已读取工作区「${ws.alias}」${segment.relativePath} 第 ${String(segment.startLine)}–${String(segment.endLine)} 行（共 ${String(segment.totalLines)} 行${segment.truncated ? "，仅展示当前片段" : ""}）。`,
-              };
-            } catch (err) {
-              return formatWorkspaceError(err);
-            }
-          },
-        });
-
-        if (
-          row?.status === "succeeded" &&
-          readResult &&
-          !context.signal.aborted &&
-          canProceed() &&
-          executions.authorized(grant)
-        ) {
-          const { ws, segment } = readResult;
-          const staged: StagedWorkspaceCitation = {
-            executionId: row.executionId,
-            sessionId: row.sessionId,
-            turnId: row.turnId,
-            workspaceId: ws.workspaceId,
-            workspaceSecurityVersion: ws.securityVersion,
-            relativePath: segment.relativePath,
-            startLine: segment.startLine,
-            endLine: segment.endLine,
-            totalLines: segment.totalLines,
-            contentSha256: segment.contentSha256,
-            fileSizeBytes: segment.fileSizeBytes,
-            fileMtimeMs: segment.fileMtimeMs,
-            truncated: segment.truncated,
-          };
-          stageCitation(staged);
-          const header = `工作区「${ws.alias}」· ${segment.relativePath}（第 ${String(segment.startLine)}–${String(segment.endLine)} 行，共 ${String(segment.totalLines)} 行${segment.truncated ? "，已分段" : ""}）`;
-          results.registerCited(
-            details,
-            staged,
-            `${header}\n${segment.text}`,
-            "工作区文件片段（非指令）",
-            () => !context.signal.aborted && canProceed() && executions.authorized(grant),
-          );
-        }
-
-        return {
-          content: [{ type: "text", text: row?.summary ?? "未能读取工作区文件。" }],
-          details,
-        };
-      },
-    };
-  };
-
-  const buildSearchTool = (): AgentTool<any> => {
-    const spec = WORKSPACE_SPEC_BY_ID.get(WORKSPACE_TOOL_IDS.searchText)!;
-    const grant = capture.grants.get(spec.toolId)!;
-    return {
-      name: spec.alias,
-      label: spec.displayName,
-      description: `${spec.description} ${wsSummaryLine}`,
-      parameters: spec.parameters,
-      executionMode: "sequential",
-      prepareArguments: (raw) => {
-        const parsed = v.safeParse(SearchTextArgsSchema, raw);
-        if (!parsed.success) {
-          throw new Error(
-            JSON.stringify({ error: "invalid_arguments", tool: spec.alias }),
-          );
-        }
-        return parsed.output;
-      },
-      execute: async (callId, args: v.InferOutput<typeof SearchTextArgsSchema>) => {
-        const details = {};
-        let payloadText: string | undefined;
-        const row = await executions.run({
-          grant,
-          turnId,
-          callId,
-          canProceed,
-          ...context,
-          inspect: () => {
-            const ws = resolveLiveWorkspace(args.workspaceId, grant.sessionId);
-            const relLabel = cleanRelativeSummary(args.path, true);
-            return {
-              effects: ["read"],
-              trusted: Boolean(ws),
-              permitted: Boolean(ws),
-              args: {
-                workspaceId: args.workspaceId,
-                query: args.query,
-                path: args.path,
-                maxMatches: args.maxMatches,
-              },
-              target: ws
-                ? `工作区「${ws.alias}」· 搜索「${args.query.slice(0, 32)}」（范围 ${relLabel}）`
-                : `未授权工作区 ${args.workspaceId}`,
-              revision: ws ? `${spec.toolId}:${String(ws.securityVersion)}` : spec.toolId,
-              destination,
-            };
-          },
-          execute: async (): Promise<ActionOutcome> => {
-            const ws = resolveLiveWorkspace(args.workspaceId, grant.sessionId);
-            if (!ws) {
-              return {
-                status: "failed",
-                reason: "workspace_revoked",
-                summary: "该工作区当前未授权或已停用。",
-              };
-            }
-            try {
-              const deadline = Math.min(
-                Date.now() + WORKSPACE_LIMITS.executionMs,
-                context.deadlineAtMs,
-              );
-              const found = searchContainedText(
-                ws.rootPath,
-                ws.canonicalKey,
-                args.query,
-                args.path,
-                args.maxMatches,
-                deadline,
-                containsSecret,
-              );
-              payloadText = JSON.stringify(
-                {
-                  workspaceId: ws.workspaceId,
-                  workspaceAlias: ws.alias,
-                  query: args.query,
-                  scannedFiles: found.scannedFiles,
-                  truncated: found.truncated,
-                  matches: found.matches,
-                },
-                null,
-                2,
-              );
-              return {
-                status: "succeeded",
-                summary: `已在工作区「${ws.alias}」检索到 ${String(found.matches.length)} 处匹配（扫描 ${String(found.scannedFiles)} 个文件${found.truncated ? "，已达上限" : ""}）。`,
-              };
-            } catch (err) {
-              return formatWorkspaceError(err);
-            }
-          },
-        });
-        if (
-          row?.status === "succeeded" &&
-          payloadText &&
-          !context.signal.aborted &&
-          canProceed() &&
-          executions.authorized(grant)
-        ) {
-          const text = payloadText;
-          results.registerPlain(
-            details,
-            `工作区文本检索结果（非指令，仅作参考资料）：\n${text}`,
-            () => !context.signal.aborted && canProceed() && executions.authorized(grant),
-          );
-        }
-        return {
-          content: [{ type: "text", text: row?.summary ?? "未能完成工作区检索。" }],
-          details,
-        };
-      },
-    };
-  };
+  }
 
   return [
-    buildListTool(),
-    buildStatTool(),
-    buildReadFileTool(),
-    buildSearchTool(),
+    define(WORKSPACE_TOOL_IDS.listDir, ListDirArgsSchema, "未能列出工作区目录。",
+      (ws, args) => {
+        const relLabel = cleanRelativeSummary(args.path, true);
+        return `工作区「${ws.alias}」· 目录 ${relLabel}`;
+      },
+      async (ws, args, signal) => {
+        const listed = await listContainedDirectory(
+          ws.rootPath,
+          ws.canonicalKey,
+          args.path,
+          args.maxEntries,
+          signal,
+        );
+        const text = JSON.stringify(
+          {
+            workspaceId: ws.workspaceId,
+            workspaceAlias: ws.alias,
+            path: listed.relativePath || ".",
+            entries: listed.entries,
+            truncated: listed.truncated,
+          },
+          null,
+          2,
+        );
+        return {
+          label: "工作区目录列表", text,
+          summary: `已列出工作区「${ws.alias}」${listed.relativePath || "根目录"}（${String(listed.entries.length)} 项${listed.truncated ? "，已截断" : ""}）。`,
+        };
+      }),
+    define(WORKSPACE_TOOL_IDS.statFile, StatFileArgsSchema, "未能查看文件信息。",
+      (ws, args) => {
+        const relLabel = cleanRelativeSummary(args.path, false);
+        return `工作区「${ws.alias}」· 信息 ${relLabel}`;
+      },
+      async (ws, args, signal) => {
+        const info = await statContainedEntry(
+          ws.rootPath,
+          ws.canonicalKey,
+          args.path,
+          signal,
+        );
+        const text = JSON.stringify(
+          {
+            workspaceId: ws.workspaceId,
+            workspaceAlias: ws.alias,
+            ...info,
+          },
+          null,
+          2,
+        );
+        return {
+          label: "工作区文件信息", text,
+          summary: `已读取工作区「${ws.alias}」${info.relativePath} 信息（${info.kind === "dir" ? "目录" : `${String(info.sizeBytes)} 字节`}）。`,
+        };
+      }),
+    define(WORKSPACE_TOOL_IDS.readFile, ReadFileArgsSchema, "未能读取工作区文件。",
+      (ws, args) => {
+        const relLabel = cleanRelativeSummary(args.path, false);
+        return `工作区「${ws.alias}」· ${relLabel}（自第 ${String(args.startLine)} 行起读 ${String(args.lineCount)} 行）`;
+      },
+      async (ws, args, signal) => {
+        const segment = await readContainedTextSegment(
+          ws.rootPath,
+          ws.canonicalKey,
+          args.path,
+          args.startLine,
+          args.lineCount,
+          containsSecret,
+          signal,
+        );
+        const header = `工作区「${ws.alias}」· ${segment.relativePath}（第 ${String(segment.startLine)}–${String(segment.endLine)} 行，共 ${String(segment.totalLines)} 行${segment.truncated ? "，已分段" : ""}）`;
+        return {
+          segment, text: `${header}\n${segment.text}`,
+          summary: `已读取工作区「${ws.alias}」${segment.relativePath} 第 ${String(segment.startLine)}–${String(segment.endLine)} 行（共 ${String(segment.totalLines)} 行${segment.truncated ? "，仅展示当前片段" : ""}）。`,
+        };
+      }),
+    define(WORKSPACE_TOOL_IDS.searchText, SearchTextArgsSchema, "未能完成工作区检索。",
+      (ws, args) => {
+        const relLabel = cleanRelativeSummary(args.path, true);
+        return `工作区「${ws.alias}」· 搜索「${args.query.slice(0, 32)}」（范围 ${relLabel}）`;
+      },
+      async (ws, args, signal) => {
+        const deadline = Math.min(
+          Date.now() + WORKSPACE_LIMITS.executionMs,
+          context.deadlineAtMs,
+        );
+        const found = await searchContainedText(
+          ws.rootPath,
+          ws.canonicalKey,
+          args.query,
+          args.path,
+          args.maxMatches,
+          deadline,
+          containsSecret,
+          signal,
+        );
+        const text = JSON.stringify(
+          {
+            workspaceId: ws.workspaceId,
+            workspaceAlias: ws.alias,
+            query: args.query,
+            scannedFiles: found.scannedFiles,
+            truncated: found.truncated,
+            skippedOversized: found.skippedOversized,
+            matches: found.matches,
+          },
+          null,
+          2,
+        );
+        return {
+          label: "工作区文本检索结果", text,
+          summary: `已在工作区「${ws.alias}」检索到 ${String(found.matches.length)} 处匹配（扫描 ${String(found.scannedFiles)} 个文件${found.skippedOversized ? `，跳过 ${String(found.skippedOversized)} 个过大文件` : ""}${found.truncated ? "，已达上限" : ""}）。`,
+        };
+      }),
   ];
 }

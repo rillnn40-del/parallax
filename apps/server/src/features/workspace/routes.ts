@@ -30,74 +30,72 @@ export function createWorkspaceRoutes({
   executions,
   protectedDbPath,
 }: WorkspaceRoutesDeps) {
+  // Wake invalid approvals immediately after commit, before awaiting any filesystem probe.
+  const recheck = () => executions.recheckPending();
   return new Hono()
-    .get("/workspaces", (c) => {
+    .get("/workspaces", async (c) => {
       c.header("Cache-Control", "private, no-store");
       return c.json(
-        { workspaces: listWorkspaces(db), serverNowMs: Date.now() },
+        { workspaces: await listWorkspaces(db), serverNowMs: Date.now() },
         200,
       );
     })
     .post(
       "/workspaces/validate",
       jsonValidator(ValidateWorkspacePathInputSchema),
-      (c) => {
+      async (c) => {
         c.header("Cache-Control", "private, no-store");
         const { path } = c.req.valid("json");
-        return c.json(validateWorkspacePathOnHost(path, protectedDbPath), 200);
+        return c.json(await validateWorkspacePathOnHost(path, protectedDbPath), 200);
       },
     )
-    .post("/workspaces", jsonValidator(CreateWorkspaceInputSchema), (c) => {
+    .post("/workspaces", jsonValidator(CreateWorkspaceInputSchema), async (c) => {
       c.header("Cache-Control", "private, no-store");
-      const created = createWorkspace(db, c.req.valid("json"), protectedDbPath);
-      executions.recheckPending();
+      const created = await createWorkspace(db, c.req.valid("json"), protectedDbPath, recheck);
       return c.json(created, 201);
     })
     .patch(
       "/workspaces/:id",
       jsonValidator(UpdateWorkspaceInputSchema),
-      (c) => {
+      async (c) => {
         c.header("Cache-Control", "private, no-store");
-        const updated = updateWorkspace(
+        const updated = await updateWorkspace(
           db,
           c.req.param("id"),
           c.req.valid("json"),
           protectedDbPath,
+          recheck,
         );
-        executions.recheckPending();
         return c.json(updated, 200);
       },
     )
     .delete("/workspaces/:id", (c) => {
       c.header("Cache-Control", "private, no-store");
       deleteWorkspace(db, c.req.param("id"));
-      executions.recheckPending();
+      recheck();
       return c.body(null, 204);
     })
-    .get("/workspaces/:id/preview", (c) => {
+    .get("/workspaces/:id/preview", async (c) => {
       c.header("Cache-Control", "private, no-store");
       const relativePath = c.req.query("path") ?? "";
       return c.json(
-        previewWorkspaceDirectory(db, c.req.param("id"), relativePath),
+        await previewWorkspaceDirectory(db, c.req.param("id"), relativePath),
         200,
       );
     })
-    .get("/sessions/:id/workspaces", (c) => {
+    .get("/sessions/:id/workspaces", async (c) => {
       c.header("Cache-Control", "private, no-store");
-      return c.json(getSessionWorkspaces(db, c.req.param("id")), 200);
+      return c.json(await getSessionWorkspaces(db, c.req.param("id")), 200);
     })
     .patch(
       "/sessions/:id/workspaces",
       jsonValidator(UpdateSessionWorkspacesInputSchema),
-      (c) => {
+      async (c) => {
         c.header("Cache-Control", "private, no-store");
-        const updated = updateSessionWorkspaces(
-          db,
-          c.req.param("id"),
-          c.req.valid("json"),
-        );
-        executions.recheckPending();
-        return c.json(updated, 200);
+        const sessionId = c.req.param("id");
+        updateSessionWorkspaces(db, sessionId, c.req.valid("json"));
+        recheck();
+        return c.json(await getSessionWorkspaces(db, sessionId), 200);
       },
     );
 }

@@ -1,15 +1,6 @@
 import { createHash } from "node:crypto";
-import {
-  type Dirent,
-  closeSync,
-  constants,
-  fstatSync,
-  lstatSync,
-  openSync,
-  readdirSync,
-  readSync,
-  realpathSync,
-} from "node:fs";
+import { constants, type BigIntStats, type Dirent } from "node:fs";
+import fs from "node:fs/promises";
 import { homedir } from "node:os";
 import {
   basename,
@@ -107,7 +98,7 @@ export function isSensitiveSegment(segment: string): boolean {
   return false;
 }
 
-function resolveProtectedDirs(protectedDbPath?: string): string[] {
+async function resolveProtectedDirs(protectedDbPath?: string): Promise<string[]> {
   const blocked: string[] = [];
   if (
     protectedDbPath &&
@@ -116,13 +107,13 @@ function resolveProtectedDirs(protectedDbPath?: string): string[] {
   ) {
     try {
       const dbDir = dirname(resolve(protectedDbPath));
-      blocked.push(canonicalPathKey(realpathSync.native(dbDir)));
+      blocked.push(canonicalPathKey(await fs.realpath(dbDir)));
     } catch {
       blocked.push(canonicalPathKey(dirname(resolve(protectedDbPath))));
     }
   }
   try {
-    const home = realpathSync.native(homedir());
+    const home = await fs.realpath(homedir());
     for (const sub of BLOCKED_HOME_SUBDIRS) {
       blocked.push(canonicalPathKey(join(home, sub)));
     }
@@ -144,10 +135,10 @@ export interface ValidatedWorkspaceRoot {
  * Validates a user-supplied local directory path on the host server before
  * registering or updating an authorized workspace.
  */
-export function validateWorkspaceRoot(
+export async function validateWorkspaceRoot(
   rawPath: string,
   protectedDbPath?: string,
-): ValidatedWorkspaceRoot {
+): Promise<ValidatedWorkspaceRoot> {
   const trimmed = rawPath.trim();
   if (
     trimmed.length === 0 ||
@@ -168,9 +159,9 @@ export function validateWorkspaceRoot(
     );
   }
 
-  let lstat: ReturnType<typeof lstatSync>;
+  let lstat;
   try {
-    lstat = lstatSync(trimmed);
+    lstat = await fs.lstat(trimmed);
   } catch {
     throw new AppError(
       400,
@@ -195,7 +186,7 @@ export function validateWorkspaceRoot(
 
   let realRoot: string;
   try {
-    realRoot = realpathSync.native(trimmed);
+    realRoot = await fs.realpath(trimmed);
   } catch {
     throw new AppError(
       400,
@@ -223,7 +214,7 @@ export function validateWorkspaceRoot(
   }
 
   const key = canonicalPathKey(realRoot);
-  const protectedDirs = resolveProtectedDirs(protectedDbPath);
+  const protectedDirs = await resolveProtectedDirs(protectedDbPath);
   for (const blocked of protectedDirs) {
     if (isPathInsideOrEqual(blocked, key) || isPathInsideOrEqual(key, blocked)) {
       throw new AppError(
@@ -234,7 +225,7 @@ export function validateWorkspaceRoot(
     }
   }
 
-  const preview = listContainedDirectory(realRoot, key, "", 50);
+  const preview = await listContainedDirectory(realRoot, key, "", 50);
   const suggestedAlias = rootLeaf.slice(0, 80) || "本地工作区";
   return {
     rootPath: realRoot,
@@ -245,20 +236,25 @@ export function validateWorkspaceRoot(
   };
 }
 
-export function workspaceRootExists(
+export async function workspaceRootExists(
   rootPath: string,
   expectedCanonicalKey: string,
-): boolean {
+): Promise<boolean> {
   try {
-    const lstat = lstatSync(rootPath);
+    const lstat = await fs.lstat(rootPath);
     if (lstat.isSymbolicLink() || !lstat.isDirectory()) {
       return false;
     }
-    const real = realpathSync.native(rootPath);
+    const real = await fs.realpath(rootPath);
     return canonicalPathKey(real) === expectedCanonicalKey;
   } catch {
     return false;
   }
+}
+
+function unsupportedSegment(name: string): boolean {
+  return name.endsWith(".") || name.endsWith(" ") ||
+    (process.platform === "win32" && name.includes(":"));
 }
 
 export function normalizeRelativePathSegments(
@@ -305,11 +301,11 @@ export function normalizeRelativePathSegments(
       );
     }
     // Windows silently strips trailing dots and spaces, which could bypass name rules.
-    if (seg.endsWith(".") || seg.endsWith(" ")) {
+    if (unsupportedSegment(seg)) {
       throw new AppError(
         403,
         "WORKSPACE_PATH_DENIED",
-        "路径段末尾不能包含点号或空格。",
+        "路径段包含不支持的字符或以点号、空格结尾。",
       );
     }
     if (WINDOWS_RESERVED_NAME_RE.test(seg)) {
@@ -334,6 +330,7 @@ export function normalizeRelativePathSegments(
 export interface ContainedTarget {
   readonly realRoot: string;
   readonly realTarget: string;
+  readonly identity: BigIntStats;
   readonly relativePath: string;
   readonly kind: "file" | "dir";
   readonly sizeBytes: number;
@@ -369,34 +366,36 @@ function assertContainedRealPath(
       "目标路径超出已授权工作区范围，已拒绝访问。",
     );
   }
+  normalizeRelativePathSegments(rel, true);
 }
 
 /**
- * Walks every path segment with `lstatSync` to reject symlinks, Windows NTFS
+ * Walks every path segment with `lstat` to reject symlinks, Windows NTFS
  * junctions, sibling-prefix escapes, drive/case tricks, and hidden/sensitive files.
  */
-export function resolveContainedPath(
+export async function resolveContainedPath(
   rootPath: string,
   expectedCanonicalKey: string,
   relativePath: string,
   options?: { readonly allowEmpty?: boolean },
-): ContainedTarget {
+): Promise<ContainedTarget> {
   const segments = normalizeRelativePathSegments(
     relativePath,
     options?.allowEmpty ?? false,
   );
 
   let realRoot: string;
+  let lastStat: BigIntStats;
   try {
-    const rootLstat = lstatSync(rootPath);
-    if (rootLstat.isSymbolicLink() || !rootLstat.isDirectory()) {
+    lastStat = await fs.lstat(rootPath, { bigint: true });
+    if (lastStat.isSymbolicLink() || !lastStat.isDirectory()) {
       throw new AppError(
         403,
         "WORKSPACE_PATH_DENIED",
         "授权工作区目录不可用或已被替换。",
       );
     }
-    realRoot = realpathSync.native(rootPath);
+    realRoot = await fs.realpath(rootPath);
   } catch (err) {
     if (err instanceof AppError) throw err;
     throw new AppError(
@@ -414,11 +413,10 @@ export function resolveContainedPath(
   }
 
   let current = realRoot;
-  let lastStat = lstatSync(realRoot);
   for (const seg of segments) {
     const next = join(current, seg);
     try {
-      lastStat = lstatSync(next);
+      lastStat = await fs.lstat(next, { bigint: true });
     } catch {
       throw new AppError(
         404,
@@ -438,7 +436,7 @@ export function resolveContainedPath(
 
   let realTarget: string;
   try {
-    realTarget = realpathSync.native(current);
+    realTarget = await fs.realpath(current);
   } catch {
     throw new AppError(404, "WORKSPACE_FILE_NOT_FOUND", "无法解析目标路径。");
   }
@@ -462,141 +460,124 @@ export function resolveContainedPath(
     realTarget,
     relativePath: segments.join("/"),
     kind,
-    sizeBytes: lastStat.size,
-    modifiedAtMs: Math.trunc(lastStat.mtimeMs),
+    identity: lastStat,
+    sizeBytes: Number(lastStat.size),
+    modifiedAtMs: Number(lastStat.mtimeMs),
   };
 }
 
-export function listContainedDirectory(
+function visibleEntry(entry: Dirent): boolean {
+  const name = entry.name;
+  return (entry.isDirectory() || entry.isFile()) && !entry.isSymbolicLink() &&
+    !isSensitiveSegment(name) && !WINDOWS_RESERVED_NAME_RE.test(name) &&
+    !CONTROL_CHAR_RE.test(name) && !unsupportedSegment(name);
+}
+
+function byName(a: Dirent, b: Dirent): number {
+  return a.name.localeCompare(b.name) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+}
+
+function foldersFirst(a: Dirent, b: Dirent): number {
+  return Number(b.isDirectory()) - Number(a.isDirectory()) || byName(a, b);
+}
+
+// Retain only the best candidates. Async directory iteration closes the handle on early exit.
+async function directoryEntries(
+  target: ContainedTarget, limit: number, compare: typeof byName,
+  signal: AbortSignal | undefined, deadline: number,
+) {
+  const entries: Dirent[] = [];
+  let truncated = false;
+  signal?.throwIfAborted();
+  try {
+    const dir = await fs.opendir(target.realTarget);
+    for await (const entry of dir) {
+      signal?.throwIfAborted();
+      if (Date.now() >= deadline) {
+        truncated = true;
+        break;
+      }
+      if (!visibleEntry(entry)) continue;
+      entries.push(entry);
+      if (entries.length >= limit * 2) {
+        entries.sort(compare);
+        entries.length = limit;
+        truncated = true;
+      }
+    }
+  } catch {
+    signal?.throwIfAborted();
+    throw new AppError(403, "WORKSPACE_PATH_DENIED", "无法读取目录内容。");
+  }
+  signal?.throwIfAborted();
+  return { entries: entries.sort(compare).slice(0, limit), truncated: truncated || entries.length > limit };
+}
+
+export async function listContainedDirectory(
   rootPath: string,
   expectedCanonicalKey: string,
   relativePath: string,
   maxEntries: number = WORKSPACE_LIMITS.maxListEntries,
-): {
-  readonly relativePath: string;
-  readonly entries: WorkspacePreviewEntry[];
-  readonly truncated: boolean;
-} {
-  const limit = Math.max(
-    1,
-    Math.min(maxEntries, WORKSPACE_LIMITS.maxListEntries),
-  );
-  const target = resolveContainedPath(
-    rootPath,
-    expectedCanonicalKey,
-    relativePath,
-    { allowEmpty: true },
-  );
+  signal?: AbortSignal,
+) {
+  const limit = Math.max(1, Math.min(maxEntries, WORKSPACE_LIMITS.maxListEntries));
+  const target = await resolveContainedPath(rootPath, expectedCanonicalKey, relativePath, { allowEmpty: true });
   if (target.kind !== "dir") {
     throw new AppError(400, "WORKSPACE_NOT_DIRECTORY", "指定路径不是目录。");
   }
-
-  let dirents: Dirent[];
-  try {
-    dirents = readdirSync(target.realTarget, { withFileTypes: true });
-  } catch {
-    throw new AppError(403, "WORKSPACE_PATH_DENIED", "无法读取目录内容。");
-  }
-
-  const visible: WorkspacePreviewEntry[] = [];
-  for (const dirent of dirents) {
-    const name = String(dirent.name);
-    if (
-      dirent.isSymbolicLink() ||
-      isSensitiveSegment(name) ||
-      WINDOWS_RESERVED_NAME_RE.test(name) ||
-      name.endsWith(".") ||
-      name.endsWith(" ")
-    ) {
-      continue;
-    }
-    const full = join(target.realTarget, name);
-    let st: ReturnType<typeof lstatSync>;
-    try {
-      st = lstatSync(full);
-    } catch {
-      continue;
-    }
-    if (st.isSymbolicLink()) {
-      continue;
-    }
+  const deadline = Date.now() + WORKSPACE_LIMITS.executionMs;
+  const listed = await directoryEntries(target, limit, foldersFirst, signal, deadline);
+  const entries: WorkspacePreviewEntry[] = [];
+  for (const { name } of listed.entries) {
+    signal?.throwIfAborted();
+    if (Date.now() >= deadline) return { relativePath: target.relativePath, entries, truncated: true };
     const rel = target.relativePath ? `${target.relativePath}/${name}` : name;
-    if (st.isDirectory()) {
-      visible.push({ name, relativePath: rel, kind: "dir" });
-    } else if (st.isFile()) {
-      visible.push({
-        name,
-        relativePath: rel,
-        kind: "file",
-        sizeBytes: st.size,
-      });
-    }
+    const st = await fs.lstat(join(target.realTarget, name)).catch(() => null);
+    if (st?.isDirectory()) entries.push({ name, relativePath: rel, kind: "dir" });
+    if (st?.isFile()) entries.push({ name, relativePath: rel, kind: "file", sizeBytes: st.size });
   }
-
-  visible.sort((a, b) => {
-    if (a.kind !== b.kind) {
-      return a.kind === "dir" ? -1 : 1;
-    }
-    return a.name.localeCompare(b.name);
-  });
-
-  const truncated = visible.length > limit;
-  return {
-    relativePath: target.relativePath,
-    entries: truncated ? visible.slice(0, limit) : visible,
-    truncated,
-  };
+  signal?.throwIfAborted();
+  return { relativePath: target.relativePath, entries, truncated: listed.truncated };
 }
 
-function readUtf8FileChecked(
-  realRoot: string,
+function sameFile(expected: BigIntStats, actual: BigIntStats): boolean {
+  return actual.isFile() && actual.ino !== 0n && expected.dev === actual.dev && expected.ino === actual.ino;
+}
+
+async function readUtf8FileChecked(
+  target: ContainedTarget,
   expectedCanonicalKey: string,
-  realTarget: string,
   maxBytes: number,
-): {
-  readonly text: string;
-  readonly contentSha256: string;
-  readonly fileSizeBytes: number;
-  readonly fileMtimeMs: number;
-} {
-  let fd: number | null = null;
+  signal?: AbortSignal,
+) {
+  signal?.throwIfAborted();
+  const { realTarget, realRoot } = target;
+  let handle;
   try {
-    fd = openSync(realTarget, constants.O_RDONLY);
-    const st = fstatSync(fd);
-    if (!st.isFile()) {
-      throw new AppError(400, "WORKSPACE_NOT_FILE", "指定路径不是常规文本文件。");
+    handle = await fs.open(realTarget, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    const st = await handle.stat({ bigint: true });
+    const canonical = await fs.realpath(realTarget);
+    assertContainedRealPath(realRoot, expectedCanonicalKey, canonical);
+    if (!sameFile(target.identity, st) || !sameFile(st, await fs.lstat(canonical, { bigint: true }))) {
+      throw new AppError(403, "WORKSPACE_PATH_DENIED", "文件已发生变化，请重新读取。");
     }
     if (st.size > maxBytes) {
       throw new AppError(
-        400,
-        "WORKSPACE_FILE_TOO_LARGE",
+        400, "WORKSPACE_FILE_TOO_LARGE",
         `文件体积超出单次只读上限（最大 ${String(Math.round(maxBytes / 1024))} KiB）。`,
       );
     }
-    // Re-check canonical path containment while holding the open descriptor.
-    assertContainedRealPath(
-      realRoot,
-      expectedCanonicalKey,
-      realpathSync.native(realTarget),
-    );
-
-    const buf = Buffer.allocUnsafe(st.size);
+    const actual = Buffer.allocUnsafe(Number(st.size));
     let offset = 0;
-    while (offset < st.size) {
-      const n = readSync(fd, buf, offset, st.size - offset, offset);
-      if (n <= 0) break;
-      offset += n;
+    while (offset < actual.length) {
+      signal?.throwIfAborted();
+      const { bytesRead } = await handle.read(actual, offset, Math.min(65536, actual.length - offset), offset);
+      if (!bytesRead) throw new AppError(403, "WORKSPACE_PATH_DENIED", "文件已发生变化，请重新读取。");
+      offset += bytesRead;
     }
-    const actual = offset === buf.length ? buf : buf.subarray(0, offset);
-    const probeLen = Math.min(actual.length, 8192);
-    for (let i = 0; i < probeLen; i += 1) {
-      if (actual[i] === 0) {
-        throw new AppError(
-          400,
-          "WORKSPACE_BINARY_FILE",
-          "该文件为二进制内容，仅支持读取 UTF-8 纯文本文件。",
-        );
-      }
+    signal?.throwIfAborted();
+    if (actual.includes(0)) {
+      throw new AppError(400, "WORKSPACE_BINARY_FILE", "该文件为二进制内容，仅支持读取 UTF-8 纯文本文件。");
     }
     let text: string;
     try {
@@ -613,19 +594,14 @@ function readUtf8FileChecked(
       text,
       contentSha256,
       fileSizeBytes: actual.length,
-      fileMtimeMs: Math.trunc(st.mtimeMs),
+      fileMtimeMs: Number(st.mtimeMs),
     };
   } catch (err) {
+    signal?.throwIfAborted();
     if (err instanceof AppError) throw err;
     throw new AppError(404, "WORKSPACE_FILE_NOT_FOUND", "无法读取目标文件。");
   } finally {
-    if (fd !== null) {
-      try {
-        closeSync(fd);
-      } catch {
-        // ignore
-      }
-    }
+    await handle?.close();
   }
 }
 
@@ -649,15 +625,13 @@ function trimUtf8ToBytes(value: string, maxBytes: number): {
   return { text: value.slice(0, end), trimmed: true };
 }
 
-function splitTextLines(text: string): string[] {
-  if (text.length === 0) {
-    return [""];
+// Count without allocating one string per line for the entire bounded file.
+function countLines(text: string): number {
+  let count = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) === 10) count++;
   }
-  const lines = text.split(/\r?\n/);
-  if (lines.length > 1 && lines[lines.length - 1] === "") {
-    lines.pop();
-  }
-  return lines;
+  return Math.max(1, text.endsWith("\n") ? count : count + 1);
 }
 
 export interface ContainedFileStat {
@@ -669,12 +643,13 @@ export interface ContainedFileStat {
   readonly lineCount?: number;
 }
 
-export function statContainedEntry(
+export async function statContainedEntry(
   rootPath: string,
   expectedCanonicalKey: string,
   relativePath: string,
-): ContainedFileStat {
-  const target = resolveContainedPath(
+  signal?: AbortSignal,
+): Promise<ContainedFileStat> {
+  const target = await resolveContainedPath(
     rootPath,
     expectedCanonicalKey,
     relativePath,
@@ -690,13 +665,8 @@ export function statContainedEntry(
   }
   if (target.sizeBytes <= WORKSPACE_LIMITS.maxSearchFileBytes) {
     try {
-      const read = readUtf8FileChecked(
-        target.realRoot,
-        expectedCanonicalKey,
-        target.realTarget,
-        WORKSPACE_LIMITS.maxSearchFileBytes,
-      );
-      const lineCount = splitTextLines(read.text).length;
+      const read = await readUtf8FileChecked(target, expectedCanonicalKey, WORKSPACE_LIMITS.maxSearchFileBytes, signal);
+      const lineCount = countLines(read.text);
       return {
         relativePath: target.relativePath,
         kind: "file",
@@ -738,15 +708,16 @@ export interface ContainedTextSegment {
   readonly fileMtimeMs: number;
 }
 
-export function readContainedTextSegment(
+export async function readContainedTextSegment(
   rootPath: string,
   expectedCanonicalKey: string,
   relativePath: string,
   startLineInput = 1,
   lineCountInput = 120,
   containsSecret?: (text: string) => boolean,
-): ContainedTextSegment {
-  const target = resolveContainedPath(
+  signal?: AbortSignal,
+): Promise<ContainedTextSegment> {
+  const target = await resolveContainedPath(
     rootPath,
     expectedCanonicalKey,
     relativePath,
@@ -755,14 +726,8 @@ export function readContainedTextSegment(
   if (target.kind !== "file") {
     throw new AppError(400, "WORKSPACE_NOT_FILE", "指定路径不是文件，无法分段读取。");
   }
-  const file = readUtf8FileChecked(
-    target.realRoot,
-    expectedCanonicalKey,
-    target.realTarget,
-    WORKSPACE_LIMITS.maxFileBytes,
-  );
-  const allLines = splitTextLines(file.text);
-  const totalLines = allLines.length;
+  const file = await readUtf8FileChecked(target, expectedCanonicalKey, WORKSPACE_LIMITS.maxFileBytes, signal);
+  const totalLines = countLines(file.text);
   const clampedStart = Math.max(1, Math.min(Math.trunc(startLineInput), totalLines));
   const maxLines = Math.max(
     1,
@@ -773,8 +738,15 @@ export function readContainedTextSegment(
   const selectedLines: string[] = [];
   let bytesUsed = 0;
   let byteTruncated = false;
+  let cursor = 0;
+  for (let lineNo = 1; lineNo < clampedStart; lineNo++) {
+    cursor = file.text.indexOf("\n", cursor) + 1;
+  }
   for (let lineNo = clampedStart; lineNo <= rawEnd; lineNo += 1) {
-    const line = allLines[lineNo - 1] ?? "";
+    const end = file.text.indexOf("\n", cursor);
+    const line = end < 0 ? file.text.slice(cursor)
+      : file.text.slice(cursor, end > cursor && file.text[end - 1] === "\r" ? end - 1 : end);
+    cursor = end + 1;
     const prefix = selectedLines.length > 0 ? "\n" : "";
     const candidate = `${prefix}${line}`;
     const candidateBytes = Buffer.byteLength(candidate, "utf8");
@@ -820,7 +792,7 @@ export interface ContainedSearchMatch {
   readonly snippet: string;
 }
 
-export function searchContainedText(
+export async function searchContainedText(
   rootPath: string,
   expectedCanonicalKey: string,
   query: string,
@@ -828,11 +800,9 @@ export function searchContainedText(
   maxMatchesInput: number = 20,
   deadlineAtMs: number = Date.now() + WORKSPACE_LIMITS.executionMs,
   containsSecret?: (text: string) => boolean,
-): {
-  readonly matches: ContainedSearchMatch[];
-  readonly scannedFiles: number;
-  readonly truncated: boolean;
-} {
+  signal?: AbortSignal,
+) {
+  signal?.throwIfAborted();
   const needle = query.trim();
   if (needle.length === 0 || needle.length > 120 || CONTROL_CHAR_RE.test(needle)) {
     throw new AppError(400, "VALIDATION_FAILED", "搜索关键词长度须在 1 至 120 字符之间。");
@@ -842,7 +812,7 @@ export function searchContainedText(
     1,
     Math.min(Math.trunc(maxMatchesInput), WORKSPACE_LIMITS.maxSearchMatches),
   );
-  const startTarget = resolveContainedPath(
+  const startTarget = await resolveContainedPath(
     rootPath,
     expectedCanonicalKey,
     relativePath,
@@ -852,109 +822,76 @@ export function searchContainedText(
   const matches: ContainedSearchMatch[] = [];
   let scannedFiles = 0;
   let truncated = false;
+  let skippedOversized = 0;
+  const exhaustedByTimeOrMatches = () => Date.now() >= deadlineAtMs || matches.length >= maxMatches;
+  const exhausted = () => exhaustedByTimeOrMatches() || scannedFiles >= WORKSPACE_LIMITS.maxSearchFiles;
 
-  const scanFile = (realFile: string, relFile: string) => {
-    if (Date.now() >= deadlineAtMs || scannedFiles >= WORKSPACE_LIMITS.maxSearchFiles) {
-      truncated = true;
+  const scanFile = async (target: ContainedTarget) => {
+    if (target.sizeBytes > WORKSPACE_LIMITS.maxSearchFileBytes) {
+      skippedOversized++;
       return;
     }
-    scannedFiles += 1;
-    let file: ReturnType<typeof readUtf8FileChecked>;
+    scannedFiles++;
+    let file;
     try {
-      file = readUtf8FileChecked(
-        startTarget.realRoot,
-        expectedCanonicalKey,
-        realFile,
-        WORKSPACE_LIMITS.maxSearchFileBytes,
-      );
+      file = await readUtf8FileChecked(target, expectedCanonicalKey, WORKSPACE_LIMITS.maxSearchFileBytes, signal);
     } catch {
+      signal?.throwIfAborted();
       return;
     }
-    if (!file.text.toLowerCase().includes(needleLower)) {
-      return;
-    }
-    const lines = file.text.split(/\r?\n/);
-    for (let i = 0; i < lines.length; i += 1) {
-      const line = lines[i] ?? "";
-      if (!line.toLowerCase().includes(needleLower)) {
-        continue;
-      }
-      if (containsSecret?.(line)) {
-        continue;
-      }
-      const trimmedLine = line.trim();
-      const snippet =
-        trimmedLine.length > 200 ? `${trimmedLine.slice(0, 197)}...` : trimmedLine;
-      matches.push({ path: relFile, line: i + 1, snippet });
-      if (matches.length >= maxMatches) {
+    if (!file.text.toLowerCase().includes(needleLower)) return;
+    let lineNo = 0;
+    for (const line of file.text.split(/\r?\n/)) {
+      lineNo++;
+      if (exhaustedByTimeOrMatches()) {
         truncated = true;
         return;
       }
+      if (!line.toLowerCase().includes(needleLower) || containsSecret?.(line)) continue;
+      const trimmed = line.trim();
+      const snippet = trimmed.length > 200 ? `${trimmed.slice(0, 197)}...` : trimmed;
+      matches.push({ path: target.relativePath, line: lineNo, snippet });
     }
   };
 
-  if (startTarget.kind === "file") {
-    scanFile(startTarget.realTarget, startTarget.relativePath);
-    return { matches, scannedFiles, truncated };
-  }
-
-  const queue: Array<{ readonly dir: string; readonly rel: string; readonly depth: number }> = [
-    { dir: startTarget.realTarget, rel: startTarget.relativePath, depth: 0 },
-  ];
-
-  while (queue.length > 0 && !truncated) {
-    if (Date.now() >= deadlineAtMs) {
+  // Bound pending directory names independently of file count (a tree can contain only folders).
+  let remaining: number = WORKSPACE_LIMITS.maxSearchEntries;
+  const queue = startTarget.kind === "dir" ? [{ path: startTarget.relativePath, depth: 0 }] : [];
+  if (startTarget.kind === "file" && !exhausted()) await scanFile(startTarget);
+  for (let i = 0; i < queue.length; i++) {
+    signal?.throwIfAborted();
+    if (exhausted() || remaining === 0) {
       truncated = true;
       break;
     }
-    const current = queue.shift()!;
-    let dirents: Dirent[];
+    const current = queue[i]!;
+    let listed;
     try {
-      dirents = readdirSync(current.dir, { withFileTypes: true });
+      const dir = i === 0 ? startTarget : await resolveContainedPath(rootPath, expectedCanonicalKey, current.path);
+      if (dir.kind !== "dir") continue;
+      listed = await directoryEntries(dir, remaining, byName, signal, deadlineAtMs);
     } catch {
+      signal?.throwIfAborted();
       continue;
     }
-    dirents.sort((a, b) => String(a.name).localeCompare(String(b.name)));
-    for (const dirent of dirents) {
-      if (truncated) break;
-      if (Date.now() >= deadlineAtMs) {
+    remaining -= listed.entries.length;
+    truncated ||= listed.truncated;
+    for (const entry of listed.entries) {
+      signal?.throwIfAborted();
+      if (exhausted()) {
         truncated = true;
         break;
       }
-      const name = String(dirent.name);
-      if (
-        dirent.isSymbolicLink() ||
-        isSensitiveSegment(name) ||
-        WINDOWS_RESERVED_NAME_RE.test(name) ||
-        name.endsWith(".") ||
-        name.endsWith(" ")
-      ) {
+      const path = current.path ? `${current.path}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        if (current.depth < WORKSPACE_LIMITS.maxSearchDepth) queue.push({ path, depth: current.depth + 1 });
+        else truncated = true;
         continue;
       }
-      const full = join(current.dir, name);
-      let st: ReturnType<typeof lstatSync>;
-      try {
-        st = lstatSync(full);
-      } catch {
-        continue;
-      }
-      if (st.isSymbolicLink()) {
-        continue;
-      }
-      const rel = current.rel ? `${current.rel}/${name}` : name;
-      if (st.isDirectory()) {
-        if (current.depth + 1 <= WORKSPACE_LIMITS.maxSearchDepth) {
-          queue.push({ dir: full, rel, depth: current.depth + 1 });
-        } else {
-          truncated = true;
-        }
-      } else if (st.isFile()) {
-        if (st.size <= WORKSPACE_LIMITS.maxSearchFileBytes) {
-          scanFile(full, rel);
-        }
-      }
+      const target = await resolveContainedPath(rootPath, expectedCanonicalKey, path).catch(() => null);
+      if (target?.kind === "file") await scanFile(target);
     }
   }
-
-  return { matches, scannedFiles, truncated };
+  signal?.throwIfAborted();
+  return { matches, scannedFiles, skippedOversized, truncated: truncated || exhaustedByTimeOrMatches() };
 }

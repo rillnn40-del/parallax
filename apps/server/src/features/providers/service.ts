@@ -242,6 +242,15 @@ export function chatExchangeTarget(db: SqliteDb) {
     version: row.version, bound: row.bound };
 }
 
+/** Only a predicate leaves the provider boundary. Empty bindings are legal, query errors are not. */
+export function boundProviderSecretMatcher(db: SqliteDb): (text: string) => boolean {
+  const rows = db.prepare<[], { value: string }>(`
+    SELECT DISTINCT p.api_key AS value
+    FROM model_slot_bindings b JOIN provider_profiles p ON p.id = b.provider_id
+    WHERE length(trim(p.api_key)) > 0`).all();
+  return text => rows.some(({ value }) => text.includes(value));
+}
+
 export function resolveSlotProvider(
   db: SqliteDb,
   slot: ModelSlot,

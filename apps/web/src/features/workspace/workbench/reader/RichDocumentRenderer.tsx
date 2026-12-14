@@ -1,3 +1,4 @@
+import { splitHighlightedText } from "./findHighlight.tsx";
 import "katex/dist/katex.min.css";
 import { ImageOff, ZoomIn } from "lucide-react";
 import {
@@ -6,6 +7,7 @@ import {
   type ReactNode,
   cloneElement,
   isValidElement,
+  memo,
 } from "react";
 import Markdown, {
   type Components,
@@ -96,65 +98,18 @@ const DOC_REHYPE_PLUGINS: MarkdownOptions["rehypePlugins"] = [
   ],
 ];
 
-function splitHighlightedText(
-  text: string,
-  needleLower: string,
-  counter: { count: number },
-  activeIndex: number,
-): ReactNode {
-  if (!needleLower || text.length === 0) {
-    return text;
-  }
-  const lower = text.toLowerCase();
-  const firstIdx = lower.indexOf(needleLower);
-  if (firstIdx < 0) {
-    return text;
-  }
-  const parts: ReactNode[] = [];
-  let cursor = 0;
-  let pos = firstIdx;
-  while (pos >= 0) {
-    if (pos > cursor) {
-      parts.push(text.slice(cursor, pos));
-    }
-    const matchIndex = counter.count;
-    counter.count += 1;
-    const isActive = matchIndex === activeIndex;
-    parts.push(
-      <mark
-        key={`m-${String(matchIndex)}`}
-        data-doc-find-idx={matchIndex}
-        data-active-match={isActive ? "true" : undefined}
-        className={
-          isActive
-            ? "rounded-[2px] bg-[var(--oa-gold)] px-0.5 text-[var(--oa-canvas)]"
-            : "rounded-[2px] bg-[var(--oa-gold-soft)] px-0.5 text-[var(--oa-gold)]"
-        }
-      >
-        {text.slice(pos, pos + needleLower.length)}
-      </mark>,
-    );
-    cursor = pos + needleLower.length;
-    pos = lower.indexOf(needleLower, cursor);
-  }
-  if (cursor < text.length) {
-    parts.push(text.slice(cursor));
-  }
-  return parts;
-}
-
 function applyFindHighlight(
   children: ReactNode,
-  needleLower: string,
+  needle: string,
   counter: { count: number },
   activeIndex: number,
 ): ReactNode {
-  if (!needleLower) {
+  if (!needle) {
     return children;
   }
   return Children.map(children, (child) => {
     if (typeof child === "string") {
-      return splitHighlightedText(child, needleLower, counter, activeIndex);
+      return splitHighlightedText(child, needle, counter, activeIndex);
     }
     if (isValidElement<{ readonly className?: string; readonly children?: ReactNode }>(child)) {
       const cls = child.props.className ?? "";
@@ -168,7 +123,7 @@ function applyFindHighlight(
           undefined,
           applyFindHighlight(
             child.props.children,
-            needleLower,
+            needle,
             counter,
             activeIndex,
           ),
@@ -193,12 +148,12 @@ export function RichDocumentRenderer({
   activeMatchIndex = 0,
   onOpenImageZoom,
 }: RichDocumentRendererProps) {
-  const needleLower = findQuery.trim().toLowerCase();
+  const needle = findQuery.trim();
   const findCounter = { count: 0 };
 
   const decorate = (nodes: ReactNode): ReactNode =>
-    needleLower
-      ? applyFindHighlight(nodes, needleLower, findCounter, activeMatchIndex)
+    needle
+      ? applyFindHighlight(nodes, needle, findCounter, activeMatchIndex)
       : nodes;
 
   const components: Components = {
@@ -382,4 +337,4 @@ export function RichDocumentRenderer({
   );
 }
 
-export default RichDocumentRenderer;
+export default memo(RichDocumentRenderer);

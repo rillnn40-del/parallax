@@ -52,6 +52,7 @@ import {
   listProviders,
   listSlots,
   resolveArchivistProvider,
+  boundProviderSecretMatcher,
   resolveSlotProvider,
 } from "./features/providers/service.ts";
 import { resolveKnownModelContextWindow } from "./features/runtime/pi-client.ts";
@@ -694,13 +695,7 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
       return c.json(payload, 200);
     })
     .route("/api", createToolRoutes(db, executions, mcp))
-    .route(
-      "/api",
-      createResultRoutes(db, (text) => {
-        const chatKey = resolveSlotProvider(db, "chat")?.provider.apiKey;
-        return Boolean(chatKey && text.includes(chatKey));
-      }),
-    )
+    .route("/api", createResultRoutes(db, text => boundProviderSecretMatcher(db)(text)))
     .route(
       "/api",
       createWorkspaceRoutes({

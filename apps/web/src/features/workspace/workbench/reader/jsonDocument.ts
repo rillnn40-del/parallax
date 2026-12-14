@@ -6,6 +6,7 @@ export interface ExtractedJsonCitation {
 }
 
 export interface ExtractedJsonMetadataEntry {
+  readonly id: string;
   readonly key: string;
   readonly value: string;
 }
@@ -168,7 +169,7 @@ export function extractReadableJsonDocument(raw: string): ReadableJsonDocument {
   for (const wrapperKey of WRAPPER_KEYS) {
     const nested = parsed[wrapperKey];
     if (isPlainRecord(nested)) {
-      candidateRecords.push({ record: nested, prefix: `${wrapperKey}.` });
+      candidateRecords.push({ record: nested, prefix: wrapperKey });
     }
   }
 
@@ -182,7 +183,7 @@ export function extractReadableJsonDocument(raw: string): ReadableJsonDocument {
       if (typeof val === "string") {
         const trimmed = val.trim();
         if (trimmed.length > 0) {
-          consumedKeys.add(`${prefix}${key}`);
+          consumedKeys.add(`${prefix}:${key}`);
           if (!seenProse.has(trimmed)) {
             seenProse.add(trimmed);
             proseParts.push(trimmed);
@@ -201,7 +202,7 @@ export function extractReadableJsonDocument(raw: string): ReadableJsonDocument {
         const beforeCount = citations.length;
         collectCitationsFromArray(val, seenUrls, citations);
         if (citations.length > beforeCount) {
-          consumedKeys.add(`${prefix}${key}`);
+          consumedKeys.add(`${prefix}:${key}`);
         }
       }
     }
@@ -219,18 +220,19 @@ export function extractReadableJsonDocument(raw: string): ReadableJsonDocument {
 
   const metadata: ExtractedJsonMetadataEntry[] = [];
   for (const [key, val] of Object.entries(parsed)) {
-    if (consumedKeys.has(key)) {
+    if (consumedKeys.has(`:${key}`)) {
       continue;
     }
     if (isPlainRecord(val) && WRAPPER_KEYS.includes(key as (typeof WRAPPER_KEYS)[number])) {
       for (const [nestedKey, nestedVal] of Object.entries(val)) {
         const fullKey = `${key}.${nestedKey}`;
-        if (consumedKeys.has(fullKey) || nestedVal === undefined) {
+        const id = `${key}:${nestedKey}`;
+        if (consumedKeys.has(id) || nestedVal === undefined) {
           continue;
         }
         const formatted = stringifyMetadataValue(nestedVal);
         if (formatted.length > 0) {
-          metadata.push({ key: fullKey, value: formatted });
+          metadata.push({ id, key: fullKey, value: formatted });
         }
       }
       continue;
@@ -240,7 +242,7 @@ export function extractReadableJsonDocument(raw: string): ReadableJsonDocument {
     }
     const formatted = stringifyMetadataValue(val);
     if (formatted.length > 0) {
-      metadata.push({ key, value: formatted });
+      metadata.push({ id: `:${key}`, key, value: formatted });
     }
   }
 

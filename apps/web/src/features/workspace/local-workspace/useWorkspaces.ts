@@ -9,7 +9,7 @@ import type {
   WorkspaceListResponse,
   WorkspacePreviewResponse,
 } from "@parallax/shared";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   createWorkspace,
@@ -351,33 +351,22 @@ export function useSessionWorkspaceMutations(sessionId: string | null) {
   const activeSessionIdRef = useRef<string | null>(sessionId);
   activeSessionIdRef.current = sessionId;
 
-  const inFlightRef = useRef<Set<string>>(new Set());
-  const [busyWorkspaceIds, setBusyWorkspaceIds] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
   const [conflictMessage, setConflictMessage] = useState<string | null>(null);
+  useEffect(() => setConflictMessage(null), [sessionId]);
 
-  useEffect(() => {
-    setConflictMessage(null);
-  }, [sessionId]);
+  // The server fences the whole session with one version, not one version per row.
+  const mutationKey = queryKeys.sessionWorkspaces(sessionId);
+  const isBusy = useIsMutating({ mutationKey }) > 0;
+  const { mutateAsync } = useMutation({
+    mutationKey,
+    networkMode: "always",
+    retry: false,
+    mutationFn: ({ id, input }: { id: string; input: Parameters<typeof updateSessionWorkspaces>[1] }) =>
+      updateSessionWorkspaces(id, input),
+  });
 
-  const syncBusy = useCallback((targetSessionId: string | null) => {
-    if (!targetSessionId) {
-      setBusyWorkspaceIds(new Set());
-      return;
-    }
-    const prefix = `${targetSessionId}:`;
-    const next = new Set<string>();
-    for (const key of inFlightRef.current) {
-      if (key.startsWith(prefix)) {
-        next.add(key.slice(prefix.length));
-      }
-    }
-    setBusyWorkspaceIds(next);
-  }, []);
-
-  const clearConflict = useCallback(() => {
-    setConflictMessage(null);
+  const clearConflict = useCallback((id: string) => {
+    if (id === activeSessionIdRef.current) setConflictMessage(null);
   }, []);
 
   const updateChoice = useCallback(
@@ -398,8 +387,8 @@ export function useSessionWorkspaceMutations(sessionId: string | null) {
           },
         };
       }
-      const key = `${targetSessionId}:${args.workspaceId}`;
-      if (inFlightRef.current.has(key)) {
+      const key = queryKeys.sessionWorkspaces(targetSessionId);
+      if (queryClient.isMutating({ mutationKey: key })) {
         return {
           ok: false,
           error: {
@@ -410,14 +399,13 @@ export function useSessionWorkspaceMutations(sessionId: string | null) {
           },
         };
       }
-      inFlightRef.current.add(key);
-      syncBusy(activeSessionIdRef.current);
       try {
-        const updated = await updateSessionWorkspaces(targetSessionId, {
-          expectedVersion: args.expectedVersion,
-          changes: [
-            { workspaceId: args.workspaceId, choice: args.choice },
-          ],
+        const updated = await mutateAsync({
+          id: targetSessionId,
+          input: {
+            expectedVersion: args.expectedVersion,
+            changes: [{ workspaceId: args.workspaceId, choice: args.choice }],
+          },
         });
         queryClient.setQueryData(
           queryKeys.sessionWorkspaces(targetSessionId),
@@ -440,20 +428,17 @@ export function useSessionWorkspaceMutations(sessionId: string | null) {
           if (activeSessionIdRef.current === targetSessionId) {
             setConflictMessage(formatted.message);
           }
-        } else {
+        } else if (activeSessionIdRef.current === targetSessionId) {
           toast.error("更新工作区授权失败", formatted.message);
         }
         return { ok: false, error: formatted };
-      } finally {
-        inFlightRef.current.delete(key);
-        syncBusy(activeSessionIdRef.current);
       }
     },
-    [queryClient, syncBusy, toast],
+    [mutateAsync, queryClient, toast],
   );
 
   return {
-    busyWorkspaceIds,
+    isBusy,
     conflictMessage,
     clearConflict,
     updateChoice,

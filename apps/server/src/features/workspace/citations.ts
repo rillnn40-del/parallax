@@ -312,12 +312,12 @@ function mapReadErrorToUnavailableReason(
  * model coupling or auto-forwarding to any LLM), then reads ONLY the bound
  * segment from disk and flags `versionChanged` if the file SHA-256 differs.
  */
-export function readWorkspaceCitationDetail(
+export async function readWorkspaceCitationDetail(
   db: SqliteDb,
   sessionId: string,
   executionId: string,
   containsSecret?: (text: string) => boolean,
-): ToolResultDetail | null {
+): Promise<ToolResultDetail | null> {
   const [row] = db.transaction(() =>
     queryVerifiedCitations(db, sessionId, executionId),
   )();
@@ -337,8 +337,9 @@ export function readWorkspaceCitationDetail(
   const fileRef = toFileRef(row);
   const requestedLineCount = Math.max(1, row.endLine - row.startLine + 1);
 
+  let content: ToolResultDetail["content"];
   try {
-    const segment = readContainedTextSegment(
+    const segment = await readContainedTextSegment(
       authorized.rootPath,
       authorized.canonicalKey,
       row.relativePath,
@@ -347,29 +348,27 @@ export function readWorkspaceCitationDetail(
       containsSecret,
     );
     const versionChanged = segment.contentSha256 !== row.contentSha256;
-    return {
-      ...summary,
-      content: {
-        kind: "workspace_file",
-        fileRef,
-        text: segment.text,
-        currentStartLine: segment.startLine,
-        currentEndLine: segment.endLine,
-        currentTotalLines: segment.totalLines,
-        versionChanged,
-      },
+    content = {
+      kind: "workspace_file",
+      fileRef,
+      text: segment.text,
+      currentStartLine: segment.startLine,
+      currentEndLine: segment.endLine,
+      currentTotalLines: segment.totalLines,
+      versionChanged,
     };
   } catch (err) {
-    return {
-      ...summary,
-      content: {
-        kind: "workspace_file",
-        fileRef,
-        versionChanged: true,
-        unavailableReason: mapReadErrorToUnavailableReason(err),
-      },
+    content = {
+      kind: "workspace_file",
+      fileRef,
+      versionChanged: true,
+      unavailableReason: mapReadErrorToUnavailableReason(err),
     };
   }
+  // The branch, grant or source may have changed while the file was open.
+  const [current] = db.transaction(() => queryVerifiedCitations(db, sessionId, executionId))();
+  if (!current || current.accessDigest !== row.accessDigest) return null;
+  return { ...summary, content };
 }
 
 export function isWorkspaceCitationExecution(

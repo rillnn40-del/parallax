@@ -122,7 +122,7 @@ export function resultOverview(db: SqliteDb, sessionId: string): ToolResultOverv
   })();
 }
 
-export function getResult(
+export async function getResult(
   db: SqliteDb,
   sessionId: string,
   executionId: string,
@@ -130,7 +130,7 @@ export function getResult(
 ) {
   const mcpDetail = db.transaction(() => visibleResults(db, sessionId, executionId)[0] ?? null)();
   if (mcpDetail) return mcpDetail;
-  const fileDetail = readWorkspaceCitationDetail(db, sessionId, executionId, containsSecret);
+  const fileDetail = await readWorkspaceCitationDetail(db, sessionId, executionId, containsSecret);
   if (fileDetail) return fileDetail;
   throw new AppError(404, "TOOL_RESULT_NOT_FOUND", "No visible tool result.");
 }

@@ -10,6 +10,7 @@ export const WORKSPACE_LIMITS = {
   maxListEntries: 100,
   maxSearchMatches: 30,
   maxSearchFiles: 500,
+  maxSearchEntries: 4096,
   maxSearchDepth: 8,
   maxSearchFileBytes: 512 * 1024,
   executionMs: 5_000,

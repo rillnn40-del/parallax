@@ -11,18 +11,14 @@ import {
   Code2,
   Copy,
   Dices,
-  ExternalLink,
   FileText,
   FileWarning,
   ListTree,
   LocateFixed,
   RefreshCw,
-  RotateCcw,
   Search,
   Trash2,
   X,
-  ZoomIn,
-  ZoomOut,
 } from "lucide-react";
 import {
   type CSSProperties,
@@ -60,10 +56,11 @@ import {
 } from "./docHeadings.ts";
 import { DocumentReaderErrorBoundary } from "./DocumentReaderErrorBoundary.tsx";
 import {
-  type ExtractedJsonCitation,
-  type ExtractedJsonMetadataEntry,
   extractReadableJsonDocument,
 } from "./jsonDocument.ts";
+import { splitHighlightedText } from "./findHighlight.tsx";
+import { ImageZoomOverlay } from "./ImageZoomOverlay.tsx";
+import { JsonCitationsList, JsonMetadataCollapsible } from "./JsonReadingExtras.tsx";
 import { WorkspaceFileView } from "./WorkspaceFileView.tsx";
 
 const LazyRichDocumentRenderer = lazy(
@@ -83,53 +80,6 @@ export interface WorkbenchResultTabProps {
   readonly onScrollTopChange: (tabId: string, scrollTop: number) => void;
   readonly onJumpToSourceNode: (nodeId: string) => void;
   readonly onCloseTab: (tabId: string) => void;
-}
-
-function renderRawHighlightedText(
-  text: string,
-  findQuery: string,
-  activeMatchIndex: number,
-) {
-  const needle = findQuery.trim().toLowerCase();
-  if (!needle) {
-    return text;
-  }
-  const lower = text.toLowerCase();
-  const first = lower.indexOf(needle);
-  if (first < 0) {
-    return text;
-  }
-  const parts: Array<string | React.JSX.Element> = [];
-  let cursor = 0;
-  let pos = first;
-  let idx = 0;
-  while (pos >= 0) {
-    if (pos > cursor) {
-      parts.push(text.slice(cursor, pos));
-    }
-    const isActive = idx === activeMatchIndex;
-    parts.push(
-      <mark
-        key={`raw-m-${String(idx)}`}
-        data-doc-find-idx={idx}
-        data-active-match={isActive ? "true" : undefined}
-        className={
-          isActive
-            ? "rounded-[2px] bg-[var(--oa-gold)] px-0.5 text-[var(--oa-canvas)]"
-            : "rounded-[2px] bg-[var(--oa-gold-soft)] px-0.5 text-[var(--oa-gold)]"
-        }
-      >
-        {text.slice(pos, pos + needle.length)}
-      </mark>,
-    );
-    cursor = pos + needle.length;
-    idx += 1;
-    pos = lower.indexOf(needle, cursor);
-  }
-  if (cursor < text.length) {
-    parts.push(text.slice(cursor));
-  }
-  return parts;
 }
 
 function DiceReadoutView({
@@ -225,217 +175,6 @@ function DiceReadoutView({
   );
 }
 
-function ImageZoomOverlay({
-  image,
-  onClose,
-}: {
-  readonly image: { readonly src: string; readonly alt: string };
-  readonly onClose: () => void;
-}) {
-  const [scale, setScale] = useState(1);
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [onClose]);
-
-  const zoomOut = () =>
-    setScale((prev) => Math.max(0.5, Math.round((prev - 0.25) * 100) / 100));
-  const zoomIn = () =>
-    setScale((prev) => Math.min(2.5, Math.round((prev + 0.25) * 100) / 100));
-
-  return (
-    <div
-      data-testid="doc-image-zoom-overlay"
-      role="dialog"
-      aria-modal="true"
-      aria-label={`图片预览：${image.alt}`}
-      className="fixed inset-0 z-[var(--oa-z-dialog)] flex flex-col bg-[var(--oa-scrim)] backdrop-blur-[2px]"
-      onClick={onClose}
-    >
-      <div
-        className="flex items-center justify-between gap-2 border-b border-[var(--oa-rule)] bg-[var(--oa-canvas)]/95 px-4 py-2.5"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <span className="truncate text-oa-meta text-[var(--oa-ink-1)]">
-          {image.alt}
-        </span>
-        <div className="flex shrink-0 items-center gap-1">
-          <button
-            type="button"
-            aria-label="缩小"
-            data-testid="doc-image-zoom-out"
-            onClick={zoomOut}
-            className="inline-flex size-7 items-center justify-center rounded-[var(--oa-r-ctl)] text-[var(--oa-ink-2)] hover:bg-[var(--oa-fill)] hover:text-[var(--oa-ink-1)]"
-          >
-            <ZoomOut className="size-3.5" aria-hidden="true" />
-          </button>
-          <span
-            data-testid="doc-image-zoom-level"
-            className="oa-tnum min-w-[44px] text-center font-mono text-oa-micro text-[var(--oa-ink-2)]"
-          >
-            {String(Math.round(scale * 100))}%
-          </span>
-          <button
-            type="button"
-            aria-label="放大"
-            data-testid="doc-image-zoom-in"
-            onClick={zoomIn}
-            className="inline-flex size-7 items-center justify-center rounded-[var(--oa-r-ctl)] text-[var(--oa-ink-2)] hover:bg-[var(--oa-fill)] hover:text-[var(--oa-ink-1)]"
-          >
-            <ZoomIn className="size-3.5" aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            aria-label="重置缩放"
-            data-testid="doc-image-zoom-reset"
-            onClick={() => setScale(1)}
-            className="inline-flex size-7 items-center justify-center rounded-[var(--oa-r-ctl)] text-[var(--oa-ink-2)] hover:bg-[var(--oa-fill)] hover:text-[var(--oa-ink-1)]"
-          >
-            <RotateCcw className="size-3.5" aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            aria-label="关闭预览"
-            data-testid="doc-image-zoom-close"
-            onClick={onClose}
-            className="ml-1 inline-flex size-7 items-center justify-center rounded-[var(--oa-r-ctl)] text-[var(--oa-ink-2)] hover:bg-[var(--oa-fill)] hover:text-[var(--oa-ink-1)]"
-          >
-            <X className="size-4" aria-hidden="true" />
-          </button>
-        </div>
-      </div>
-
-      <div
-        className="flex min-h-0 flex-1 items-center justify-center overflow-auto p-6"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <img
-          src={image.src}
-          alt={image.alt}
-          style={{ transform: `scale(${String(scale)})` }}
-          className="max-h-full max-w-full rounded-[var(--oa-r-card)] object-contain transition-transform duration-[140ms]"
-        />
-      </div>
-    </div>
-  );
-}
-
-function JsonCitationsList({
-  citations,
-  isDocked,
-}: {
-  readonly citations: readonly ExtractedJsonCitation[];
-  readonly isDocked: boolean;
-}) {
-  const wellSurface = isDocked
-    ? "bg-[var(--oa-canvas)]/50"
-    : "bg-[var(--oa-field)]";
-  return (
-    <section
-      aria-label="参考来源"
-      data-testid="doc-json-citations"
-      className="space-y-2 border-t border-[var(--oa-rule)] pt-4"
-    >
-      <h3 className="text-oa-micro font-medium text-[var(--oa-ink-3)]">
-        参考来源（{String(citations.length)}）
-      </h3>
-      <ul className="space-y-2">
-        {citations.map((item) => (
-          <li
-            key={item.url}
-            className={`rounded-[var(--oa-r-card)] border border-[var(--oa-rule)] px-3.5 py-2.5 ${wellSurface}`}
-          >
-            <a
-              href={item.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="group/link inline-flex max-w-full items-center gap-1.5 text-oa-meta font-medium text-[var(--oa-gold)] hover:underline hover:decoration-[var(--oa-gold-line)] hover:underline-offset-4"
-            >
-              <span className="truncate">{item.title}</span>
-              <ExternalLink
-                className="size-3 shrink-0 opacity-75 group-hover/link:opacity-100"
-                aria-hidden="true"
-              />
-            </a>
-            <p className="mt-0.5 truncate font-mono text-oa-micro text-[var(--oa-ink-4)]">
-              {item.host}
-            </p>
-            {item.snippet ? (
-              <p className="mt-1 line-clamp-2 text-oa-micro leading-relaxed text-[var(--oa-ink-3)]">
-                {item.snippet}
-              </p>
-            ) : null}
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
-function JsonMetadataCollapsible({
-  metadata,
-  isDocked,
-}: {
-  readonly metadata: readonly ExtractedJsonMetadataEntry[];
-  readonly isDocked: boolean;
-}) {
-  const [open, setOpen] = useState(false);
-  const wellSurface = isDocked
-    ? "bg-[var(--oa-canvas)]/50"
-    : "bg-[var(--oa-field)]";
-  return (
-    <Collapsible.Root
-      open={open}
-      onOpenChange={setOpen}
-      className="border-t border-[var(--oa-rule)] pt-3"
-    >
-      <Collapsible.Trigger
-        type="button"
-        data-testid="doc-json-meta-toggle"
-        className="inline-flex items-center gap-1 text-oa-micro text-[var(--oa-ink-3)] transition-colors hover:text-[var(--oa-ink-1)]"
-      >
-        {open ? (
-          <ChevronDown className="size-3.5" aria-hidden="true" />
-        ) : (
-          <ChevronRight className="size-3.5" aria-hidden="true" />
-        )}
-        <span>
-          {open
-            ? "收起其余字段"
-            : `查看其余字段（${String(metadata.length)} 项）`}
-        </span>
-      </Collapsible.Trigger>
-      <Collapsible.Panel className="mt-2">
-        <dl
-          data-testid="doc-json-meta-panel"
-          className={`space-y-1.5 rounded-[var(--oa-r-card)] border border-[var(--oa-rule)] p-3 text-oa-micro ${wellSurface}`}
-        >
-          {metadata.map((entry) => (
-            <div
-              key={entry.key}
-              className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5"
-            >
-              <dt className="font-mono text-[var(--oa-ink-3)]">{entry.key}</dt>
-              <dd className="min-w-0 break-all font-mono text-[var(--oa-ink-2)]">
-                {entry.value}
-              </dd>
-            </div>
-          ))}
-        </dl>
-      </Collapsible.Panel>
-    </Collapsible.Root>
-  );
-}
-
 export function WorkbenchResultTab({
   sessionId,
   tabId,
@@ -509,13 +248,6 @@ export function WorkbenchResultTab({
     return detail.content.text;
   }, [detail]);
 
-  const jsonPrepared = useMemo(() => {
-    if (!detail || detail.content.kind !== "json") {
-      return null;
-    }
-    return formatPrettyJsonText(detail.content.text);
-  }, [detail]);
-
   const readableJson = useMemo(() => {
     if (!detail || detail.content.kind !== "json") {
       return null;
@@ -535,11 +267,11 @@ export function WorkbenchResultTab({
       if (readableJson) {
         return readableJson.markdown;
       }
-      const formatted = jsonPrepared?.formatted ?? detail.content.text;
+      const { formatted } = formatPrettyJsonText(detail.content.text);
       return wrapJsonAsMarkdownFence(formatted);
     }
     return "";
-  }, [detail, jsonPrepared, readableJson]);
+  }, [detail, readableJson]);
 
   const headings = useMemo(() => {
     if (!detail) {
@@ -613,21 +345,17 @@ export function WorkbenchResultTab({
   }, []);
 
   const handleCopyAll = useCallback(async () => {
-    const textToCopy =
-      detail?.content.kind === "json"
-        ? (jsonPrepared?.formatted ?? rawText)
-        : rawText;
-    if (!textToCopy) {
+    if (!rawText) {
       return;
     }
-    const ok = await copyTextWithFallback(textToCopy);
+    const ok = await copyTextWithFallback(rawText);
     if (ok) {
       setCopiedRaw(true);
       window.setTimeout(() => {
         setCopiedRaw(false);
       }, 1400);
     }
-  }, [detail?.content.kind, jsonPrepared?.formatted, rawText]);
+  }, [rawText]);
 
   const handleConfirmDelete = useCallback(async () => {
     if (!detail) {
@@ -1127,11 +855,10 @@ export function WorkbenchResultTab({
                   data-testid="doc-raw-content"
                   className={`overflow-x-auto rounded-[var(--oa-r-card)] border border-[var(--oa-rule)] p-4 font-mono text-oa-meta leading-[1.7] whitespace-pre-wrap text-[var(--oa-ink-1)] ${wellSurface}`}
                 >
-                  {renderRawHighlightedText(
-                    detail.content.kind === "json"
-                      ? (jsonPrepared?.formatted ?? detail.content.text)
-                      : detail.content.text,
-                    activeFindQuery,
+                  {splitHighlightedText(
+                    rawText,
+                    activeFindQuery.trim(),
+                    { count: 0 },
                     activeMatchIndex,
                   )}
                 </pre>
@@ -1139,11 +866,7 @@ export function WorkbenchResultTab({
                 <div className="space-y-5">
                   {markdownForReader.length > 0 ? (
                     <DocumentReaderErrorBoundary
-                      fallbackText={
-                        detail.content.kind === "json"
-                          ? (jsonPrepared?.formatted ?? detail.content.text)
-                          : detail.content.text
-                      }
+                      fallbackText={rawText}
                       resetKey={`${sessionId}:${executionId}:${mode}`}
                     >
                       <Suspense
