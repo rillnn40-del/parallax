@@ -688,25 +688,20 @@ describe("P2 · Assistant profiles (RP, character_assistant, general)", () => {
     });
     renderShell(emptyState, "/app");
 
-    // Connected provider + 0 characters lands on new-chat Step 1 defaulting to general (never cold-start lock).
+    // Connected provider + 0 characters lands on new-chat Step 1 (2 character presets);
+    // General Assistant is directly reachable in 1 click from the pinned sidebar entry.
     await screen.findByTestId("new-chat-stage");
     expect(screen.queryByTestId("cold-start-stage")).toBeNull();
     expect(screen.getByTestId("new-chat-step-mode")).toBeTruthy();
-    expect(
-      screen.getByTestId("new-chat-profile-general").getAttribute("aria-pressed"),
-    ).toBe("true");
-    fireEvent.click(screen.getByTestId("new-chat-profile-general"));
-    expect(screen.getByTestId("new-chat-step-config")).toBeTruthy();
-    expect(screen.getByTestId("new-chat-general-panel")).toBeTruthy();
+    expect(screen.queryByTestId("new-chat-profile-general")).toBeNull();
+    expect(screen.getByTestId("new-chat-profile-rp")).toBeTruthy();
+    expect(screen.getByTestId("new-chat-profile-character_assistant")).toBeTruthy();
 
-    fireEvent.change(screen.getByTestId("new-chat-title-input"), {
-      target: { value: "日常问答" },
-    });
-    fireEvent.click(screen.getByTestId("start-new-chat-btn"));
+    fireEvent.click(screen.getByTestId("sidebar-general-entry-btn"));
 
     await screen.findByTestId("chat-stage");
     expect(emptyState.createdSessionPayloads).toEqual([
-      { assistantProfile: "general", title: "日常问答" },
+      { assistantProfile: "general" },
     ]);
 
     // General session is ready to send with character === null and lands in neutral sidebar group.
@@ -879,19 +874,22 @@ describe("P2 · Assistant profiles (RP, character_assistant, general)", () => {
     );
     expect(screen.queryByText("未命名角色")).toBeNull();
 
-    // Clicking top `+` -> selecting General Assistant opens Step 2 preselected to general.
+    // Clicking top `+` opens Step 1 with the 2 character modes (General Assistant lives in the sidebar).
     fireEvent.click(screen.getByTestId("rail-new-chat-btn"));
     await screen.findByTestId("new-chat-step-mode");
-    fireEvent.click(screen.getByTestId("new-chat-profile-general"));
-    await screen.findByTestId("new-chat-general-panel");
+    expect(screen.queryByTestId("new-chat-profile-general")).toBeNull();
+    fireEvent.click(screen.getByTestId("new-chat-profile-character_assistant"));
+    await screen.findByTestId("new-chat-step-config");
     expect(screen.getByTestId("new-chat-selected-profile-label").textContent).toBe(
-      "通用助手",
+      "角色助手",
     );
-    // Clicking `重选类型` returns cleanly to Step 1 with general pressed.
+    // Clicking `重选类型` returns cleanly to Step 1 with character_assistant pressed.
     fireEvent.click(screen.getByTestId("new-chat-back-mode-btn"));
     expect(screen.getByTestId("new-chat-step-mode")).toBeTruthy();
     expect(
-      screen.getByTestId("new-chat-profile-general").getAttribute("aria-pressed"),
+      screen
+        .getByTestId("new-chat-profile-character_assistant")
+        .getAttribute("aria-pressed"),
     ).toBe("true");
 
     // Neutral identity never shows up in CharacterGalleryView.

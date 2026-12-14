@@ -85,9 +85,7 @@ export function EmptyChatStage({
   const [step, setStep] = useState<"pick-mode" | "configure">(() =>
     preselectedCharacterId || initialProfile ? "configure" : "pick-mode",
   );
-  const selectedProfile: AssistantProfile =
-    pickedProfile ??
-    (preselectedCharacterId || characters.length > 0 ? "rp" : "general");
+  const selectedProfile: AssistantProfile = pickedProfile ?? "rp";
   const [selectedCharId, setSelectedCharId] = useState<string>(
     () => preselectedCharacterId ?? characters[0]?.id ?? "",
   );
@@ -391,10 +389,12 @@ export function EmptyChatStage({
                 </p>
               </div>
 
-              {/* Three-entry assistant preset selector */}
+              {/* Two-entry character preset selector (General Assistant lives permanently in the sidebar) */}
               <section aria-label="选择对话方式" className="mb-8">
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                  {ASSISTANT_PROFILE_OPTIONS.map((opt) => {
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {ASSISTANT_PROFILE_OPTIONS.filter(
+                    (opt) => opt.value !== "general",
+                  ).map((opt) => {
                     const Icon = PROFILE_ICONS[opt.value];
                     const selected = selectedProfile === opt.value;
                     return (

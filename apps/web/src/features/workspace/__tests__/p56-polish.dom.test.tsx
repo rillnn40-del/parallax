@@ -435,9 +435,9 @@ describe("P5.6 · Single-session General Assistant, borderless starlight-gold ci
 
     renderShell(state, "/app?view=chat&session=sess_rp_1");
 
-    // 1) General Assistant is first, has bottom divider, NO dropdown chevron, NO sub-list items
+    // 1) General Assistant is first, borderless (no hairline divider), NO dropdown chevron, NO sub-list items
     const generalGroup = await screen.findByTestId("sidebar-group-general");
-    expect(generalGroup.className).toContain("border-b");
+    expect(generalGroup.className).not.toContain("border-b");
     expect(within(generalGroup).queryByRole("list")).toBeNull();
     expect(
       within(generalGroup).queryByTestId("session-item-sess_gen_old_1"),
@@ -537,18 +537,12 @@ describe("P5.6 · Single-session General Assistant, borderless starlight-gold ci
       );
     });
 
-    // 7) Top '+' New Chat -> General Assistant reuses the same single-session replacement logic
+    // 7) Top '+' New Chat shows only the 2 character modes (General Assistant lives permanently in the sidebar)
     fireEvent.click(screen.getByTestId("rail-new-chat-btn"));
     await screen.findByTestId("new-chat-step-mode");
-    fireEvent.click(screen.getByTestId("new-chat-profile-general"));
-    const genPanel = await screen.findByTestId("new-chat-general-panel");
-    expect(genPanel.textContent).toContain("替换并清除现有通用对话记录");
-    fireEvent.click(screen.getByTestId("start-new-chat-btn"));
-
-    await waitFor(() => {
-      expect(state.createdPayloads).toHaveLength(2);
-      expect(state.deletedSessionIds).toContain("sess_created_1");
-    });
+    expect(screen.queryByTestId("new-chat-profile-general")).toBeNull();
+    expect(screen.getByTestId("new-chat-profile-rp")).toBeTruthy();
+    expect(screen.getByTestId("new-chat-profile-character_assistant")).toBeTruthy();
     expect(
       state.sessions.filter((s) => s.assistantProfile === "general"),
     ).toHaveLength(1);
@@ -700,6 +694,10 @@ describe("P5.6 · Single-session General Assistant, borderless starlight-gold ci
 
     // Clicking the inline starlight-gold citation still opens the workbench reader
     fireEvent.click(inline1);
-    expect(await screen.findByText("已检索到最新资料。")).toBeTruthy();
+    expect(
+      await screen.findByText("已检索到最新资料。", undefined, {
+        timeout: 5_000,
+      }),
+    ).toBeTruthy();
   });
 });

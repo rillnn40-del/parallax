@@ -624,7 +624,7 @@ export function WorkspaceSidebar({
             {showGeneralEntry ? (
               <div
                 data-testid="sidebar-group-general"
-                className="mb-2.5 border-b border-[var(--oa-rule)] pb-2"
+                className="mb-2"
               >
                 <div
                   className={`group flex items-center gap-0.5 rounded-[var(--oa-r-ctl)] transition-colors duration-[140ms] ${
