@@ -21,7 +21,7 @@ export class ModelResults extends WeakMap<object, () => string | undefined> {
     }
     const n = target.refNumber;
     if (n === undefined) return body;
-    return `仅在读者需要核对原始来源时引用。优先用 [[ref:${n}|自然名称]] 融入句中，如「${sample(n)}」；也兼容 [[ref:${n}]]，不要把引用堆在句尾或逐句重复。\n${body}`;
+    return `回复中提及这份结果时，请用 [[ref:${n}|自然名称]] 自然融入句中（如「${sample(n)}」），方便读者点击查看原始结果并在后续轮次再引用；同一来源提一次即可，不要堆在句尾或逐句重复。\n${body}`;
   }
 
   // Pi converts earlier messages again on later steps. Allocate once per result,

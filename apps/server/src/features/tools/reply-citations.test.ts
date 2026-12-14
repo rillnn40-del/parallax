@@ -30,8 +30,8 @@ it("assigns numbers only while projecting visible results and binds the original
     expect(h.calls).toHaveLength(3);
     expect(h.requests).toHaveLength(4);
     for (const request of h.requests.slice(0, 2)) expect(request).not.toContain("[[ref:");
-    expect(h.requests[2]).toContain("[[ref:1]]");
-    expect(h.requests[3]?.match(/\[\[ref:\d+\]\]/g)).toEqual(["[[ref:1]]", "[[ref:2]]"]);
+    expect(h.requests[2]).toContain("[[ref:1|自然名称]]");
+    expect(h.requests[3]?.match(/\[\[ref:\d+\|自然名称\]\]/g)).toEqual(["[[ref:1|自然名称]]", "[[ref:2|自然名称]]"]);
     const refs = await overview(h);
     const source = getSessionDetail(h.db, h.id).ancestry.at(-1)!;
     expect(source.content).toBe(reply);
@@ -77,7 +77,7 @@ it("never fills a failed publication gap, infers bindings from prose, or attache
   h.state.batch.push({ q: "second" }, { q: "third" });
   h.state.outputs = [{ ...result("no display"), structuredContent: { secret: token } }, result("a"), result("b")];
   expect(await h.send()).toContain("TOOL_RESULT_WRITE_FAILED");
-  expect(h.requests[1]?.match(/\[\[ref:\d+\]\]/g)).toEqual(["[[ref:1]]", "[[ref:2]]"]);
+  expect(h.requests[1]?.match(/\[\[ref:\d+\|自然名称\]\]/g)).toEqual(["[[ref:1|自然名称]]", "[[ref:2|自然名称]]"]);
   expect(await overview(h)).toMatchObject([{ refNumber: 2 }]);
   expect(h.calls).toHaveLength(3);
 });

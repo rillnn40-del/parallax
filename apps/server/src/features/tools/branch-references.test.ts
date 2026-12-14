@@ -110,8 +110,8 @@ it("allocates a shared per-reply budget even when the next branch number is abov
     expect(results.project(obj)).toBe(text);
     return text;
   });
-  expect(projected[0]).toContain("[[ref:42]]");
-  expect(projected[11]).toContain("[[ref:53]]");
+  expect(projected[0]).toContain("[[ref:42|自然名称]]");
+  expect(projected[11]).toContain("[[ref:53|自然名称]]");
   expect(projected[12]).not.toContain("[[ref:");
 });
 

@@ -467,7 +467,7 @@ describe("P5 · Authorized workspaces, smart read-only tools, citations, version
     const { h, ws, sess, ov1, ref } = await citedWorkspace();
     // Model never received the host absolute path, and received [[ref:1]] only for read_file
     expect(JSON.stringify(h.requests)).not.toContain(ws.rootPath);
-    expect(JSON.stringify(h.requests.at(-1))).toContain("[[ref:1]]");
+    expect(JSON.stringify(h.requests.at(-1))).toContain("[[ref:1|自然名称]]");
     expect(JSON.stringify(h.requests.at(-1))).toContain("夜风掠过灯塔");
 
     // Check zero file content leaked into SQLite `tool_results`, `message_nodes.metadata_json`, or chat export
