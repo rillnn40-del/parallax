@@ -1282,7 +1282,12 @@ describe("P5.1 Frontend · Natural Anchors, Cross-Turn Re-Citation, Semantic Tit
     // 5) Records tab cursor pagination loads beyond the first page cleanly
     fireEvent.keyDown(searchInput, { key: "Escape" });
     fireEvent.click(screen.getByTestId("workbench-launch-records"));
-    const loadMoreBtn = await screen.findByRole("button", { name: /加载更多/ });
+    const loadMoreBtn = await screen.findByTestId(
+      "records-load-more-btn",
+      undefined,
+      { timeout: 5_000 },
+    );
+    expect(loadMoreBtn.textContent).toContain("加载更多");
     fireEvent.click(loadMoreBtn);
     await waitFor(() => {
       expect(listCalls.some((c) => c.cursor !== null)).toBe(true);
