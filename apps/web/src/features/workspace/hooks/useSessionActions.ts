@@ -7,7 +7,7 @@ import type {
   SessionSummaryDto,
 } from "@parallax/shared";
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback } from "react";
+import { useCallback, useRef } from "react";
 import {
   apiClient,
   assertApiOk,
@@ -16,7 +16,10 @@ import {
 } from "../../../lib/api.ts";
 import { queryKeys } from "../../../lib/queryKeys.ts";
 import { useAppToast } from "../shared/AppToastProvider.tsx";
-import { getSessionGroupKey } from "../shared/assistantProfile.ts";
+import {
+  getSessionGroupKey,
+  isGeneralSession,
+} from "../shared/assistantProfile.ts";
 import { triggerBlobDownload } from "../shared/Primitives.tsx";
 import { workspaceStorage } from "../shared/storage.ts";
 import { type StreamMapApi, formatActionError } from "./chatActionShared.ts";
@@ -50,9 +53,31 @@ export function useSessionActions({
 }: UseSessionActionsOptions) {
   const queryClient = useQueryClient();
   const toast = useAppToast();
+  const generalCreateInFlightRef = useRef(false);
 
   const createSession = useCallback(
     async (args: CreateSessionArgs): Promise<SessionDetailDto | null> => {
+      const isGeneralCreate = args.assistantProfile === "general";
+      let oldGeneralIds: string[] = [];
+      if (isGeneralCreate) {
+        if (generalCreateInFlightRef.current) {
+          return null;
+        }
+        const existingGeneral = (
+          queryClient.getQueryData<BootstrapResponse>(queryKeys.bootstrap())
+            ?.sessions ?? []
+        ).filter(isGeneralSession);
+        if (existingGeneral.some((s) => stream.isSessionStreaming(s.id))) {
+          toast.error(
+            "通用助手正在回复",
+            "请等待当前回复完成或先停止生成，再开启新的通用对话。",
+          );
+          return null;
+        }
+        oldGeneralIds = existingGeneral.map((s) => s.id);
+        generalCreateInFlightRef.current = true;
+      }
+
       try {
         const defaultThinking = workspaceStorage.readDefaultThinkingPrefs();
         const trimmedTitle = args.title?.trim() ?? "";
@@ -107,18 +132,68 @@ export function useSessionActions({
         });
         const detail = await readApiJson<SessionDetailDto>(res);
         upsertSessionIntoCaches(detail);
-        void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
         onSessionSelected?.(
           detail.session.id,
           getSessionGroupKey(detail.session),
         );
+
+        const staleGeneralIds = oldGeneralIds.filter(
+          (id) => id !== detail.session.id,
+        );
+        if (staleGeneralIds.length > 0) {
+          const removedIds = new Set<string>();
+          await Promise.all(
+            staleGeneralIds.map(async (oldId) => {
+              try {
+                const delRes = await apiClient.api.sessions[":id"].$delete({
+                  param: { id: oldId },
+                });
+                await assertApiOk(delRes);
+                removedIds.add(oldId);
+                stream.clearAbortedEntry(oldId);
+                queryClient.removeQueries({
+                  queryKey: queryKeys.sessionDetail(oldId),
+                });
+                queryClient.removeQueries({
+                  queryKey: queryKeys.sessionMemories(oldId),
+                });
+                queryClient.removeQueries({
+                  queryKey: queryKeys.sessionSkills(oldId),
+                });
+              } catch {
+                // Best-effort cleanup; bootstrap refetch reconciles remaining state.
+              }
+            }),
+          );
+          if (removedIds.size > 0) {
+            queryClient.setQueryData<BootstrapResponse>(
+              queryKeys.bootstrap(),
+              (cur) =>
+                cur
+                  ? {
+                      ...cur,
+                      sessions: cur.sessions.filter(
+                        (s) => !removedIds.has(s.id),
+                      ),
+                    }
+                  : cur,
+            );
+            toast.success("已开启新的通用对话");
+          }
+        }
+
+        void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
         return detail;
       } catch (err) {
         toast.error("新建对话失败", formatActionError(err, "无法创建新对话"));
         return null;
+      } finally {
+        if (isGeneralCreate) {
+          generalCreateInFlightRef.current = false;
+        }
       }
     },
-    [onSessionSelected, queryClient, toast, upsertSessionIntoCaches],
+    [onSessionSelected, queryClient, stream, toast, upsertSessionIntoCaches],
   );
 
   const renameSession = useCallback(

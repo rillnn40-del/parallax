@@ -578,6 +578,7 @@ export class TurnRunner {
       ...(args.turnSkills && args.turnSkills.getSkillTrace().length > 0
         ? { skillTrace: args.turnSkills.getSkillTrace() }
         : {}),
+      ...(turnTools.policyChanged() ? { toolPolicyChanged: true as const } : {}),
     };
   }
 
@@ -1001,6 +1002,7 @@ export class TurnRunner {
       emit({
         type: "done",
         ...(actions?.argumentsRejected() ? { toolArgumentsRejected: true as const } : {}),
+        ...(actions?.policyChanged() || summary.toolPolicyChanged ? { toolPolicyChanged: true as const } : {}),
         ...(toolResultWarning ? { toolResultWarning } : {}),
         assistantNodeId: assistantNode.id,
         promptTokens: summary.promptTokens,

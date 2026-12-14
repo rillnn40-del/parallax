@@ -64,8 +64,13 @@ export function captureActions(source: ActionSource, sessionId: string, leaf: st
   const pendingCitations: StagedWorkspaceCitation[] = [];
   const diagnostics = new Set<string>();
   let rejected = 0;
+  let anyArgumentsRejected = false;
+  let policyChanged = false;
   let stopped = false;
+  const markArgumentRejected = () => { anyArgumentsRejected = true; };
+  const markPolicyChanged = () => { policyChanged = true; };
   const reject = (message: string): never => {
+    anyArgumentsRejected = true;
     if (++rejected <= 2) diagnostics.add(message);
     throw new Error(message);
   };
@@ -89,13 +94,23 @@ export function captureActions(source: ActionSource, sessionId: string, leaf: st
             results,
             stageCitation: (citation) => pendingCitations.push(citation),
             containsChatSecret: text => Boolean(chat.provider.apiKey && text.includes(chat.provider.apiKey)),
+            onArgumentRejected: markArgumentRejected,
+            onPolicyChanged: markPolicyChanged,
           })
         : [];
     return {
-      clock: clock && clockAction(clock, context),
+      clock: clock && clockAction(clock, context, {
+        onArgumentRejected: markArgumentRejected,
+        onPolicyChanged: markPolicyChanged,
+      }),
       mcp: external.filter(({ turn, capture }) => !capture.signal.aborted && turn.executions.authorized(turn.grant))
         .map(({ turn, capture }) => mcpAction(turn, context, capture, results, chat, {
-          blocked: boundProviderSecretMatcher(source.db), reject, claimed, stage: result => pending.push(result), stop: () => { stopped = true; },
+          blocked: boundProviderSecretMatcher(source.db),
+          reject,
+          policyChanged: markPolicyChanged,
+          claimed,
+          stage: result => pending.push(result),
+          stop: () => { stopped = true; },
         })),
       workspace: workspaceTools,
       externalClosed: () => rejected >= 2 || stopped,
@@ -119,13 +134,22 @@ export function captureActions(source: ActionSource, sessionId: string, leaf: st
     // Never replay a completed action or skip later results after a local failure.
     if (failed) return "TOOL_RESULT_WRITE_FAILED" as const;
   };
-  return { prepare, publish, argumentsRejected: () => rejected > 0 };
+  return {
+    prepare,
+    publish,
+    argumentsRejected: () => rejected > 0 || anyArgumentsRejected,
+    policyChanged: () => policyChanged,
+  };
 }
 
 function mcpAction(turn: ActionTurn, context: Context, capture: Capture,
   results: ModelResults, chat: ResolvedChatProvider, hooks: {
     blocked: (text: string) => boolean;
-    reject: (message: string) => never; claimed: () => void; stage: (result: TurnResult) => void; stop: () => void;
+    reject: (message: string) => never;
+    policyChanged: () => void;
+    claimed: () => void;
+    stage: (result: TurnResult) => void;
+    stop: () => void;
   }): AgentTool<any> {
   const { executions, destination } = turn;
   const { def, serviceName } = capture;
@@ -159,6 +183,9 @@ function mcpAction(turn: ActionTurn, context: Context, capture: Capture,
           return { status: "succeeded", summary: "外部工具已执行。" };
         },
       });
+      if (!row && !signal.aborted && turn.canProceed() && !executions.authorized(turn.grant)) {
+        hooks.policyChanged();
+      }
       if (row?.status !== "succeeded") {
         if (row?.status === "unknown" || row?.status === "cancelled" || signal.aborted) hooks.stop();
       } else if (display && turn.grant.resultAccess && !signal.aborted && turn.canProceed() && executions.authorized(turn.grant)) {

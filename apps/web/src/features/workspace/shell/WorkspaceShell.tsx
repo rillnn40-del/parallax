@@ -472,6 +472,91 @@ export function WorkspaceShell({
   const presetSubTab: PresetSubTab =
     search.tab === "preview" ? "preview" : "blocks";
 
+  const [pendingResetGeneral, setPendingResetGeneral] = useState(false);
+  const [resetGeneralBusy, setResetGeneralBusy] = useState(false);
+
+  const generalSessions = useMemo(
+    () =>
+      [...sessions]
+        .filter(isGeneralSession)
+        .sort((a, b) => b.updatedAtMs - a.updatedAtMs),
+    [sessions],
+  );
+
+  const handleEnterGeneralChat = useCallback(() => {
+    nav.setMobileRailOpen(false);
+    const latest = generalSessions[0];
+    if (latest) {
+      requestNavigate(
+        buildWorkspaceSearch({ view: "chat", session: latest.id }),
+      );
+      return;
+    }
+    if (guard.dirtyGuardRef.current?.isDirty()) {
+      handleOpenNewChat(undefined, "general");
+      return;
+    }
+    void actions.createSession({ assistantProfile: "general" });
+  }, [
+    actions,
+    generalSessions,
+    guard.dirtyGuardRef,
+    handleOpenNewChat,
+    nav,
+    requestNavigate,
+  ]);
+
+  const handleRequestResetGeneralChat = useCallback(() => {
+    if (
+      resetGeneralBusy ||
+      generalSessions.some((s) => streamingSessionIds.has(s.id))
+    ) {
+      return;
+    }
+    if (generalSessions.length === 0) {
+      void actions.createSession({ assistantProfile: "general" });
+      return;
+    }
+    if (
+      generalSessions.length === 1 &&
+      generalSessions[0]!.messageCount === 0
+    ) {
+      const only = generalSessions[0]!;
+      if (search.view !== "chat" || resolvedSessionId !== only.id) {
+        requestNavigate(
+          buildWorkspaceSearch({ view: "chat", session: only.id }),
+        );
+      }
+      return;
+    }
+    setPendingResetGeneral(true);
+  }, [
+    actions,
+    generalSessions,
+    requestNavigate,
+    resetGeneralBusy,
+    resolvedSessionId,
+    search.view,
+    streamingSessionIds,
+  ]);
+
+  const handleConfirmResetGeneralChat = useCallback(async (): Promise<void> => {
+    if (resetGeneralBusy) {
+      return;
+    }
+    setResetGeneralBusy(true);
+    try {
+      const created = await actions.createSession({
+        assistantProfile: "general",
+      });
+      if (created !== null) {
+        setPendingResetGeneral(false);
+      }
+    } finally {
+      setResetGeneralBusy(false);
+    }
+  }, [actions, resetGeneralBusy]);
+
   const handleStartChatWithCharacter = useCallback(
     async (character: CharacterDto) => {
       await requestStartChatWithCharacter(
@@ -593,6 +678,9 @@ export function WorkspaceShell({
             );
           }}
           onOpenNewChat={handleOpenNewChat}
+          onEnterGeneralChat={handleEnterGeneralChat}
+          onRequestResetGeneralChat={handleRequestResetGeneralChat}
+          generalResetBusy={resetGeneralBusy}
           onNavigateStudio={handleNavigateStudio}
           onReturnToChat={() => {
             requestNavigate(
@@ -629,6 +717,7 @@ export function WorkspaceShell({
               hasConnectedProvider={hasConnectedProvider}
               preselectedCharacterId={search.id}
               initialProfile={nav.pendingNewChatProfile}
+              hasExistingGeneralSession={generalSessions.length > 0}
               onCreateSession={async (args) => {
                 nav.setPendingNewChatProfile(null);
                 await actions.createSession(args);
@@ -2103,6 +2192,24 @@ export function WorkspaceShell({
           lorebooks={data.lorebooks}
           presets={data.presets}
           onSelectTarget={(target) => requestNavigate(target)}
+        />
+
+        {/* Reset General Assistant single-session confirmation */}
+        <ConfirmDialog
+          open={pendingResetGeneral}
+          onOpenChange={(open) => {
+            if (!resetGeneralBusy) {
+              setPendingResetGeneral(open);
+            }
+          }}
+          title="开启新的通用对话？"
+          description="将新建一个干净的通用对话，并清除旧的通用对话记录（不会影响任何角色对话）。"
+          confirmLabel="开启新对话"
+          cancelLabel="取消"
+          tone="danger"
+          busy={resetGeneralBusy}
+          testId="reset-general-session-dialog"
+          onConfirm={handleConfirmResetGeneralChat}
         />
 
         {/* Delete session confirmation */}

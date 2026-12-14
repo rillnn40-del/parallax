@@ -327,6 +327,8 @@ export interface CreateWorkspaceActionToolsOptions {
   readonly results: ModelResults;
   readonly stageCitation: (citation: StagedWorkspaceCitation) => void;
   readonly containsChatSecret: (text: string) => boolean;
+  readonly onArgumentRejected?: () => void;
+  readonly onPolicyChanged?: () => void;
 }
 
 /**
@@ -344,6 +346,8 @@ export function createWorkspaceActionTools({
   results,
   stageCitation,
   containsChatSecret,
+  onArgumentRejected,
+  onPolicyChanged,
 }: CreateWorkspaceActionToolsOptions): AgentTool<any>[] {
   const capturedSecrets = boundProviderSecretMatcher(db);
   const containsSecret = (text: string) => containsChatSecret(text) || capturedSecrets(text);
@@ -389,6 +393,7 @@ export function createWorkspaceActionTools({
       prepareArguments(raw) {
         const parsed = v.safeParse(schema, raw);
         if (!parsed.success) {
+          onArgumentRejected?.();
           throw new Error(JSON.stringify({ error: "invalid_arguments", tool: spec.alias }));
         }
         return parsed.output;
@@ -434,6 +439,9 @@ export function createWorkspaceActionTools({
             }
           },
         });
+        if (!row && !context.signal.aborted && canProceed() && (!live() || !executions.authorized(grant))) {
+          onPolicyChanged?.();
+        }
         if (row?.status === "succeeded" && completed && allowed()) {
           const { output, ws } = completed;
           const projectable = () => allowed() && !boundProviderSecretMatcher(db)(output.text);

@@ -1240,7 +1240,7 @@ describe("P3 B (Part 1) · Session Approval Mode Menu, Auto Confirmation & Persi
     });
 
     // Switch to general session -> neutral "助手" copy, never queries character policy for neutral identity.
-    fireEvent.click(screen.getByTestId("session-item-sess_gen"));
+    fireEvent.click(screen.getByTestId("sidebar-general-entry-btn"));
     await screen.findByTestId("chat-general-subtitle");
     fireEvent.click(screen.getByTestId("composer-approval-mode-btn"));
     const genPopover = await screen.findByTestId(

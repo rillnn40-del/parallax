@@ -226,7 +226,7 @@ const MARKDOWN_COMPONENTS: Components = {
         href={href}
         target="_blank"
         rel="noreferrer noopener"
-        className="text-[var(--oa-ink-1)] underline decoration-[var(--oa-gold-line)] underline-offset-3 transition-colors duration-[140ms] hover:text-[var(--oa-gold)]"
+        className="text-[var(--oa-ink-1)] underline decoration-[var(--oa-line-hover)] underline-offset-4 transition-colors duration-[140ms] hover:decoration-[var(--oa-ink-2)]"
       >
         {children}
       </a>

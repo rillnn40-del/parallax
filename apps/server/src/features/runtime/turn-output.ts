@@ -75,6 +75,7 @@ export interface LoopExecutionSummary {
   readonly errorMessage: string | null;
   readonly diagnostic?: string;
   readonly httpStatus: number | null;
+  readonly toolPolicyChanged?: true;
   readonly timeoutKind: "connect" | "idle" | "deadline" | null;
   readonly toolExchanges?: readonly PersistedToolExchange[];
   readonly retrievedTrace?: readonly RetrievedTraceItem[];

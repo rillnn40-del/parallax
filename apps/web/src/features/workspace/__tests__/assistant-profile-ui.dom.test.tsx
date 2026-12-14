@@ -728,7 +728,10 @@ describe("P2 · Assistant profiles (RP, character_assistant, general)", () => {
     ).not.toBe("true");
 
     const generalGroup = await screen.findByTestId("sidebar-group-general");
-    expect(within(generalGroup).getByText("日常问答")).toBeTruthy();
+    const generalEntry = within(generalGroup).getByTestId("sidebar-general-entry-btn");
+    expect(generalEntry.textContent).toContain("通用助手");
+    expect(generalEntry.getAttribute("aria-current")).toBe("page");
+    expect(generalEntry.getAttribute("aria-expanded")).toBeNull();
     expect(screen.queryByText("未命名角色")).toBeNull();
 
     cleanup();
@@ -860,11 +863,13 @@ describe("P2 · Assistant profiles (RP, character_assistant, general)", () => {
     expect(await screen.findByRole("menuitem", { name: /分叉新对话/ })).toBeTruthy();
     expect(screen.queryByRole("menuitem", { name: /从此轮轮回/ })).toBeNull();
 
-    // Sidebar neutral group shows `对话 1`, never `未命名角色`; character group holds both RP & character_assistant.
+    // Sidebar General Assistant is a single-line direct entry (no dropdown chevron or sub-list);
+    // character group holds both RP & character_assistant.
     const generalGroup = screen.getByTestId("sidebar-group-general");
-    expect(within(generalGroup).getByTestId("session-item-sess_gen_1").textContent).toContain(
-      "对话 1",
-    );
+    const generalEntry = within(generalGroup).getByTestId("sidebar-general-entry-btn");
+    expect(generalEntry.getAttribute("aria-current")).toBe("page");
+    expect(generalEntry.getAttribute("aria-expanded")).toBeNull();
+    expect(within(generalGroup).queryByTestId("session-item-sess_gen_1")).toBeNull();
     const charGroup = screen.getByTestId("sidebar-group-char_1");
     expect(within(charGroup).getByTestId("session-item-sess_ca_1").textContent).toContain(
       "助手",
@@ -874,8 +879,10 @@ describe("P2 · Assistant profiles (RP, character_assistant, general)", () => {
     );
     expect(screen.queryByText("未命名角色")).toBeNull();
 
-    // Clicking `+` on neutral group skips Step 1 and opens Step 2 preselected to general.
-    fireEvent.click(screen.getByTestId("sidebar-new-general-btn"));
+    // Clicking top `+` -> selecting General Assistant opens Step 2 preselected to general.
+    fireEvent.click(screen.getByTestId("rail-new-chat-btn"));
+    await screen.findByTestId("new-chat-step-mode");
+    fireEvent.click(screen.getByTestId("new-chat-profile-general"));
     await screen.findByTestId("new-chat-general-panel");
     expect(screen.getByTestId("new-chat-selected-profile-label").textContent).toBe(
       "通用助手",
@@ -954,7 +961,8 @@ describe("P2 · Assistant profiles (RP, character_assistant, general)", () => {
     await waitFor(() => expect(screen.getByTestId("session-tool-datetime-test-btn").getAttribute("aria-disabled")).toBe("true"));
 
     // The second general session still inherits the global setting.
-    fireEvent.click(screen.getByTestId("session-item-sess_gen_2"));
+    cleanup();
+    renderShell(state, "/app?view=chat&session=sess_gen_2");
     await waitFor(() => {
       expect(
         screen.getByRole("heading", { level: 1 }).textContent,

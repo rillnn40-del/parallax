@@ -140,3 +140,21 @@ it("continues retaining later results after a failed local write, without replay
   expect(list).toHaveLength(2);
   expect(h.db.prepare("SELECT execution_id FROM tool_results").pluck().all()).toEqual([list[0]!.executionId]);
 });
+
+it("emits toolPolicyChanged on done when approval mode changes mid-turn before dispatch", async () => {
+  const h = await setup();
+  await h.allow("ask");
+  h.state.batch = [{ q: "mid-turn-check" }];
+  h.state.onModelRequest = async (count) => {
+    if (count !== 1) return;
+    const policyRes = await h.app.request(`/api/sessions/${h.id}/tool-policy`);
+    const policyJson = (await policyRes.json()) as { version: number };
+    const modePatch = await h.patch(policyJson.version, { approvalMode: "smart" });
+    expect(modePatch.ok).toBe(true);
+  };
+  const frames = await h.send();
+  expect(h.calls).toHaveLength(0);
+  expect(await h.list()).toEqual([]);
+  expect(frames).toContain('"toolPolicyChanged":true');
+  expect(frames).not.toContain("mid-turn-check");
+});

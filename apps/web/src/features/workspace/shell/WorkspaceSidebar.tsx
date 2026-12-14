@@ -22,6 +22,7 @@ import {
   Pin,
   PinOff,
   Plus,
+  RotateCcw,
   Search,
   SlidersHorizontal,
   Sparkles,
@@ -77,6 +78,9 @@ export interface WorkspaceSidebarProps {
     characterId?: string,
     profile?: AssistantProfile,
   ) => void;
+  readonly onEnterGeneralChat?: () => void;
+  readonly onRequestResetGeneralChat?: () => void;
+  readonly generalResetBusy?: boolean;
   readonly onNavigateStudio: (key: StudioNavKey) => void;
   readonly onReturnToChat: () => void;
   readonly onTogglePin: (sessionId: string) => void;
@@ -347,6 +351,9 @@ export function WorkspaceSidebar({
   serverOffsetMs = 0,
   onSelectSession,
   onOpenNewChat,
+  onEnterGeneralChat,
+  onRequestResetGeneralChat,
+  generalResetBusy = false,
   onNavigateStudio,
   onReturnToChat,
   onTogglePin,
@@ -389,79 +396,95 @@ export function WorkspaceSidebar({
 
   const normalizedQuery = search.debouncedValue.trim().toLowerCase();
 
-  const { pinnedSessions, sessionGroups } = useMemo(() => {
-    const sorted = [...sessions].sort((a, b) => b.updatedAtMs - a.updatedAtMs);
-    const matches = sorted.filter((s) => {
-      if (normalizedQuery.length === 0) {
-        return true;
-      }
-      const profile = resolveSessionProfile(s);
-      const profileLabel = getAssistantProfileLabel(profile).toLowerCase();
-      const ownerName =
-        profile === "general"
-          ? GENERAL_ASSISTANT_DISPLAY_NAME
-          : (charById.get(s.characterId)?.name ?? "");
-      return (
-        s.title.toLowerCase().includes(normalizedQuery) ||
-        ownerName.toLowerCase().includes(normalizedQuery) ||
-        profileLabel.includes(normalizedQuery)
+  const { generalSessions, showGeneralEntry, pinnedSessions, sessionGroups } =
+    useMemo(() => {
+      const sorted = [...sessions].sort(
+        (a, b) => b.updatedAtMs - a.updatedAtMs,
       );
-    });
+      const allGeneral = sorted.filter(isGeneralSession);
+      const generalMatchesQuery =
+        normalizedQuery.length === 0 ||
+        GENERAL_ASSISTANT_DISPLAY_NAME.toLowerCase().includes(
+          normalizedQuery,
+        ) ||
+        "general".includes(normalizedQuery) ||
+        allGeneral.some((s) =>
+          s.title.toLowerCase().includes(normalizedQuery),
+        );
 
-    const pinned: SessionSummaryDto[] = [];
-    const groupedMap = new Map<string, SessionSummaryDto[]>();
-
-    for (const s of matches) {
-      if (pinnedSet.has(s.id)) {
-        pinned.push(s);
-        continue;
-      }
-      const groupKey = getSessionGroupKey(s);
-      const list = groupedMap.get(groupKey);
-      if (list) {
-        list.push(s);
-      } else {
-        groupedMap.set(groupKey, [s]);
-      }
-    }
-
-    const groups: Array<{
-      readonly groupKey: string;
-      readonly kind: "general" | "character";
-      readonly characterId?: string;
-      readonly name: string;
-      readonly avatarUrl: string | null;
-      readonly sessions: readonly SessionSummaryDto[];
-    }> = [];
-
-    const generalList = groupedMap.get(GENERAL_GROUP_KEY) ?? [];
-    if (normalizedQuery.length === 0 || generalList.length > 0) {
-      groups.push({
-        groupKey: GENERAL_GROUP_KEY,
-        kind: "general",
-        name: GENERAL_ASSISTANT_DISPLAY_NAME,
-        avatarUrl: null,
-        sessions: generalList,
+      const nonGeneralMatches = sorted.filter((s) => {
+        if (isGeneralSession(s)) {
+          return false;
+        }
+        if (normalizedQuery.length === 0) {
+          return true;
+        }
+        const profile = resolveSessionProfile(s);
+        const profileLabel = getAssistantProfileLabel(profile).toLowerCase();
+        const ownerName = charById.get(s.characterId)?.name ?? "";
+        return (
+          s.title.toLowerCase().includes(normalizedQuery) ||
+          ownerName.toLowerCase().includes(normalizedQuery) ||
+          profileLabel.includes(normalizedQuery)
+        );
       });
-    }
 
-    for (const [groupKey, list] of groupedMap.entries()) {
-      if (groupKey === GENERAL_GROUP_KEY) {
-        continue;
+      const pinned: SessionSummaryDto[] = [];
+      const groupedMap = new Map<string, SessionSummaryDto[]>();
+
+      for (const s of nonGeneralMatches) {
+        if (pinnedSet.has(s.id)) {
+          pinned.push(s);
+          continue;
+        }
+        const groupKey = getSessionGroupKey(s);
+        const list = groupedMap.get(groupKey);
+        if (list) {
+          list.push(s);
+        } else {
+          groupedMap.set(groupKey, [s]);
+        }
       }
-      const ch = charById.get(groupKey);
-      groups.push({
-        groupKey,
-        kind: "character",
-        characterId: groupKey,
-        name: ch?.name ?? "未命名角色",
-        avatarUrl: ch?.avatarUrl ?? null,
-        sessions: list,
-      });
-    }
 
-    return { pinnedSessions: pinned, sessionGroups: groups };
-  }, [charById, normalizedQuery, pinnedSet, sessions]);
+      const groups: Array<{
+        readonly groupKey: string;
+        readonly characterId: string;
+        readonly name: string;
+        readonly avatarUrl: string | null;
+        readonly sessions: readonly SessionSummaryDto[];
+      }> = [];
+
+      for (const [groupKey, list] of groupedMap.entries()) {
+        const ch = charById.get(groupKey);
+        groups.push({
+          groupKey,
+          characterId: groupKey,
+          name: ch?.name ?? "未命名角色",
+          avatarUrl: ch?.avatarUrl ?? null,
+          sessions: list,
+        });
+      }
+
+      return {
+        generalSessions: allGeneral,
+        showGeneralEntry: generalMatchesQuery,
+        pinnedSessions: pinned,
+        sessionGroups: groups,
+      };
+    }, [charById, normalizedQuery, pinnedSet, sessions]);
+
+  const latestGeneralSession = generalSessions[0] ?? null;
+  const isGeneralActiveSession =
+    activeSessionId !== null &&
+    generalSessions.some((s) => s.id === activeSessionId);
+  const isGeneralCurrentPage = activeView === "chat" && isGeneralActiveSession;
+  const isGeneralBackgroundActive = activeView !== "chat" && isGeneralActiveSession;
+  const isGeneralStreaming = generalSessions.some((s) =>
+    streamingSessionIds.has(s.id),
+  );
+  const hasGeneralPendingApproval = generalSessions.some((s) =>
+    pendingApprovalSessionIds.has(s.id),
+  );
 
   const activeSession = useMemo(
     () => sessions.find((s) => s.id === activeSessionId) ?? null,
@@ -598,6 +621,90 @@ export function WorkspaceSidebar({
               aria-label="对话列表"
               className="min-h-0 flex-1 overflow-y-auto pr-0.5 pb-3"
             >
+            {showGeneralEntry ? (
+              <div
+                data-testid="sidebar-group-general"
+                className="mb-2.5 border-b border-[var(--oa-rule)] pb-2"
+              >
+                <div
+                  className={`group flex items-center gap-0.5 rounded-[var(--oa-r-ctl)] transition-colors duration-[140ms] ${
+                    isGeneralCurrentPage
+                      ? "bg-[var(--oa-fill)]"
+                      : isGeneralBackgroundActive
+                        ? "bg-[var(--oa-fill-soft)]"
+                        : "hover:bg-[var(--oa-fill-soft)]"
+                  }`}
+                >
+                  <button
+                    type="button"
+                    data-testid="sidebar-general-entry-btn"
+                    aria-current={isGeneralCurrentPage ? "page" : undefined}
+                    onClick={() => {
+                      if (onEnterGeneralChat) {
+                        onEnterGeneralChat();
+                      } else if (latestGeneralSession) {
+                        onSelectSession(latestGeneralSession.id);
+                      } else {
+                        onOpenNewChat(undefined, "general");
+                      }
+                    }}
+                    className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left text-oa-body font-medium text-[var(--oa-ink-1)] transition-colors duration-[140ms]"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`inline-flex size-[22px] shrink-0 items-center justify-center rounded-full transition-colors duration-[140ms] ${
+                        isGeneralCurrentPage
+                          ? "bg-[var(--oa-gold-soft)] text-[var(--oa-gold)]"
+                          : "bg-[var(--oa-fill)] text-[var(--oa-ink-2)]"
+                      }`}
+                    >
+                      <MessageSquare className="size-3" />
+                    </span>
+                    <span className="min-w-0 flex-1 truncate">
+                      {GENERAL_ASSISTANT_DISPLAY_NAME}
+                    </span>
+                    {isGeneralStreaming ? (
+                      <span
+                        aria-label="正在生成回复"
+                        className="oa-pulse-dot size-1.5 shrink-0 rounded-full bg-[var(--oa-cyan)]"
+                      />
+                    ) : hasGeneralPendingApproval ? (
+                      <span
+                        data-testid={`group-pending-approval-${GENERAL_GROUP_KEY}`}
+                        title="通用助手有待审批的操作"
+                        className="shrink-0 rounded-full border border-[var(--oa-warn-line)] bg-[var(--oa-warn-soft)] px-1.5 py-0 text-oa-micro font-medium text-[var(--oa-warn)]"
+                      >
+                        待审批
+                      </span>
+                    ) : null}
+                  </button>
+                  {latestGeneralSession ? (
+                    <ActionTooltip
+                      tooltip="开启新通用对话（重置）"
+                      aria-label="开启新通用对话"
+                      data-testid="sidebar-reset-general-btn"
+                      disabled={isGeneralStreaming || generalResetBusy}
+                      disabledReason={
+                        isGeneralStreaming
+                          ? "通用助手正在回复，请等待完成或先停止生成"
+                          : "正在开启新的通用对话…"
+                      }
+                      onClick={() => {
+                        if (onRequestResetGeneralChat) {
+                          onRequestResetGeneralChat();
+                        } else {
+                          onOpenNewChat(undefined, "general");
+                        }
+                      }}
+                      className="oa-hover-reveal oa-touch-target mr-1 inline-flex size-6 shrink-0 items-center justify-center rounded-[var(--oa-r-in)] text-[var(--oa-ink-3)] transition-[background-color,color,opacity] duration-[140ms] hover:bg-[var(--oa-fill)] hover:text-[var(--oa-ink-1)] disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <RotateCcw className="size-3.5" aria-hidden="true" />
+                    </ActionTooltip>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
+
             {pinnedSessions.length > 0 ? (
               <div className="mb-5">
                 <div className="px-2 pb-1.5 text-oa-meta text-[var(--oa-ink-3)]">
@@ -660,43 +767,23 @@ export function WorkspaceSidebar({
             {sessionGroups.length > 0 ? (
               <div className="flex flex-col gap-1">
                 {sessionGroups.map((group) => {
-                  const isGeneralGroup = group.kind === "general";
-                  const hasGroupSessions = group.sessions.length > 0;
                   const isExpanded =
-                    hasGroupSessions &&
-                    (normalizedQuery.length > 0 ||
-                      !collapsedSet.has(group.groupKey));
+                    normalizedQuery.length > 0 ||
+                    !collapsedSet.has(group.groupKey);
                   return (
                     <div
                       key={group.groupKey}
-                      data-testid={
-                        isGeneralGroup
-                          ? "sidebar-group-general"
-                          : `sidebar-group-${group.groupKey}`
-                      }
+                      data-testid={`sidebar-group-${group.groupKey}`}
                       className="mb-1"
                     >
                       <div className="group flex items-center gap-0.5 rounded-[var(--oa-r-ctl)] transition-colors duration-[140ms] hover:bg-[var(--oa-fill-soft)]">
                         <button
                           type="button"
-                          aria-expanded={hasGroupSessions ? isExpanded : undefined}
-                          onClick={() =>
-                            hasGroupSessions
-                              ? onToggleCharCollapsed(group.groupKey)
-                              : isGeneralGroup
-                                ? onOpenNewChat(undefined, "general")
-                                : onToggleCharCollapsed(group.groupKey)
-                          }
+                          aria-expanded={isExpanded}
+                          onClick={() => onToggleCharCollapsed(group.groupKey)}
                           className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left text-oa-body font-medium text-[var(--oa-ink-1)]"
                         >
-                          {isGeneralGroup ? (
-                            <span
-                              aria-hidden="true"
-                              className="inline-flex size-[22px] shrink-0 items-center justify-center rounded-full bg-[var(--oa-fill)] text-[var(--oa-ink-2)]"
-                            >
-                              <MessageSquare className="size-3" />
-                            </span>
-                          ) : group.avatarUrl ? (
+                          {group.avatarUrl ? (
                             <img
                               src={group.avatarUrl}
                               alt=""
@@ -726,37 +813,18 @@ export function WorkspaceSidebar({
                               待审批
                             </span>
                           ) : null}
-                          {hasGroupSessions ? (
-                            <ChevronRight
-                              aria-hidden="true"
-                              className={`size-3.5 shrink-0 text-[var(--oa-ink-4)] transition-transform duration-[140ms] ${
-                                isExpanded ? "rotate-90" : "rotate-0"
-                              }`}
-                            />
-                          ) : null}
+                          <ChevronRight
+                            aria-hidden="true"
+                            className={`size-3.5 shrink-0 text-[var(--oa-ink-4)] transition-transform duration-[140ms] ${
+                              isExpanded ? "rotate-90" : "rotate-0"
+                            }`}
+                          />
                         </button>
                         <ActionTooltip
-                          tooltip={
-                            isGeneralGroup
-                              ? "开启新的通用对话"
-                              : `与${group.name}开启新对话`
-                          }
-                          aria-label={
-                            isGeneralGroup
-                              ? "开启新的通用对话"
-                              : `与${group.name}开启新对话`
-                          }
-                          data-testid={
-                            isGeneralGroup
-                              ? "sidebar-new-general-btn"
-                              : undefined
-                          }
-                          onClick={() =>
-                            isGeneralGroup
-                              ? onOpenNewChat(undefined, "general")
-                              : onOpenNewChat(group.characterId)
-                          }
-                          className={`${isGeneralGroup && !hasGroupSessions ? "" : "oa-hover-reveal "}oa-touch-target mr-1 inline-flex size-6 shrink-0 items-center justify-center rounded-[var(--oa-r-in)] text-[var(--oa-ink-3)] transition-[background-color,color,opacity] duration-[140ms] hover:bg-[var(--oa-fill)] hover:text-[var(--oa-ink-1)]`} 
+                          tooltip={`与${group.name}开启新对话`}
+                          aria-label={`与${group.name}开启新对话`}
+                          onClick={() => onOpenNewChat(group.characterId)}
+                          className="oa-hover-reveal oa-touch-target mr-1 inline-flex size-6 shrink-0 items-center justify-center rounded-[var(--oa-r-in)] text-[var(--oa-ink-3)] transition-[background-color,color,opacity] duration-[140ms] hover:bg-[var(--oa-fill)] hover:text-[var(--oa-ink-1)]"
                         >
                           <Plus className="size-3.5" aria-hidden="true" />
                         </ActionTooltip>
@@ -824,7 +892,7 @@ export function WorkspaceSidebar({
                   );
                 })}
               </div>
-            ) : pinnedSessions.length === 0 ? (
+            ) : !showGeneralEntry && pinnedSessions.length === 0 ? (
               <div className="px-3 py-8 text-center text-oa-meta leading-relaxed text-[var(--oa-ink-3)]">
                 {normalizedQuery.length > 0
                   ? "未找到匹配的对话"

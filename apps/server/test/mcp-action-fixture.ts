@@ -29,7 +29,7 @@ export async function setup(stdio = false, dbPath?: string, dice = false, custom
   const calls: unknown[] = [];
   const methods: string[] = [];
   const requests: string[] = [];
-  const state = { tools, reply: "OK", outputs: [] as unknown[], result: success as unknown, echoFailure: false, stall: false, respond: () => {}, batch: [{ q: input }] as unknown[], next: [] as unknown[][], second: false, clock: false };
+  const state = { tools, reply: "OK", outputs: [] as unknown[], result: success as unknown, echoFailure: false, stall: false, respond: () => {}, batch: [{ q: input }] as unknown[], next: [] as unknown[][], second: false, clock: false, onModelRequest: undefined as undefined | ((count: number) => Promise<void> | void) };
   const server = createServer(async (req, res) => {
     if (req.method !== "POST") { res.writeHead(405).end(); return; }
     let body = "";
@@ -62,6 +62,7 @@ export async function setup(stdio = false, dbPath?: string, dice = false, custom
   const lookupFn = async () => [{ address: "93.184.216.34", family: 4 as const }];
   const runtime = createServerRuntime({ dbPath, lookupFn, outboundFetchImpl: async (_url, init) => {
     requests.push(String(init?.body));
+    await state.onModelRequest?.(requests.length);
     if (state.echoFailure && requests.length === 2) {
       return Response.json({ error: { message: `Unsupported tools: ${output} ${token} private-request ${requests[1]}` } }, { status: 422 });
     }

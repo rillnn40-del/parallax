@@ -21,7 +21,11 @@ export function composeTurnTools(
 }
 
 /** Authorization and the independent read/search limits share Pi's single hook. */
-function knowledgeGuards(runtime: TurnRetrievalRuntime, names: ReadonlySet<string>): ToolBudgetGuards {
+function knowledgeGuards(
+  runtime: TurnRetrievalRuntime,
+  names: ReadonlySet<string>,
+  onPolicyChanged: () => void,
+): ToolBudgetGuards {
   const budget = createToolBudgetGuards({
     maxReadCalls: names.has("read_entry") ? undefined : 0,
     maxSearchCalls: names.has("search_archive") ? undefined : 0,
@@ -31,6 +35,7 @@ function knowledgeGuards(runtime: TurnRetrievalRuntime, names: ReadonlySet<strin
     beforeToolCall: async (ctx, signal) => {
       if (!names.has(ctx.toolCall.name)) return undefined;
       if (!runtime.canExecute(ctx.toolCall.name)) {
+        onPolicyChanged();
         return { block: true, reason: "工具权限已变更，请依据已有信息回复。" };
       }
       return budget.beforeToolCall(ctx, signal);
@@ -45,8 +50,11 @@ export function createTurnTools(
   workspace: readonly AgentTool<any>[] = [],
   skillTool?: AgentTool<any>,
 ) {
+  let knowledgePolicyChanged = false;
   const knowledgeNames = new Set(runtime?.tools.map((tool) => tool.name));
-  const guards = runtime ? knowledgeGuards(runtime, knowledgeNames) : null;
+  const guards = runtime
+    ? knowledgeGuards(runtime, knowledgeNames, () => { knowledgePolicyChanged = true; })
+    : null;
   const builtins = clock ? [...(runtime?.tools ?? []), clock] : runtime?.tools;
   const external = new Set(mcp.map(t => t.name));
   const workspaceNames = new Set(workspace.map(t => t.name));
@@ -112,6 +120,7 @@ export function createTurnTools(
     declaredNames,
     actionAttempted: () => clockUsed || externalUsed || workspaceUsed,
     externalAttempted: () => externalUsed,
+    policyChanged: () => knowledgePolicyChanged,
     beforeToolCall: actionSlots || guards ? beforeToolCall : undefined,
     streamBudget: hasAdditionalTools ? null : guards,
     finishTurn({ message, toolResults }: AgentTurnContext) {
@@ -141,6 +150,7 @@ export function createTurnTools(
       calls = 0;
       rounds = 0;
       skillCalls = 0;
+      knowledgePolicyChanged = false;
       guards?.reset();
       runtime?.resetRecorded();
     },

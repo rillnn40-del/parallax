@@ -210,6 +210,36 @@ function installFetchMock(state: MockState) {
       return jsonResponse({ workspaces: [], serverNowMs: NOW });
     }
 
+    if (path === "/api/sessions" && method === "POST") {
+      const body = init?.body ? (JSON.parse(String(init.body)) as { assistantProfile?: "rp" | "general"; title?: string }) : {};
+      const id = `sess_gen_${String(state.sessions.length + 1)}`;
+      const profile = body.assistantProfile ?? "general";
+      const summary: SessionSummaryDto = {
+        id,
+        characterId: profile === "general" ? NEUTRAL_CHAR_ID : CHAR_1.id,
+        personaId: null,
+        assistantProfile: profile,
+        title: body.title ?? "通用助手",
+        activeLeafId: null,
+        samplingParams: {},
+        loopCount: 0,
+        messageCount: 0,
+        version: 1,
+        createdAtMs: NOW,
+        updatedAtMs: NOW + 1_000,
+      };
+      const detail: SessionDetailDto = {
+        session: summary,
+        ancestry: [],
+        activeWorldSnapshot: null,
+        sleepPending: false,
+        serverNowMs: NOW + 1_000,
+      };
+      state.sessions.unshift(summary);
+      state.details.set(id, detail);
+      return jsonResponse(detail, 201);
+    }
+
     if (path === "/api/skills" && method === "GET") {
       return jsonResponse(state.skillsList);
     }
@@ -479,12 +509,13 @@ describe("P5.5 Frontend · Pinned General Assistant, Workshop SkillsView, Compos
     // Pure RP did NOT eagerly request /api/sessions/:id/skills
     expect(state.sessionSkillRequests).toEqual([]);
 
-    // 2) Clicking + on pinned General Assistant jumps straight to General Assistant setup
-    fireEvent.click(screen.getByTestId("sidebar-new-general-btn"));
-    await screen.findByTestId("new-chat-general-panel");
-    expect(screen.getByTestId("new-chat-selected-profile-label").textContent).toBe(
-      "通用助手",
-    );
+    // 2) Clicking single-line General Assistant with 0 sessions creates and enters it in 1 click
+    const generalEntry = screen.getByTestId("sidebar-general-entry-btn");
+    expect(generalEntry.getAttribute("aria-expanded")).toBeNull();
+    fireEvent.click(generalEntry);
+    await waitFor(() => {
+      expect(screen.getByTestId("sidebar-general-entry-btn").getAttribute("aria-current")).toBe("page");
+    });
 
     // 3) Neutral identity never leaks into Workshop -> Characters
     fireEvent.click(screen.getByTestId("rail-tab-studio"));

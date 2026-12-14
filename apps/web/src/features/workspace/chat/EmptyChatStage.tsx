@@ -54,6 +54,7 @@ export interface EmptyChatStageProps {
   readonly hasConnectedProvider: boolean;
   readonly preselectedCharacterId?: string;
   readonly initialProfile?: AssistantProfile | null;
+  readonly hasExistingGeneralSession?: boolean;
   readonly onCreateSession: (args: CreateSessionArgs) => Promise<void>;
   readonly onOpenProviders: () => void;
   readonly onOpenCharacters: () => void;
@@ -67,6 +68,7 @@ export function EmptyChatStage({
   hasConnectedProvider,
   preselectedCharacterId,
   initialProfile = null,
+  hasExistingGeneralSession = false,
   onCreateSession,
   onOpenProviders,
   onOpenCharacters,
@@ -525,6 +527,11 @@ export function EmptyChatStage({
                       <li>
                         日期时间和外部工具默认继承全局设置，可在当前对话中单独关闭。
                       </li>
+                      {hasExistingGeneralSession ? (
+                        <li>
+                          开启新的通用对话将替换并清除现有通用对话记录，不影响任何角色对话。
+                        </li>
+                      ) : null}
                     </ul>
                   </div>
                 </section>

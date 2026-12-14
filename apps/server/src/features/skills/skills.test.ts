@@ -230,10 +230,29 @@ describe("P5.5 · Dual-source discovery, containment, preview & hot refresh", ()
         "references/run.js": "console.log('should never execute or list');",
       },
     );
+    const dirLinkType = process.platform === "win32" ? "junction" : "dir";
     symlinkSync(
-      join(outsideDir, "secret.md"),
-      join(novelSkillDir, "references", "escape.md"),
+      outsideDir,
+      join(novelSkillDir, "references", "linked-dir"),
+      dirLinkType,
     );
+    let fileSymlinkCreated = false;
+    try {
+      symlinkSync(
+        join(outsideDir, "secret.md"),
+        join(novelSkillDir, "references", "escape.md"),
+      );
+      fileSymlinkCreated = true;
+    } catch (err) {
+      if (
+        !(
+          process.platform === "win32" &&
+          (err as NodeJS.ErrnoException)?.code === "EPERM"
+        )
+      ) {
+        throw err;
+      }
+    }
 
     writeSkill(h.userSkillsDir, "corrupt-fm", "---\nname: bad\nmissing end");
     writeSkill(
@@ -241,7 +260,7 @@ describe("P5.5 · Dual-source discovery, containment, preview & hot refresh", ()
       "oversized-skill",
       `---\nname: huge\ndescription: too large\n---\n\n${"x".repeat(SKILL_LIMITS.maxFileBytes + 128)}`,
     );
-    symlinkSync(outsideDir, join(h.userSkillsDir, "linked-escape"));
+    symlinkSync(outsideDir, join(h.userSkillsDir, "linked-escape"), dirLinkType);
 
     try {
       const listRes = await h.app.request("/api/skills");
@@ -278,13 +297,15 @@ describe("P5.5 · Dual-source discovery, containment, preview & hot refresh", ()
       const refDetail = v.parse(SkillDetailResponseSchema, await refRes.json());
       expect(refDetail.content).toContain("时间线连续");
 
-      for (const badRef of [
+      const badRefs = [
         "../outside.md",
         "/etc/passwd",
-        "references/escape.md",
+        "references/linked-dir/secret.md",
+        ...(fileSymlinkCreated ? ["references/escape.md"] : []),
         "references/run.js",
         "C:\\Windows\\win.ini",
-      ]) {
+      ];
+      for (const badRef of badRefs) {
         const badRes = await h.app.request(
           `/api/skills/${encodeURIComponent("local:小说审校")}?ref=${encodeURIComponent(badRef)}`,
         );

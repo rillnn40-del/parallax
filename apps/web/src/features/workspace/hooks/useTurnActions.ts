@@ -72,6 +72,12 @@ export function useTurnActions({
           if (frame.toolArgumentsRejected) {
             toast.info("有工具请求的参数不符合要求，已在本机拦下", "该次请求没有发送给外部服务。");
           }
+          if (frame.toolPolicyChanged) {
+            toast.info(
+              "本轮期间权限配置已变更，请重新发送",
+              "工具或审批设置在本轮思考期间发生调整，本次未执行对应工具。",
+            );
+          }
           if (frame.toolResultWarning === "TOOL_RESULT_WRITE_FAILED") {
             toast.info(
               "回复已保留，但工具结果未能保存到本机",

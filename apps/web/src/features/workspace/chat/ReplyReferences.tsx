@@ -251,12 +251,9 @@ function inlineSource(
       aria-label={`查看来源 ${String(source.refNumber)}：${tooltipText}`}
       data-testid={`reply-inline-ref-${String(source.refNumber)}`}
       onClick={() => open(source)}
-      className="mx-0.5 inline-flex max-w-[16rem] items-center gap-1 rounded-[var(--oa-r-in)] border border-[var(--oa-line-soft)] bg-[var(--oa-fill-soft)] px-1.5 py-[1px] align-baseline font-sans text-oa-micro text-[var(--oa-gold)] transition-[background-color,border-color,color] duration-[120ms] hover:border-[var(--oa-gold-line)] hover:bg-[var(--oa-gold-soft)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--oa-gold)]"
+      className="inline rounded-[2px] px-0.5 text-[var(--oa-gold)] underline decoration-[var(--oa-gold-line)] underline-offset-4 transition-[background-color,color,text-decoration-color] duration-[120ms] hover:bg-[var(--oa-gold-soft)] hover:decoration-[var(--oa-gold)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--oa-gold)]"
     >
-      <span className="shrink-0 opacity-90">
-        <ResultKindIcon kind={source.kind} />
-      </span>
-      <span className="truncate">{shortLabel}</span>
+      {shortLabel}
     </ActionTooltip>
   );
 }
