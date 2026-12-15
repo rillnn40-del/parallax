@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -28,10 +29,10 @@ function makeTempDir(prefix = "parallax-prog-"): string {
   return dir;
 }
 
-afterEach(() => {
+afterEach(async () => {
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop()!;
-    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await rm(dir, { recursive: true, force: true, maxRetries: 25, retryDelay: 200 });
   }
 });
 
@@ -477,13 +478,14 @@ describe("P6 Batch 2A — minimal registered program launch", () => {
     expect(secretRes.outputText).toContain("脱敏拦截");
 
     // 4. Launch mode distinguishes "launched" from "exited"
+    const launchedMarker = join(cwd, "launched.ok");
     const launchRes = await runRegisteredProgram(
       {
         id: "prog_launch",
         name: "后台启动程序",
         executablePath: process.execPath,
         workingDir: cwd,
-        args: ["-e", "process.exit(0)"],
+        args: ["-e", `require('fs').writeFileSync(${JSON.stringify(launchedMarker)}, '1')`],
         mode: "launch",
         timeoutMs: 5_000,
         securityVersion: 1,
@@ -493,6 +495,12 @@ describe("P6 Batch 2A — minimal registered program launch", () => {
     expect(launchRes.outcome).toBe("launched");
     expect(launchRes.exitCode).toBeNull();
     expect(launchRes.outputText).toContain("不代表目标任务已完成");
+    // Wait for detached child to finish before afterEach cleans cwd (prevents Windows EBUSY)
+    const waitDeadline = Date.now() + 5_000;
+    while (Date.now() < waitDeadline && !existsSync(launchedMarker)) {
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    expect(existsSync(launchedMarker)).toBe(true);
   });
 
   it("blocks replay on empty-prose, enforces old-branch confirmation under auto, and marks in-flight running as unknown on restart", async () => {
