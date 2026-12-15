@@ -1,5 +1,5 @@
 import { tmpdir } from "node:os";
-import { isAbsolute } from "node:path";
+import { delimiter, extname, isAbsolute, join } from "node:path";
 import { access, constants, stat } from "node:fs/promises";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -11,6 +11,22 @@ import { raceWithAbort, type LookupFn } from "../../lib/outbound.ts";
 import { displayContent } from "../tools/result-content.ts";
 import { containsSecret, serviceSecrets } from "./privacy.ts";
 import { describeTool, digest, observeInputs } from "./definitions.ts";
+
+/** Resolve a bare command name on PATH (and PATHEXT on Windows) before spawning, so a missing command is named on every platform. */
+async function commandOnPath(command: string, env: Readonly<Record<string, string>> | undefined): Promise<boolean> {
+  const pathValue = env?.["PATH"] ?? env?.["Path"] ?? process.env["PATH"] ?? "";
+  const extensions = process.platform === "win32" && extname(command) === ""
+    ? (process.env["PATHEXT"] ?? ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean)
+    : [""];
+  for (const directory of pathValue.split(delimiter)) {
+    if (!directory) continue;
+    for (const extension of extensions) {
+      const file = await stat(join(directory, command + extension)).catch(() => null);
+      if (file?.isFile()) return true;
+    }
+  }
+  return false;
+}
 
 /** Only the launch failures a user can fix from the form are surfaced by name. */
 function spawnErrorCode(error: unknown): "ENOENT" | "EACCES" | undefined {
@@ -72,6 +88,9 @@ export class DiscoverySession {
       if ((absolute && !file?.isFile()) || !directory?.isDirectory() ||
           (process.platform === "win32" && absolute && !/\.(?:exe|cmd|bat)$/i.test(config.command))) {
         throw new AppError(502, "MCP_PROGRAM_UNAVAILABLE", "Program or working directory unavailable.");
+      }
+      if (!absolute && !await commandOnPath(config.command, config.env)) {
+        throw new AppError(502, "MCP_PROGRAM_NOT_FOUND", "Program not found.");
       }
       if (absolute && process.platform !== "win32" && await access(config.command, constants.X_OK).then(() => false, () => true)) {
         throw new AppError(502, "MCP_PROGRAM_NOT_EXECUTABLE", "Program is not executable.");
