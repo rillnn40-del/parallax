@@ -15,6 +15,8 @@ import { WorkspaceEditFormBody } from "../local-workspace/WorkspaceEditFormBody.
 import { WorkspaceListPane } from "../local-workspace/WorkspaceListPane.tsx";
 import { AppToastProvider } from "../shared/AppToastProvider.tsx";
 import { WorkbenchResultTab } from "../workbench/reader/WorkbenchResultTab.tsx";
+import { WorkspaceDiffView } from "../workbench/reader/WorkspaceDiffView.tsx";
+import { WorkspaceFileView } from "../workbench/reader/WorkspaceFileView.tsx";
 
 const originalFetch = globalThis.fetch;
 
@@ -386,5 +388,80 @@ describe("P6 Batch 1B — controlled workspace text edits UI", () => {
     expect(screen.queryByTestId("workbench-result-save-toggle")).toBeNull();
     expect(screen.queryByTestId("workbench-result-delete")).toBeNull();
     expect(screen.queryByRole("button", { name: /重放|重新执行|批准|提交/ })).toBeNull();
+  });
+
+  it("renders newly created .md diffs and .md workspace files with Markdown preview and raw/source toggle", async () => {
+    const createdDiff = [
+      "--- /dev/null",
+      "+++ b/notes/xiaolongbao.md",
+      "@@ -0,0 +1,3 @@",
+      "+# 小笼包美食指南",
+      "+",
+      "+这里有**皮薄汁多**的江南风味。",
+    ].join("\n");
+
+    const { unmount } = render(
+      <WorkspaceDiffView
+        isDocked={true}
+        content={{
+          kind: "workspace_diff",
+          diffRef: {
+            workspaceId: "ws_1",
+            workspaceAlias: "Test",
+            relativePath: "notes/xiaolongbao.md",
+            operation: "create",
+            baseSha256: null,
+            afterSha256: "b".repeat(64),
+            addedLines: 3,
+            removedLines: 0,
+            truncated: false,
+          },
+          diffText: createdDiff,
+          versionChanged: false,
+        }}
+      />,
+    );
+
+    await waitFor(() => {
+      const heading = screen.getByTestId("workspace-diff-preview").querySelector("h1");
+      expect(heading?.textContent).toContain("小笼包美食指南");
+    });
+    expect(screen.getByTestId("workspace-diff-preview").querySelector("strong")?.textContent).toBe("皮薄汁多");
+    expect(screen.getByTestId("workspace-diff-body").textContent).not.toContain("--- /dev/null");
+
+    fireEvent.click(screen.getByTestId("workspace-diff-mode-diff"));
+    expect(screen.queryByTestId("workspace-diff-preview")).toBeNull();
+    expect(screen.getByTestId("workspace-diff-body").textContent).toContain("--- /dev/null");
+    expect(screen.getByTestId("workspace-diff-body").textContent).toContain("+# 小笼包美食指南");
+    unmount();
+
+    render(
+      <WorkspaceFileView
+        isDocked={true}
+        content={{
+          kind: "workspace_file",
+          fileRef: {
+            workspaceId: "ws_1",
+            workspaceAlias: "Test",
+            relativePath: "notes/xiaolongbao.md",
+            startLine: 1,
+            endLine: 3,
+            totalLines: 3,
+            versionFingerprint: "c".repeat(64),
+            truncated: false,
+          },
+          text: "# 小笼包美食指南\n\n这里有**皮薄汁多**的江南风味。",
+          versionChanged: false,
+        }}
+      />,
+    );
+
+    await waitFor(() => {
+      const heading = screen.getByTestId("workspace-file-preview").querySelector("h1");
+      expect(heading?.textContent).toContain("小笼包美食指南");
+    });
+    fireEvent.click(screen.getByTestId("workspace-file-mode-source"));
+    expect(screen.queryByTestId("workspace-file-preview")).toBeNull();
+    expect(screen.getByTestId("workspace-file-snippet").textContent).toContain("# 小笼包美食指南");
   });
 });

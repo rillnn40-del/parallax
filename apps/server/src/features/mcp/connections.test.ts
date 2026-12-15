@@ -427,3 +427,30 @@ it("restores opted-in HTTP and stdio once after listening; isolates failures, re
     rmdirSync(dir);
   }
 });
+
+it.skipIf(process.platform === "win32")("names a non-executable script typed as the program", async () => {
+  const { mkdtemp, writeFile, chmod, rm } = await import("node:fs/promises");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const dir = await mkdtemp(join(tmpdir(), "parallax-mcp-script-"));
+  try {
+    const script = join(dir, "server.js");
+    await writeFile(script, "#!/usr/bin/env node\n");
+    await chmod(script, 0o644);
+    const { register, action, inspect } = setup();
+    const path = await register({ name: "script", transport: "stdio", command: script,
+      cwd: process.cwd(), args: [], env: {} });
+    expect(await action(`${path}/connect`, 502)).toMatchObject({ error: { code: "MCP_PROGRAM_NOT_EXECUTABLE" } });
+    expect(await inspect(path)).toMatchObject({ state: "disconnected", tools: [] });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+it("names a command that is not installed", async () => {
+  const { register, action, inspect } = setup();
+  const path = await register({ name: "nocmd", transport: "stdio", command: "parallax-no-such-command-7f3a",
+    cwd: process.cwd(), args: [], env: {} });
+  expect(await action(`${path}/connect`, 502)).toMatchObject({ error: { code: "MCP_PROGRAM_NOT_FOUND" } });
+  expect(await inspect(path)).toMatchObject({ state: "disconnected", tools: [] });
+});

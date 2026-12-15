@@ -1,6 +1,6 @@
 import { tmpdir } from "node:os";
 import { isAbsolute } from "node:path";
-import { stat } from "node:fs/promises";
+import { access, constants, stat } from "node:fs/promises";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { McpConnectionSchema, type CreateMcpServerInput } from "@parallax/shared";
@@ -11,6 +11,12 @@ import { raceWithAbort, type LookupFn } from "../../lib/outbound.ts";
 import { displayContent } from "../tools/result-content.ts";
 import { containsSecret, serviceSecrets } from "./privacy.ts";
 import { describeTool, digest, observeInputs } from "./definitions.ts";
+
+/** Only the launch failures a user can fix from the form are surfaced by name. */
+function spawnErrorCode(error: unknown): "ENOENT" | "EACCES" | undefined {
+  const code = error !== null && typeof error === "object" && "code" in error ? (error as { code?: unknown }).code : undefined;
+  return code === "ENOENT" || code === "EACCES" ? code : undefined;
+}
 
 // The SDK also initiates close on handshake failure. Join its bounded child teardown.
 class OwnedStdio extends StdioClientTransport {
@@ -67,6 +73,9 @@ export class DiscoverySession {
           (process.platform === "win32" && absolute && !/\.(?:exe|cmd|bat)$/i.test(config.command))) {
         throw new AppError(502, "MCP_PROGRAM_UNAVAILABLE", "Program or working directory unavailable.");
       }
+      if (absolute && process.platform !== "win32" && await access(config.command, constants.X_OK).then(() => false, () => true)) {
+        throw new AppError(502, "MCP_PROGRAM_NOT_EXECUTABLE", "Program is not executable.");
+      }
       const transport = new OwnedStdio({
         command: config.command, args: config.args, env: config.env, cwd,
         stderr: "pipe", maxBufferSize: 512 * 1024,
@@ -103,7 +112,14 @@ export class DiscoverySession {
         observeInputs(message.result.tools, this.wireInputs);
       }
     };
-    await this.client.connect(this.transport, { signal });
+    try {
+      await this.client.connect(this.transport, { signal });
+    } catch (error) {
+      const code = config.transport === "stdio" ? spawnErrorCode(error) : undefined;
+      if (code === "ENOENT") throw new AppError(502, "MCP_PROGRAM_NOT_FOUND", "Program not found.");
+      if (code === "EACCES") throw new AppError(502, "MCP_PROGRAM_NOT_EXECUTABLE", "Program is not executable.");
+      throw error;
+    }
     if (!this.client.getServerCapabilities()?.tools) {
       throw new AppError(502, "MCP_TOOLS_UNAVAILABLE", "Service does not advertise tools.");
     }

@@ -101,6 +101,31 @@ interface EnvRowDraft {
   readonly revealed: boolean;
 }
 
+const SCRIPT_INTERPRETERS: readonly (readonly [RegExp, string])[] = [
+  [/\.[cm]?[jt]s$/i, "node"],
+  [/\.py$/i, "python"],
+];
+
+/** A script path typed as the program: suggest the interpreter that should launch it. */
+export function suggestScriptInterpreter(command: string): string | null {
+  const trimmed = command.trim();
+  if (!/[\\/]/.test(trimmed)) return null;
+  for (const [pattern, interpreter] of SCRIPT_INTERPRETERS) {
+    if (pattern.test(trimmed)) return interpreter;
+  }
+  return null;
+}
+
+function quoteCommandPart(value: string): string {
+  if (value.length === 0) return '""';
+  return /[\s"]/.test(value) ? `"${value.replaceAll('"', '\\"')}"` : value;
+}
+
+/** The argv the launcher receives, shown as one line for a glance check (display only, never executed). */
+export function formatCommandPreview(command: string, args: readonly string[]): string {
+  return [command, ...args].map(quoteCommandPart).join(" ");
+}
+
 const TRANSPORT_OPTIONS = [
   {
     value: "stdio" as const,
@@ -250,6 +275,10 @@ function McpServerEditFormBody({
     () => argRows.map((row) => row.value),
     [argRows],
   );
+  const scriptInterpreter = useMemo(
+    () => suggestScriptInterpreter(command),
+    [command],
+  );
 
   const argsChanged = useMemo(() => {
     if (currentArgs.length !== baseArgs.length) {
@@ -370,7 +399,7 @@ function McpServerEditFormBody({
 
     if (transport === "stdio") {
       if (command.length === 0) {
-        return { error: "请填写启动程序路径", field: "command" as const };
+        return { error: "请填写启动程序或命令名", field: "command" as const };
       }
       if (hasMcpCommandMeta(command) || (!isMcpCommandName(command) && !isLocalAbsolutePathCandidate(command))) {
         return {
@@ -1108,7 +1137,7 @@ function McpServerEditFormBody({
                   maxLength={MCP_MAX_PATH_LENGTH}
                   spellCheck={false}
                   value={command}
-                  placeholder="例如：C:\Tools\mcp-server.exe 或 /usr/local/bin/mcp-server"
+                  placeholder="node、npx、uvx 或可执行文件绝对路径"
                   onChange={(e) => {
                     setCommand(e.target.value);
                     setFormError(null);
@@ -1122,7 +1151,37 @@ function McpServerEditFormBody({
                   >
                     {validation.error}
                   </p>
-                ) : null}
+                ) : scriptInterpreter ? (
+                  <div
+                    data-testid="mcp-script-command-hint"
+                    className="mt-1.5 flex flex-wrap items-center gap-2 text-oa-micro text-[var(--oa-warn)]"
+                  >
+                    <span>
+                      这看起来是脚本文件，通常应由 {scriptInterpreter} 启动，并把该路径作为参数第 1 项。
+                    </span>
+                    <OaButton
+                      variant="secondary"
+                      size="sm"
+                      data-testid="mcp-script-command-fix"
+                      disabled={argRows.length >= MCP_MAX_ARGS}
+                      onClick={() => {
+                        const scriptPath = command.trim();
+                        setCommand(scriptInterpreter);
+                        setArgRows((prev) => [
+                          { rowId: allocateRowId(), value: scriptPath },
+                          ...prev,
+                        ]);
+                        setFormError(null);
+                      }}
+                    >
+                      改为 {scriptInterpreter} 启动
+                    </OaButton>
+                  </div>
+                ) : (
+                  <p className="mt-1.5 text-oa-micro text-[var(--oa-ink-3)]">
+                    运行 .js / .py 脚本请填解释器（如 node），脚本路径放到参数第 1 项。
+                  </p>
+                )}
               </div>
 
               <div>
@@ -1155,7 +1214,7 @@ function McpServerEditFormBody({
                   </p>
                 ) : (
                   <p className="mt-1.5 text-oa-micro text-[var(--oa-ink-3)]">
-                    留空使用系统临时目录。程序可填 npx、uvx、node 等已安装的命令或绝对路径，启动参数请逐项添加。
+                    留空使用系统临时目录。
                   </p>
                 )}
               </div>
@@ -1169,7 +1228,7 @@ function McpServerEditFormBody({
                       {String(MCP_MAX_ARGS)}）
                     </h2>
                     <p className="mt-0.5 text-oa-micro text-[var(--oa-ink-3)]">
-                      启动参数会明文展示在信任审核清单中，请勿填入密钥、令牌或敏感凭据。
+                      每项一个参数（标志与值分两项填）；明文参与信任审核，勿填密钥。
                     </p>
                   </div>
                   <OaButton
@@ -1204,7 +1263,7 @@ function McpServerEditFormBody({
                           maxLength={MCP_MAX_PATH_LENGTH}
                           spellCheck={false}
                           value={row.value}
-                          placeholder="例如：--port 或 --readonly"
+                          placeholder="例如：/path/server.js 或 --port"
                           onChange={(e) => {
                             const nextVal = e.target.value;
                             setArgRows((prev) =>
@@ -1243,6 +1302,15 @@ function McpServerEditFormBody({
                     className="text-oa-micro text-[var(--oa-danger)]"
                   >
                     {validation.error}
+                  </p>
+                ) : null}
+
+                {command.trim().length > 0 ? (
+                  <p
+                    data-testid="mcp-command-preview"
+                    className="break-all font-mono text-oa-micro text-[var(--oa-ink-3)]"
+                  >
+                    将执行：{formatCommandPreview(command, currentArgs)}
                   </p>
                 ) : null}
               </section>

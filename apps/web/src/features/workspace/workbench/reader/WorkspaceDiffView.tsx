@@ -1,8 +1,13 @@
 import type { ToolResultContent } from "@parallax/shared";
 import { AlertTriangle, Check, Copy, FileDiff, FileWarning } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { OaBadge, copyTextWithFallback } from "../../shared/Primitives.tsx";
 import { WORKSPACE_FILE_UNAVAILABLE_REASONS } from "../resultPresentation.ts";
+import { DocumentReaderErrorBoundary } from "./DocumentReaderErrorBoundary.tsx";
+
+const LazyRichDocumentRenderer = lazy(
+  () => import("./RichDocumentRenderer.tsx"),
+);
 
 export interface WorkspaceDiffViewProps {
   readonly content: Extract<ToolResultContent, { kind: "workspace_diff" }>;
@@ -15,24 +20,114 @@ const OPERATION_LABELS: Record<"create" | "modify" | "replace", string> = {
   replace: "局部替换",
 };
 
+export function isMarkdownWorkspacePath(relativePath: string): boolean {
+  return /\.(?:md|markdown)$/i.test(relativePath.trim());
+}
+
+/**
+ * Reconstructs plain text from a pure creation unified diff (`--- /dev/null`).
+ * Returns null whenever any deletion or non-addition context line appears so
+ * partial modify/replace diffs are never mispresented as full documents.
+ */
+export function extractCreatedTextFromUnifiedDiff(diffText: string): string | null {
+  const lines = diffText.split(/\r?\n/);
+  const bodyLines: string[] = [];
+  let sawHunk = false;
+
+  for (const line of lines) {
+    if (!sawHunk && (line.startsWith("--- ") || line.startsWith("+++ "))) {
+      continue;
+    }
+    if (line.startsWith("@@")) {
+      sawHunk = true;
+      continue;
+    }
+    if (
+      line === "\\ No newline at end of file" ||
+      line.startsWith("…（")
+    ) {
+      continue;
+    }
+    if (line.startsWith("+")) {
+      bodyLines.push(line.slice(1));
+      continue;
+    }
+    if (line.length === 0 && !sawHunk) {
+      continue;
+    }
+    return null;
+  }
+
+  return bodyLines.length > 0 ? bodyLines.join("\n") : null;
+}
+
 export function renderUnifiedDiffLines(diffText: string) {
   const lines = diffText.split(/\r?\n/);
   return lines.map((line, index) => {
-    const lineClass = line.startsWith("+++") || line.startsWith("---")
-      ? "text-[var(--oa-ink-3)] font-medium"
-      : line.startsWith("@@")
-        ? "text-[var(--oa-cyan)] bg-[var(--oa-fill-soft)]"
-        : line.startsWith("+")
-          ? "text-[var(--oa-ok)] bg-[var(--oa-ok)]/10"
-          : line.startsWith("-")
-            ? "text-[var(--oa-danger)] bg-[var(--oa-danger)]/10"
-            : "text-[var(--oa-ink-2)]";
+    const key = `${String(index)}-${line.slice(0, 12)}`;
+    if (line.startsWith("+++") || line.startsWith("---")) {
+      return (
+        <div
+          key={key}
+          className="px-3 py-0.5 font-mono text-oa-micro font-medium leading-[1.6] whitespace-pre-wrap break-words text-[var(--oa-ink-3)]"
+        >
+          {line}
+        </div>
+      );
+    }
+    if (line.startsWith("@@")) {
+      return (
+        <div
+          key={key}
+          className="bg-[var(--oa-fill-soft)] px-3 py-0.5 font-mono text-oa-micro leading-[1.6] whitespace-pre-wrap break-words text-[var(--oa-cyan)]"
+        >
+          {line}
+        </div>
+      );
+    }
+    if (line.startsWith("+") || line.startsWith("-") || line.startsWith(" ")) {
+      const marker = line[0] ?? " ";
+      const body = line.slice(1);
+      const rowBg =
+        marker === "+"
+          ? "bg-[var(--oa-ok)]/10"
+          : marker === "-"
+            ? "bg-[var(--oa-danger)]/10"
+            : "";
+      const markerClass =
+        marker === "+"
+          ? "text-[var(--oa-ok)]"
+          : marker === "-"
+            ? "text-[var(--oa-danger)]"
+            : "text-[var(--oa-ink-4)]";
+      const bodyClass =
+        marker === "-"
+          ? "text-[var(--oa-ink-2)]"
+          : "text-[var(--oa-ink-1)]";
+      return (
+        <div
+          key={key}
+          className={`flex items-start font-mono text-oa-micro leading-[1.68] ${rowBg}`}
+        >
+          <span
+            className={`w-6 shrink-0 select-none py-0.5 text-center font-semibold ${markerClass}`}
+          >
+            {marker}
+          </span>
+          <span
+            className={`min-w-0 flex-1 py-0.5 pr-3 whitespace-pre-wrap break-words ${bodyClass}`}
+          >
+            {body.length > 0 ? body : "\u00A0"}
+          </span>
+        </div>
+      );
+    }
     return (
       <div
-        key={`${String(index)}-${line.slice(0, 12)}`}
-        className={`px-2.5 py-0.5 font-mono text-oa-micro leading-[1.6] whitespace-pre-wrap break-all ${lineClass}`}
+        key={key}
+        className="px-3 py-0.5 font-mono text-oa-micro leading-[1.65] whitespace-pre-wrap break-words text-[var(--oa-ink-3)]"
       >
-        {line.length > 0 ? line : " "}
+        {line.length > 0 ? line : "\u00A0"}
       </div>
     );
   });
@@ -46,17 +141,42 @@ export function WorkspaceDiffView({ content, isDocked }: WorkspaceDiffViewProps)
   const [copied, setCopied] = useState(false);
   const { diffRef, diffText, versionChanged, unavailableReason } = content;
 
+  const createdMarkdownText = useMemo(() => {
+    if (
+      diffRef.operation !== "create" ||
+      !isMarkdownWorkspacePath(diffRef.relativePath) ||
+      diffText === undefined
+    ) {
+      return null;
+    }
+    return extractCreatedTextFromUnifiedDiff(diffText);
+  }, [diffRef.operation, diffRef.relativePath, diffText]);
+
+  const canPreviewMarkdown = createdMarkdownText !== null;
+  const [viewMode, setViewMode] = useState<"preview" | "diff">(
+    canPreviewMarkdown ? "preview" : "diff",
+  );
+
+  useEffect(() => {
+    setViewMode(canPreviewMarkdown ? "preview" : "diff");
+  }, [canPreviewMarkdown, diffRef.operation, diffRef.relativePath]);
+
   useEffect(() => {
     if (!copied) return;
     const timer = window.setTimeout(() => setCopied(false), 1400);
     return () => window.clearTimeout(timer);
   }, [copied]);
 
+  const effectiveMode = canPreviewMarkdown ? viewMode : "diff";
   const wellSurface = isDocked ? "bg-[var(--oa-canvas)]/55" : "bg-[var(--oa-field)]";
 
   const handleCopy = async () => {
-    if (!diffText) return;
-    if (await copyTextWithFallback(diffText)) {
+    const payload =
+      effectiveMode === "preview" && createdMarkdownText !== null
+        ? createdMarkdownText
+        : diffText;
+    if (!payload) return;
+    if (await copyTextWithFallback(payload)) {
       setCopied(true);
     }
   };
@@ -81,26 +201,62 @@ export function WorkspaceDiffView({ content, isDocked }: WorkspaceDiffViewProps)
               {diffRef.relativePath}
             </span>
           </div>
-          {diffText !== undefined ? (
-            <button
-              type="button"
-              data-testid="workspace-diff-copy-btn"
-              onClick={() => void handleCopy()}
-              className="inline-flex items-center gap-1 rounded-[var(--oa-r-in)] px-2 py-0.5 text-oa-micro text-[var(--oa-ink-3)] transition-[background-color,color] duration-[120ms] hover:bg-[var(--oa-fill)] hover:text-[var(--oa-ink-1)]"
-            >
-              {copied ? (
-                <>
-                  <Check className="size-3 text-[var(--oa-ok)]" aria-hidden="true" />
-                  <span className="text-[var(--oa-ok)]">已复制</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="size-3" aria-hidden="true" />
-                  <span>复制差异</span>
-                </>
-              )}
-            </button>
-          ) : null}
+          <div className="flex shrink-0 items-center gap-1.5">
+            {canPreviewMarkdown ? (
+              <div
+                role="group"
+                aria-label="查看模式"
+                className="inline-flex items-center rounded-[var(--oa-r-in)] border border-[var(--oa-rule)] bg-[var(--oa-canvas)]/70 p-0.5 text-oa-micro"
+              >
+                <button
+                  type="button"
+                  data-testid="workspace-diff-mode-preview"
+                  aria-pressed={effectiveMode === "preview"}
+                  onClick={() => setViewMode("preview")}
+                  className={`rounded-[calc(var(--oa-r-in)-2px)] px-2 py-0.5 transition-[background-color,color] duration-[120ms] ${
+                    effectiveMode === "preview"
+                      ? "bg-[var(--oa-fill)] font-medium text-[var(--oa-ink-1)]"
+                      : "text-[var(--oa-ink-3)] hover:text-[var(--oa-ink-1)]"
+                  }`}
+                >
+                  排版预览
+                </button>
+                <button
+                  type="button"
+                  data-testid="workspace-diff-mode-diff"
+                  aria-pressed={effectiveMode === "diff"}
+                  onClick={() => setViewMode("diff")}
+                  className={`rounded-[calc(var(--oa-r-in)-2px)] px-2 py-0.5 transition-[background-color,color] duration-[120ms] ${
+                    effectiveMode === "diff"
+                      ? "bg-[var(--oa-fill)] font-medium text-[var(--oa-ink-1)]"
+                      : "text-[var(--oa-ink-3)] hover:text-[var(--oa-ink-1)]"
+                  }`}
+                >
+                  原始差异
+                </button>
+              </div>
+            ) : null}
+            {diffText !== undefined ? (
+              <button
+                type="button"
+                data-testid="workspace-diff-copy-btn"
+                onClick={() => void handleCopy()}
+                className="inline-flex items-center gap-1 rounded-[var(--oa-r-in)] px-2 py-0.5 text-oa-micro text-[var(--oa-ink-3)] transition-[background-color,color] duration-[120ms] hover:bg-[var(--oa-fill)] hover:text-[var(--oa-ink-1)]"
+              >
+                {copied ? (
+                  <>
+                    <Check className="size-3 text-[var(--oa-ok)]" aria-hidden="true" />
+                    <span className="text-[var(--oa-ok)]">已复制</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="size-3" aria-hidden="true" />
+                    <span>{effectiveMode === "preview" ? "复制正文" : "复制差异"}</span>
+                  </>
+                )}
+              </button>
+            ) : null}
+          </div>
         </div>
 
         <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-oa-micro text-[var(--oa-ink-3)]">
@@ -151,12 +307,44 @@ export function WorkspaceDiffView({ content, isDocked }: WorkspaceDiffViewProps)
           </p>
         </div>
       ) : diffText !== undefined ? (
-        <div
-          data-testid="workspace-diff-body"
-          className={`overflow-x-auto rounded-[var(--oa-r-card)] border border-[var(--oa-rule)] py-2 ${wellSurface}`}
-        >
-          {renderUnifiedDiffLines(diffText)}
-        </div>
+        effectiveMode === "preview" && createdMarkdownText !== null ? (
+          <div
+            data-testid="workspace-diff-body"
+            className={`rounded-[var(--oa-r-card)] border border-[var(--oa-rule)] px-5 py-4 ${wellSurface}`}
+          >
+            <div data-testid="workspace-diff-preview">
+              <DocumentReaderErrorBoundary
+                fallbackText={createdMarkdownText}
+                resetKey={`${diffRef.workspaceId}:${diffRef.relativePath}:preview`}
+              >
+                <Suspense
+                  fallback={
+                    <div className="whitespace-pre-wrap text-oa-body leading-[1.7] text-[var(--oa-ink-1)]">
+                      {createdMarkdownText}
+                    </div>
+                  }
+                >
+                  <LazyRichDocumentRenderer
+                    content={createdMarkdownText}
+                    isDocked={isDocked}
+                  />
+                </Suspense>
+              </DocumentReaderErrorBoundary>
+            </div>
+            {diffRef.truncated ? (
+              <p className="mt-3 border-t border-[var(--oa-rule)] pt-2.5 text-oa-micro text-[var(--oa-ink-3)]">
+                仅预览已记录的前段内容，完整文件请在本机查看。
+              </p>
+            ) : null}
+          </div>
+        ) : (
+          <div
+            data-testid="workspace-diff-body"
+            className={`overflow-x-auto rounded-[var(--oa-r-card)] border border-[var(--oa-rule)] py-2 ${wellSurface}`}
+          >
+            {renderUnifiedDiffLines(diffText)}
+          </div>
+        )
       ) : null}
     </div>
   );

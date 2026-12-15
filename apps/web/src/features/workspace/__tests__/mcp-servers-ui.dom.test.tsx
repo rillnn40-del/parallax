@@ -38,6 +38,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseWorkspaceRouteSearch } from "../navigation.ts";
+import { formatCommandPreview, suggestScriptInterpreter } from "../mcp/McpServerEditView.tsx";
 import { ActionTooltipProvider } from "../shared/ActionTooltip.tsx";
 import { AppToastProvider } from "../shared/AppToastProvider.tsx";
 import { WorkspaceShell } from "../shell/WorkspaceShell.tsx";
@@ -1847,5 +1848,33 @@ describe("P4 MCP Services UI — local stdio, remote http, write-only secrets & 
     // Saved & trusted server remains editable and retryable in place
     expect(screen.getByTestId("mcp-edit-connect-btn")).toBeTruthy();
     expect(backend.unexpectedPaths).toEqual([]);
+  });
+});
+
+describe("local program script hints", () => {
+  it("suggests the interpreter for a script path and fixes command + first arg in one click", async () => {
+    expect(suggestScriptInterpreter("/root/work/dice-mcp/server.js")).toBe("node");
+    expect(suggestScriptInterpreter("C:\\mcp\\server.py")).toBe("python");
+    expect(suggestScriptInterpreter("node")).toBeNull();
+    expect(suggestScriptInterpreter("/usr/local/bin/mcp-server")).toBeNull();
+    expect(formatCommandPreview("node", ["/a b/server.js", "--port", "8080"])).toBe('node "/a b/server.js" --port 8080');
+
+    const backend = new StatefulMcpBackend();
+    await renderApp("/app?view=tools&tab=servers", backend);
+    fireEvent.click(await screen.findByTestId("mcp-empty-create-btn"));
+    await screen.findByTestId("mcp-server-edit-view");
+    fireEvent.change(screen.getByTestId("mcp-edit-command"), {
+      target: { value: "/root/work/dice-mcp/server.js" },
+    });
+    fireEvent.click(screen.getByTestId("mcp-add-arg-btn"));
+    fireEvent.change(screen.getByTestId("mcp-arg-input-0"), { target: { value: "--verbose" } });
+    expect(screen.getByTestId("mcp-script-command-hint").textContent).toContain("node");
+
+    fireEvent.click(screen.getByTestId("mcp-script-command-fix"));
+    expect((screen.getByTestId("mcp-edit-command") as HTMLInputElement).value).toBe("node");
+    expect((screen.getByTestId("mcp-arg-input-0") as HTMLInputElement).value).toBe("/root/work/dice-mcp/server.js");
+    expect((screen.getByTestId("mcp-arg-input-1") as HTMLInputElement).value).toBe("--verbose");
+    expect(screen.queryByTestId("mcp-script-command-hint")).toBeNull();
+    expect(screen.getByTestId("mcp-command-preview").textContent).toBe("将执行：node /root/work/dice-mcp/server.js --verbose");
   });
 });

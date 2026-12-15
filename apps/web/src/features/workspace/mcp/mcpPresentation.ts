@@ -447,6 +447,25 @@ export function formatMcpError(
           code: err.code,
           message: "找不到指定的程序或工作目录，请检查本机路径是否存在且可访问",
         };
+      case "MCP_PROGRAM_NOT_EXECUTABLE":
+        return {
+          isConflict: false,
+          isConnectionConflict: false,
+          isNotFound: false,
+          isLimit: false,
+          code: err.code,
+          message:
+            "程序没有执行权限（EACCES）。如果填的是 .js / .py 脚本，请把启动程序改为 node 或 python，脚本路径放到参数第 1 项",
+        };
+      case "MCP_PROGRAM_NOT_FOUND":
+        return {
+          isConflict: false,
+          isConnectionConflict: false,
+          isNotFound: false,
+          isLimit: false,
+          code: err.code,
+          message: "找不到该命令（ENOENT），请确认已安装并在 PATH 中，或改填程序的绝对路径",
+        };
       case "MCP_TOOLS_UNAVAILABLE":
         return {
           isConflict: false,
