@@ -31,7 +31,7 @@ function makeTempDir(prefix = "parallax-prog-"): string {
 afterEach(() => {
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop()!;
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -483,7 +483,7 @@ describe("P6 Batch 2A — minimal registered program launch", () => {
         name: "后台启动程序",
         executablePath: process.execPath,
         workingDir: cwd,
-        args: ["-e", "setTimeout(() => {}, 100)"],
+        args: ["-e", "process.exit(0)"],
         mode: "launch",
         timeoutMs: 5_000,
         securityVersion: 1,
