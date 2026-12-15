@@ -54,6 +54,7 @@ function resolveInTx(db: SqliteDb, target: PolicyTarget, definitions: readonly C
   if (target.scope === "character" && !db.prepare("SELECT 1 FROM characters WHERE id = ? AND is_neutral = 0").get(target.id)) {
     throw new AppError(404, "CHARACTER_NOT_FOUND", "Character not found.");
   }
+  const rp = session?.assistantProfile === "rp";
   const general = session?.assistantProfile === "general";
   const characterId = target.scope === "character" ? target.id : general ? undefined : session?.characterId;
   const ids = JSON.stringify(definitions.map(def => def.toolId));
@@ -76,15 +77,17 @@ function resolveInTx(db: SqliteDb, target: PolicyTarget, definitions: readonly C
     const defaultOff = def.source === "mcp" && requireOptIn && !s;
     const inheritSession = def.source === "mcp" ? !defaultOff : !general || toolId === CLOCK_ID;
     const unsupported = def.source === "mcp" && def.status !== "ready";
-    revisions.set(toolId, [g?.version, c?.version, s?.version].join(":"));
+    const ignoreSessionKnowledge = rp && knowledge;
+    revisions.set(toolId, (ignoreSessionKnowledge ? [g?.version, c?.version] : [g?.version, c?.version, s?.version]).join(":"));
     const blocked = denial(def, g, knowledge, "global_disabled")
       ?? (def.source !== "mcp" && character ? denial(def, c, knowledge, "character_disabled") : null)
+      ?? (rp && !knowledge ? "session_disabled" : null)
       ?? (general && knowledge ? "retrieval_arm" : null)
-      ?? (local && denial(def, s, inheritSession, "session_disabled"))
+      ?? (local && !ignoreSessionKnowledge ? denial(def, s, inheritSession, "session_disabled") : null)
       ?? (session && knowledge && !armAllows(session.arm, toolId)
         ? "retrieval_arm" : null);
     return {
-      toolId, fingerprint, choice: current.get(toolId)?.choice ?? (defaultOff ? "disabled" : "inherit"),
+      toolId, fingerprint, choice: ignoreSessionKnowledge ? "inherit" : (current.get(toolId)?.choice ?? (defaultOff ? "disabled" : "inherit")),
       effective: !blocked && !unsupported,
       ...(def.source === "mcp" && !blocked && !unsupported && g?.local_read_only ? { readOnly: true } : {}),
       modelAvailable: !blocked && def.modelAvailable,
@@ -228,6 +231,7 @@ function resultAccess(characterId: string, revisions: string, destination: strin
 export function publicationAccess(db: SqliteDb, sessionId: string, toolId: string, fingerprint: string) {
   const session = getSessionToolContext(db, sessionId);
   if (!session) throw new AppError(404, "SESSION_NOT_FOUND", "Session not found.");
+  if (session.assistantProfile === "rp") return;
   const ids = JSON.stringify([toolId]);
   const g = rows(db, { scope: "global" }, ids).get(toolId);
   const s = rows(db, { scope: "session", id: sessionId }, ids).get(toolId);
@@ -241,7 +245,7 @@ export function publicationAccess(db: SqliteDb, sessionId: string, toolId: strin
 export function snapshotActions(db: SqliteDb, sessionId: string, external?: ExternalCatalog) {
   const { session, approval, response, revisions, definitions, destination } =
     resolve(db, { scope: "session", id: sessionId }, external);
-  if (!session || !approval) return [];
+  if (!session || !approval || session.assistantProfile === "rp") return [];
   const available = new Map(response.tools.filter(t => t.modelAvailable).map(t => [t.toolId, t]));
   return definitions.filter(def => def.category === "action" && def.trusted && available.has(def.toolId))
     .map(def => {

@@ -241,7 +241,7 @@ export function snapshotWorkspaceGrant(
   const spec = WORKSPACE_SPEC_BY_ID.get(toolId);
   if (!spec) return null;
   const session = getSessionToolContext(db, sessionId);
-  if (!session) return null;
+  if (!session || session.assistantProfile === "rp") return null;
   const workspaces = snapshotSessionWorkspaces(db, sessionId);
   if (workspaces.length === 0) return null;
   const approval = readApprovalMode(db, sessionId);
@@ -272,6 +272,8 @@ export function captureWorkspaceTurn(
   sessionId: string,
   expectedLeaf: string,
 ): WorkspaceTurnCapture | null {
+  const session = getSessionToolContext(db, sessionId);
+  if (!session || session.assistantProfile === "rp") return null;
   const workspaces = snapshotSessionWorkspaces(db, sessionId);
   if (workspaces.length === 0) return null;
   const grants = new Map<string, ActionGrant>();

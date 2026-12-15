@@ -99,7 +99,7 @@ it("isolates same-name tools and builtins, uses global and session scopes and cl
   expect(b.toolId).not.toBe(a.toolId);
   expect(b.fingerprint).not.toBe(a.fingerprint);
   const character = createCharacter({ db }, v.parse(CreateCharacterInputSchema, { name: "Mira", firstMes: "Welcome" }));
-  const { session } = createSession(db, { characterId: character.id, greetingIndex: 0 });
+  const { session } = createSession(db, { characterId: character.id, assistantProfile: "character_assistant", greetingIndex: 0 });
   const general = createSession(db, { assistantProfile: "general" }).session;
   const char = `/characters/${character.id}/tool-policy`;
   const local = `/sessions/${session.id}/tool-policy`;
@@ -316,7 +316,7 @@ it("applies only selected MCP scopes atomically and rejects stale, unrelated and
   const { toolId, fingerprint } = (await tools())[0]!;
   const make = (name: string) => createCharacter({ db }, v.parse(CreateCharacterInputSchema, { name, firstMes: "Hi" })).id;
   const a = make("A"), b = make("B"), other = make("C");
-  const session = createSession(db, { characterId: a, greetingIndex: 0 }).session;
+  const session = createSession(db, { characterId: a, assistantProfile: "character_assistant", greetingIndex: 0 }).session;
   const local = `/sessions/${session.id}/tool-policy`;
   const char = (id: string) => `/characters/${id}/tool-policy`;
   const changes = [{ toolId, fingerprint, choice: "enabled" }];

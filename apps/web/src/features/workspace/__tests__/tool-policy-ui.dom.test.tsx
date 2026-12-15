@@ -438,6 +438,7 @@ class StatefulToolBackend {
     return {
       id: sessionId,
       characterId: charId,
+      assistantProfile: "character_assistant" as const,
       personaId: "per_1",
       title: sessionId === "sess_1" ? "初冬粥铺" : "旧书店雨夜",
       activeLeafId: `node_${sessionId}`,
@@ -933,7 +934,7 @@ describe("P1 Cross-scope propagation, CommandPalette entry & dirty leave guard",
     await screen.findByTestId("chat-stage");
 
     // On forked sess_1, datetime is session_disabled -> test button disabled until restored to inherit.
-    fireEvent.click(screen.getByTestId("composer-tools-btn"));
+    fireEvent.click(await screen.findByTestId("composer-tools-btn"));
     await screen.findByTestId("session-tools-popover");
     expect(
       screen
@@ -1013,7 +1014,7 @@ describe("P1 Session composer tools menu — inheritance, retrieval-arm sync, ma
     await screen.findByTestId("chat-stage");
 
     // Open composer tools menu on sess_1 (retrieval arm = st_keyword).
-    fireEvent.click(screen.getByTestId("composer-tools-btn"));
+    fireEvent.click(await screen.findByTestId("composer-tools-btn"));
     await screen.findByTestId("session-tools-popover");
     await screen.findByTestId("session-tool-row-knowledge.search_archive");
 

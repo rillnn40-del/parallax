@@ -197,10 +197,16 @@ export function updateSessionSkillChoices(
   const now = Date.now();
   runImmediateTransaction(db, (conn) => {
     const session = conn
-      .prepare("SELECT id FROM sessions WHERE id = ?")
-      .get(sessionId) as { readonly id: string } | undefined;
+      .prepare("SELECT id, assistant_profile FROM sessions WHERE id = ?")
+      .get(sessionId) as SessionProfileRow | undefined;
     if (!session) {
       throw new AppError(404, "SESSION_NOT_FOUND", "Session not found.");
+    }
+    if (
+      parseAssistantProfile(session.assistant_profile) === "rp" &&
+      input.choices.some((item) => item.choice === "enabled")
+    ) {
+      throw new AppError(403, "TOOL_NOT_ALLOWED", "沉浸式 RP 会话不允许启用技能。");
     }
     const upsertStmt = conn.prepare(
       `INSERT INTO session_skill_overrides (session_id, skill_id, choice, updated_at_ms)
@@ -229,16 +235,14 @@ export function resolveSkillEffectiveDecision(
   if (!globalEnabled) {
     return { effectiveEnabled: false, reason: "global_disabled" };
   }
+  if (assistantProfile === "rp") {
+    return { effectiveEnabled: false, reason: "profile_default_off" };
+  }
   if (choice === "disabled") {
     return { effectiveEnabled: false, reason: "session_disabled" };
   }
   if (choice === "enabled") {
     return { effectiveEnabled: true, reason: "enabled" };
-  }
-  // choice === "inherit":
-  // Pure RP defaults all skills off (zero prefix/token pollution).
-  if (assistantProfile === "rp") {
-    return { effectiveEnabled: false, reason: "profile_default_off" };
   }
   // General Assistant defaults built-in parallax-guide and user local skills on.
   if (assistantProfile === "general") {
@@ -319,6 +323,14 @@ export function listSessionSkillsResponse(
     throw new AppError(404, "SESSION_NOT_FOUND", "Session not found.");
   }
   const assistantProfile = parseAssistantProfile(sessionRow.assistant_profile);
+  if (assistantProfile === "rp") {
+    return {
+      sessionId,
+      assistantProfile,
+      skills: [],
+      serverNowMs: Date.now(),
+    };
+  }
   const { scan, globalOverrides } = scanConfiguredSkills(config);
   const sessionOverrides = readSessionSkillOverrides(config.db, sessionId);
 
@@ -360,6 +372,9 @@ export function resolveEffectiveTurnSkillRecords(
   sessionId: string,
   assistantProfile: AssistantProfile,
 ): readonly DiscoveredSkillRecord[] {
+  if (assistantProfile === "rp") {
+    return [];
+  }
   const { scan, globalOverrides } = scanConfiguredSkills(config);
   const sessionOverrides = readSessionSkillOverrides(config.db, sessionId);
   const active: DiscoveredSkillRecord[] = [];

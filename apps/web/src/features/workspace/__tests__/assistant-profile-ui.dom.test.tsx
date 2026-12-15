@@ -936,7 +936,7 @@ describe("P2 · Assistant profiles (RP, character_assistant, general)", () => {
     await screen.findByTestId("chat-stage");
 
     // Open composer tools menu on general session 1: knowledge tools hidden, datetime inherited.
-    fireEvent.click(screen.getByTestId("composer-tools-btn"));
+    fireEvent.click(await screen.findByTestId("composer-tools-btn"));
     await screen.findByTestId("session-tool-row-builtin.datetime");
     expect(screen.queryByTestId("session-tool-row-knowledge.read_entry")).toBeNull();
     expect(

@@ -1,6 +1,7 @@
 import { Collapsible } from "@base-ui/react/collapsible";
 import { Menu } from "@base-ui/react/menu";
 import {
+  type AssistantProfile,
   type CatalogTool,
   type CharacterDto,
   type MemoryItemDto,
@@ -102,6 +103,7 @@ function extractFirstSentence(text: string): string {
 
 export interface ChatStageProps {
   readonly sessionId: string | null;
+  readonly sessionProfile?: AssistantProfile;
   readonly sessionDetail: SessionDetailDto | undefined;
   readonly sessionArchiveLabel?: string | null;
   readonly isInitialLoading: boolean;
@@ -195,6 +197,7 @@ const EMPTY_SESSION_SKILLS: readonly SessionSkillDto[] = [];
 
 export function ChatStage({
   sessionId,
+  sessionProfile,
   sessionDetail,
   sessionArchiveLabel = null,
   isInitialLoading,
@@ -308,17 +311,29 @@ export function ChatStage({
   const [preferLeftPopover, setPreferLeftPopover] = useState(false);
 
   const ancestry = sessionDetail?.ancestry ?? EMPTY_ANCESTRY;
-  const assistantProfile = resolveSessionProfile(sessionDetail?.session);
+  const displayProfile = resolveSessionProfile(sessionDetail?.session);
+  const hasMatchingSessionDetail =
+    Boolean(sessionId) && sessionDetail?.session.id === sessionId;
+  const composerProfile =
+    sessionProfile ?? (hasMatchingSessionDetail ? displayProfile : "rp");
+  const assistantProfile = hasMatchingSessionDetail
+    ? displayProfile
+    : composerProfile;
   const isGeneral = assistantProfile === "general";
   const isCharacterAssistant = assistantProfile === "character_assistant";
   const isRp = assistantProfile === "rp";
+  const canMountAssistantMenus =
+    Boolean(sessionId) && composerProfile !== "rp";
   const [selectedSkillIds, setSelectedSkillIds] = useState<readonly string[]>(
     [],
   );
 
   const selectedSkills = useMemo(
-    () => activeSessionSkills.filter((s) => selectedSkillIds.includes(s.id)),
-    [activeSessionSkills, selectedSkillIds],
+    () =>
+      canMountAssistantMenus
+        ? activeSessionSkills.filter((s) => selectedSkillIds.includes(s.id))
+        : [],
+    [activeSessionSkills, canMountAssistantMenus, selectedSkillIds],
   );
   useEffect(() => {
     setSelectedSkillIds([]);
@@ -1985,7 +2000,7 @@ export function ChatStage({
       {/* Bottom elevated composer dock */}
       <ComposerDock
         sessionId={sessionId}
-        assistantProfile={assistantProfile}
+        assistantProfile={composerProfile}
         characterName={characterName}
         isStreaming={Boolean(isStreaming)}
         isAssistStreaming={isAssistStreaming}
@@ -2008,7 +2023,9 @@ export function ChatStage({
               setScrollTopProgrammatic(el, el.scrollHeight, false);
             }
           });
-          const snapshotSkillIds = selectedSkills.map((s) => s.id);
+          const snapshotSkillIds = canMountAssistantMenus
+            ? selectedSkills.map((s) => s.id)
+            : [];
           if (snapshotSkillIds.length > 0) {
             setSelectedSkillIds([]);
           }
@@ -2017,7 +2034,11 @@ export function ChatStage({
             isRp ? note : "",
             snapshotSkillIds.length > 0 ? snapshotSkillIds : undefined,
           );
-          if (sendResult.rolledBack === true && snapshotSkillIds.length > 0) {
+          if (
+            canMountAssistantMenus &&
+            sendResult.rolledBack === true &&
+            snapshotSkillIds.length > 0
+          ) {
             setSelectedSkillIds(snapshotSkillIds);
           }
           return sendResult;
@@ -2028,10 +2049,10 @@ export function ChatStage({
         onDirectorNoteChange={handleDirectorNoteChange}
         onAssistError={(msg) => toast.error("帮写失败", msg)}
         toolsSlot={
-          onOpenTools ? (
+          canMountAssistantMenus && onOpenTools ? (
             <SessionToolsMenu
               sessionId={sessionId}
-              assistantProfile={assistantProfile}
+              assistantProfile={composerProfile}
               isStreaming={Boolean(isStreaming)}
               onOpenTools={onOpenTools}
               onOpenWorkspaces={onOpenWorkspaces}
@@ -2039,10 +2060,10 @@ export function ChatStage({
           ) : undefined
         }
         skillsSlot={
-          onOpenSkills ? (
+          canMountAssistantMenus && onOpenSkills ? (
             <SessionSkillsMenu
               sessionId={sessionId}
-              assistantProfile={assistantProfile}
+              assistantProfile={composerProfile}
               isStreaming={Boolean(isStreaming)}
               selectedSkillIds={selectedSkillIds}
               onToggleSelectedSkill={handleToggleSelectedSkill}
@@ -2050,15 +2071,19 @@ export function ChatStage({
             />
           ) : undefined
         }
-        selectedSkills={selectedSkills}
-        slashSkills={activeSessionSkills}
-        onSelectSlashSkill={handleSelectSlashSkill}
-        onRemoveSelectedSkill={handleRemoveSelectedSkill}
+        selectedSkills={canMountAssistantMenus ? selectedSkills : undefined}
+        slashSkills={canMountAssistantMenus ? activeSessionSkills : undefined}
+        onSelectSlashSkill={
+          canMountAssistantMenus ? handleSelectSlashSkill : undefined
+        }
+        onRemoveSelectedSkill={
+          canMountAssistantMenus ? handleRemoveSelectedSkill : undefined
+        }
         approvalModeSlot={
-          onOpenTools ? (
+          canMountAssistantMenus && onOpenTools ? (
             <SessionApprovalModeMenu
               sessionId={sessionId}
-              assistantProfile={assistantProfile}
+              assistantProfile={composerProfile}
               onOpenTools={onOpenTools}
             />
           ) : undefined

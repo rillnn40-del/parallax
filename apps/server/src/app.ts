@@ -832,15 +832,16 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
                   modelContextWindow,
                 })
               : null;
-          const staticSkillsBlock = session
-            ? buildSkillsCatalogBlock(
-                resolveEffectiveTurnSkillRecords(
-                  skillStoreConfig,
-                  session.id,
-                  session.assistantProfile ?? "rp",
-                ),
-              )
-            : undefined;
+          const staticSkillsBlock =
+            session && (session.assistantProfile ?? "rp") !== "rp"
+              ? buildSkillsCatalogBlock(
+                  resolveEffectiveTurnSkillRecords(
+                    skillStoreConfig,
+                    session.id,
+                    session.assistantProfile ?? "rp",
+                  ),
+                )
+              : undefined;
           return inspectSessionPrompt(
             goldenPromptDeps,
             sessionId,

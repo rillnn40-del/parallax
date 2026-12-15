@@ -40,11 +40,12 @@ export function SessionSkillsMenu({
   const [open, setOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const query = useSessionSkills(sessionId, {
-    enabled: Boolean(sessionId) && (open || assistantProfile !== "rp"),
+    enabled: Boolean(sessionId) && assistantProfile !== "rp",
   });
   const actions = useSessionSkillActions(sessionId);
 
-  const skills = query.data?.skills ?? [];
+  const skills =
+    query.data?.sessionId === sessionId ? query.data.skills : [];
   const enabledCount = skills.filter((s) => s.effectiveEnabled).length;
   const selectedSet = new Set(selectedSkillIds);
   const hasSelected = selectedSkillIds.length > 0;

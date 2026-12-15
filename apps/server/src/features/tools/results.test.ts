@@ -456,7 +456,7 @@ it("reports a failed local write only in done without replaying the completed tu
 it("inherits global grants in character sessions and preserves local history for offline results without requiring another connection", async () => {
   const h = await setup();
   const character = createCharacter({ db: h.db }, v.parse(CreateCharacterInputSchema, { name: "Guide", firstMes: "Hi" }));
-  const id = createSession(h.db, { characterId: character.id, greetingIndex: 0, samplingParams: { memoryExtractionEnabled: false } }).session.id;
+  const id = createSession(h.db, { characterId: character.id, assistantProfile: "character_assistant", greetingIndex: 0, samplingParams: { memoryExtractionEnabled: false } }).session.id;
   const path = `/api/sessions/${id}`;
   const policy = v.parse(ToolPolicyResponseSchema, await (await h.app.request(`${path}/tool-policy`)).json());
   const change = h.changes.find(c => c.toolId === h.def.toolId)!;

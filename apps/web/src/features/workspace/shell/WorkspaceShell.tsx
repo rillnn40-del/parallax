@@ -293,6 +293,9 @@ export function WorkspaceShell({
     [resolvedSessionId, sessions],
   );
 
+  const currentSessionRecord =
+    data.activeSessionDetail?.session ?? activeSessionSummary;
+  const currentSessionProfile = resolveSessionProfile(currentSessionRecord);
   const activeSession =
     data.displaySessionDetail?.session ?? activeSessionSummary;
   const activeSessionProfile = resolveSessionProfile(activeSession);
@@ -300,14 +303,20 @@ export function WorkspaceShell({
     enabled:
       Boolean(resolvedSessionId) &&
       search.view === "chat" &&
-      activeSessionProfile !== "rp",
+      Boolean(currentSessionRecord) &&
+      currentSessionProfile !== "rp",
   });
   const activeSessionEnabledSkills = useMemo(
     () =>
-      (activeSessionSkillsQuery.data?.skills ?? []).filter(
-        (s) => s.effectiveEnabled,
-      ),
-    [activeSessionSkillsQuery.data?.skills],
+      currentSessionProfile !== "rp" &&
+      activeSessionSkillsQuery.data?.sessionId === resolvedSessionId
+        ? activeSessionSkillsQuery.data.skills.filter((s) => s.effectiveEnabled)
+        : [],
+    [
+      activeSessionSkillsQuery.data,
+      currentSessionProfile,
+      resolvedSessionId,
+    ],
   );
   const isGeneralActiveSession = activeSessionProfile === "general";
 
@@ -798,6 +807,7 @@ export function WorkspaceShell({
             ) : (
               <ChatStage
                 sessionId={resolvedSessionId}
+                sessionProfile={currentSessionProfile}
                 sessionDetail={data.displaySessionDetail}
                 sessionArchiveLabel={activeSessionArchiveLabel}
                 isInitialLoading={

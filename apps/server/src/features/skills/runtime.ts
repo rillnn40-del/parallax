@@ -84,6 +84,9 @@ export function prepareTurnSkills(args: {
   readonly assistantProfile: AssistantProfile;
   readonly explicitSkillIds?: readonly string[];
 }): TurnSkillsRuntime | null {
+  if (args.assistantProfile === "rp") {
+    return null;
+  }
   const activeSkills = resolveEffectiveTurnSkillRecords(
     args.config,
     args.sessionId,

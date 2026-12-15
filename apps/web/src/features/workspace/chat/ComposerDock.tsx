@@ -153,6 +153,7 @@ export function ComposerDock({
       directorNoteRef.current = loadedDirector;
       setDraft(loadedDraft);
       setDirectorNote(loadedDirector);
+      setSlashDismissed(false);
       onDirectorNoteChange?.(isRp ? loadedDirector : "");
     }
   }, [isRp, onDirectorNoteChange, sessionId]);
@@ -292,17 +293,23 @@ export function ComposerDock({
     }
   };
 
+  const allowAssistantChrome = !isRp;
+  const effectiveSelectedSkills = allowAssistantChrome
+    ? selectedSkills
+    : undefined;
+  const effectiveSlashSkills = allowAssistantChrome ? slashSkills : undefined;
   const slashQuery =
+    allowAssistantChrome &&
     !slashDismissed &&
     draft.startsWith("/") &&
     !draft.includes("\n") &&
     !draft.includes(" ") &&
-    (slashSkills?.length ?? 0) > 0
+    (effectiveSlashSkills?.length ?? 0) > 0
       ? draft.slice(1).trim().toLowerCase()
       : null;
   const slashMatches =
     slashQuery !== null
-      ? (slashSkills ?? []).filter(
+      ? (effectiveSlashSkills ?? []).filter(
           (s) =>
             slashQuery.length === 0 ||
             s.name.toLowerCase().includes(slashQuery) ||
@@ -379,12 +386,12 @@ export function ComposerDock({
             </div>
           ) : null}
 
-          {selectedSkills && selectedSkills.length > 0 ? (
+          {effectiveSelectedSkills && effectiveSelectedSkills.length > 0 ? (
             <div
               data-testid="composer-selected-skills"
               className="mb-2 flex flex-wrap items-center gap-1.5"
             >
-              {selectedSkills.map((skill) => (
+              {effectiveSelectedSkills.map((skill) => (
                 <span
                   key={skill.id}
                   data-testid={`selected-skill-chip-${skill.id}`}
@@ -572,9 +579,9 @@ export function ComposerDock({
                 <span>{isAssistStreaming ? "停止帮写" : "帮写"}</span>
               </ActionTooltip>
 
-              {toolsSlot}
-              {skillsSlot}
-              {approvalModeSlot}
+              {allowAssistantChrome ? toolsSlot : null}
+              {allowAssistantChrome ? skillsSlot : null}
+              {allowAssistantChrome ? approvalModeSlot : null}
             </div>
 
             {/* Right shortcut hint + primary send / in-place stop button */}

@@ -221,7 +221,7 @@ class ApprovalModeBackend {
 
   constructor() {
     this.sessions.set("sess_rp", {
-      profile: "rp",
+      profile: "character_assistant",
       characterId: CHAR_1.id,
       title: "观星台夜谈",
       approvalMode: "ask",
@@ -270,7 +270,7 @@ class ApprovalModeBackend {
     });
 
     this.sessions.set("sess_other", {
-      profile: "rp",
+      profile: "character_assistant",
       characterId: CHAR_1.id,
       title: "钟楼归档",
       approvalMode: "ask",

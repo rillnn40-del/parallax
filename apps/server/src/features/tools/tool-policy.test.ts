@@ -30,7 +30,7 @@ function seed(db: ReturnType<typeof openDatabase>) {
   const character = createCharacter({ db }, v.parse(CreateCharacterInputSchema, {
     name: "Mira", firstMes: "Welcome.",
   }));
-  return createSession(db, { title: "Test", characterId: character.id, greetingIndex: 0,
+  return createSession(db, { title: "Test", characterId: character.id, assistantProfile: "character_assistant", greetingIndex: 0,
     samplingParams: { toolRetrievalArm: "catalog_plus_search" } });
 }
 
@@ -184,7 +184,7 @@ it("restores the pre-0013 file and rejects a stale writer on a second WAL connec
       expect(restored.prepare("SELECT id, content FROM message_nodes WHERE session_id = ?").all(session.id)).toEqual(ancestry);
       expect(restored.pragma("foreign_key_check")).toEqual([]);
     } finally { closeDatabase(restored); }
-    const target = { scope: "session", id: session.id } as const;
+    const target = { scope: "character", id: session.characterId } as const;
     const other = openDatabase(path);
     try {
       expect(other.pragma("journal_mode", { simple: true })).toBe("wal");

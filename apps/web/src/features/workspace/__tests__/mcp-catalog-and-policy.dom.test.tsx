@@ -348,7 +348,7 @@ class StatefulMcpPolicyBackend {
           sessions: [
             {
               id: "sess_1",
-              assistantProfile: "rp",
+              assistantProfile: "character_assistant",
               characterId: "char_1",
               personaId: null,
               title: "与苏澄对话",
@@ -371,7 +371,7 @@ class StatefulMcpPolicyBackend {
         const detail: SessionDetailDto = {
           session: {
             id: "sess_1",
-            assistantProfile: "rp",
+            assistantProfile: "character_assistant",
             characterId: "char_1",
             personaId: null,
             title: "与苏澄对话",

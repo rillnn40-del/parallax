@@ -706,7 +706,11 @@ export class TurnRunner {
           actions = captureActions(this.deps.actions, sessionId, userNode.id, turnId,
             resources.resolvedProvider, this.deps.resolveChatProvider, canProceed);
         }
-        if (!isSingularity && this.deps.resolveTurnSkills) {
+        if (
+          !isSingularity &&
+          (refreshed.session.assistantProfile ?? "rp") !== "rp" &&
+          this.deps.resolveTurnSkills
+        ) {
           turnSkills = this.deps.resolveTurnSkills({
             session: refreshed.session,
             explicitSkillIds: input.skillIds,

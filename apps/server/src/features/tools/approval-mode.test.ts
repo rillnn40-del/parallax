@@ -116,7 +116,7 @@ it("keeps old-greeting protection through authorized local reads and new greetin
   const character = createCharacter({ db }, v.parse(CreateCharacterInputSchema, {
     name: "Fixture", firstMes: "First", alternateGreetings: ["Second", "Third"],
   }));
-  const { session: { id } } = createSession(db, { characterId: character.id, greetingIndex: 0 });
+  const { session: { id } } = createSession(db, { characterId: character.id, assistantProfile: "character_assistant", greetingIndex: 0 });
   switchGreeting(db, id, 1);
   expect(read(id).branchConfirmationRequired).toBe(false);
   switchGreeting(db, id, 0);

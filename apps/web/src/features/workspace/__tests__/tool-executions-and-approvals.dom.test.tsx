@@ -290,7 +290,7 @@ class P3ExecutionBackend {
       session: {
         id: sessionId,
         characterId: CHAR_1.id,
-        assistantProfile: "rp",
+        assistantProfile: "character_assistant",
         personaId: PERSONA_1.id,
         title: sessionId === "sess_1" ? "观星台主线" : "钟楼侧线",
         activeLeafId: `node_${sessionId}`,

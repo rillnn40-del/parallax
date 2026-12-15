@@ -316,7 +316,7 @@ class StatefulA4Backend {
           sessions: [
             {
               id: "sess_1",
-              assistantProfile: "rp",
+              assistantProfile: "character_assistant",
               characterId: "char_1",
               personaId: null,
               title: "与苏澄对话",
@@ -362,7 +362,7 @@ class StatefulA4Backend {
         const detail: SessionDetailDto = {
           session: {
             id: "sess_1",
-            assistantProfile: "rp",
+            assistantProfile: "character_assistant",
             characterId: "char_1",
             personaId: null,
             title: "与苏澄对话",

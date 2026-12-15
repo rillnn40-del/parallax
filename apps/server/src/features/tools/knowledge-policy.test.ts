@@ -69,7 +69,7 @@ async function setup() {
     name: "Prism", keys: ["Prism"], content: `${"Glass prism. ".repeat(20)}UNIQUE_PROSE_8831`,
   }));
   const { session, ancestry } = createSession(db, {
-    title: "Test", characterId: character.id, greetingIndex: 0,
+    title: "Test", characterId: character.id, assistantProfile: "character_assistant", greetingIndex: 0,
     samplingParams: { toolRetrievalArm: "catalog_plus_search", memoryExtractionEnabled: false },
   });
   const disable = (toolId: string, expectedVersion = 0) => updateToolPolicy(db,

@@ -209,7 +209,7 @@ class P41MockBackend {
     return [
       {
         id: "sess_rp",
-        assistantProfile: "rp",
+        assistantProfile: "character_assistant",
         characterId: CHAR_1.id,
         personaId: null,
         title: "苏澄对话",
