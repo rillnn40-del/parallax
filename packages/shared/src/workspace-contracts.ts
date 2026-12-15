@@ -1,9 +1,13 @@
 import * as v from "valibot";
-import { Sha256HexSchema } from "./message-contracts.ts";
+const Sha256HexSchema = v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/));
 
 export const WORKSPACE_LIMITS = {
   maxWorkspaces: 32,
   maxCalls: 8,
+  maxWriteCalls: 4,
+  maxWriteBytes: 512 * 1024,
+  maxDiffBytes: 32 * 1024,
+  maxDiffLines: 400,
   maxReadLines: 200,
   maxReadBytes: 16_384,
   maxFileBytes: 2 * 1024 * 1024,
@@ -42,6 +46,7 @@ export const WorkspaceDtoSchema = v.strictObject({
   alias: WorkspaceAliasSchema,
   rootPath: v.string(),
   enabled: v.boolean(),
+  allowWrite: v.optional(v.boolean(), false),
   exists: v.boolean(),
   version: v.pipe(SafeIntSchema, v.minValue(1)),
   securityVersion: v.pipe(SafeIntSchema, v.minValue(1)),
@@ -71,6 +76,7 @@ export const CreateWorkspaceInputSchema = v.strictObject({
   alias: WorkspaceAliasSchema,
   path: WorkspacePathInputSchema,
   enabled: v.optional(v.boolean(), true),
+  allowWrite: v.optional(v.boolean(), false),
   confirmDataDisclosure: v.literal(true),
 });
 
@@ -80,12 +86,14 @@ export const UpdateWorkspaceInputSchema = v.pipe(
     alias: v.optional(WorkspaceAliasSchema),
     path: v.optional(WorkspacePathInputSchema),
     enabled: v.optional(v.boolean()),
+    allowWrite: v.optional(v.boolean()),
   }),
   v.check(
     (input) =>
       input.alias !== undefined ||
       input.path !== undefined ||
-      input.enabled !== undefined,
+      input.enabled !== undefined ||
+      input.allowWrite !== undefined,
     "At least one updatable workspace field must be provided.",
   ),
 );
@@ -123,9 +131,13 @@ export const SessionWorkspaceEntrySchema = v.strictObject({
   alias: WorkspaceAliasSchema,
   globalEnabled: v.boolean(),
   exists: v.boolean(),
+  globalAllowWrite: v.optional(v.boolean(), false),
   choice: SessionWorkspaceChoiceSchema,
   effective: v.boolean(),
   reason: v.nullable(SessionWorkspaceReasonSchema),
+  writeChoice: v.optional(SessionWorkspaceChoiceSchema, "disabled"),
+  effectiveWrite: v.optional(v.boolean(), false),
+  writeReason: v.optional(v.nullable(SessionWorkspaceReasonSchema), null),
 });
 
 export const SessionWorkspacesResponseSchema = v.strictObject({
@@ -143,6 +155,7 @@ export const UpdateSessionWorkspacesInputSchema = v.strictObject({
       v.strictObject({
         workspaceId: WorkspaceIdSchema,
         choice: SessionWorkspaceChoiceSchema,
+        writeChoice: v.optional(SessionWorkspaceChoiceSchema),
       }),
     ),
     v.minLength(1),
@@ -218,3 +231,54 @@ export type WorkspaceFileUnavailableReason = v.InferOutput<
   typeof WorkspaceFileUnavailableReasonSchema
 >;
 export type WorkspaceFileRef = v.InferOutput<typeof WorkspaceFileRefSchema>;
+
+export const WorkspaceEditOperationSchema = v.picklist([
+  "create",
+  "modify",
+  "replace",
+]);
+
+export const WorkspaceDiffPreviewSchema = v.strictObject({
+  kind: v.literal("workspace_diff"),
+  operation: WorkspaceEditOperationSchema,
+  workspaceId: WorkspaceIdSchema,
+  workspaceAlias: WorkspaceAliasSchema,
+  relativePath: v.pipe(v.string(), v.minLength(1), v.maxLength(512)),
+  baseSha256: v.nullable(Sha256HexSchema),
+  addedLines: NonNegIntSchema,
+  removedLines: NonNegIntSchema,
+  diffText: v.pipe(v.string(), v.maxLength(WORKSPACE_LIMITS.maxDiffBytes)),
+  truncated: v.boolean(),
+});
+
+export const WorkspaceDiffRefSchema = v.strictObject({
+  workspaceId: WorkspaceIdSchema,
+  workspaceAlias: WorkspaceAliasSchema,
+  relativePath: v.pipe(v.string(), v.minLength(1), v.maxLength(512)),
+  operation: WorkspaceEditOperationSchema,
+  baseSha256: v.nullable(Sha256HexSchema),
+  afterSha256: Sha256HexSchema,
+  addedLines: NonNegIntSchema,
+  removedLines: NonNegIntSchema,
+  truncated: v.boolean(),
+});
+
+export const ExecutionPreviewStatusResponseSchema = v.strictObject({
+  executionId: v.string(),
+  conflictDetected: v.boolean(),
+  fileExists: v.boolean(),
+  baseSha256: v.nullable(Sha256HexSchema),
+  currentSha256: v.nullable(Sha256HexSchema),
+  serverNowMs: SafeIntSchema,
+});
+
+export type WorkspaceEditOperation = v.InferOutput<
+  typeof WorkspaceEditOperationSchema
+>;
+export type WorkspaceDiffPreview = v.InferOutput<
+  typeof WorkspaceDiffPreviewSchema
+>;
+export type WorkspaceDiffRef = v.InferOutput<typeof WorkspaceDiffRefSchema>;
+export type ExecutionPreviewStatusResponse = v.InferOutput<
+  typeof ExecutionPreviewStatusResponseSchema
+>;

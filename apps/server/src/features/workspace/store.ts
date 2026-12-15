@@ -27,6 +27,7 @@ interface WorkspaceRow {
   readonly root_path: string;
   readonly canonical_key: string;
   readonly enabled: number;
+  readonly allow_write: number;
   readonly version: number;
   readonly security_version: number;
   readonly created_at_ms: number;
@@ -36,6 +37,7 @@ interface WorkspaceRow {
 interface SessionGrantRow {
   readonly workspace_id: string;
   readonly choice: SessionWorkspaceChoice;
+  readonly write_choice: SessionWorkspaceChoice;
   readonly version: number;
 }
 
@@ -44,6 +46,7 @@ export interface AuthorizedWorkspaceSnapshot {
   readonly alias: string;
   readonly rootPath: string;
   readonly canonicalKey: string;
+  readonly allowWrite: boolean;
   readonly securityVersion: number;
   readonly grantVersion: string;
 }
@@ -54,6 +57,7 @@ function toDto(row: WorkspaceRow, exists: boolean): WorkspaceDto {
     alias: row.alias,
     rootPath: row.root_path,
     enabled: row.enabled === 1,
+    allowWrite: row.allow_write === 1,
     exists,
     version: row.version,
     securityVersion: row.security_version,
@@ -128,6 +132,7 @@ export async function createWorkspace(
   const now = Date.now();
   const id = createId("ws");
   const enabledInt = input.enabled ? 1 : 0;
+  const allowWriteInt = input.allowWrite ? 1 : 0;
 
   const row = runImmediateTransaction(db, (conn) => {
     const total = Number(
@@ -153,13 +158,13 @@ export async function createWorkspace(
       );
     }
     return conn
-      .prepare<[string, string, string, string, number, number, number], WorkspaceRow>(
+      .prepare<[string, string, string, string, number, number, number, number], WorkspaceRow>(
         `INSERT INTO workspaces
-          (id, alias, root_path, canonical_key, enabled, version, security_version, created_at_ms, updated_at_ms)
-         VALUES (?, ?, ?, ?, ?, 1, 1, ?, ?)
+          (id, alias, root_path, canonical_key, enabled, allow_write, version, security_version, created_at_ms, updated_at_ms)
+         VALUES (?, ?, ?, ?, ?, ?, 1, 1, ?, ?)
          RETURNING *`,
       )
-      .get(id, input.alias, checked.rootPath, checked.canonicalKey, enabledInt, now, now);
+      .get(id, input.alias, checked.rootPath, checked.canonicalKey, enabledInt, allowWriteInt, now, now);
   });
 
   onCommitted();
@@ -186,11 +191,14 @@ export async function updateWorkspace(
     : before.canonical_key;
   const nextEnabled =
     input.enabled !== undefined ? (input.enabled ? 1 : 0) : before.enabled;
+  const nextAllowWrite =
+    input.allowWrite !== undefined ? (input.allowWrite ? 1 : 0) : before.allow_write;
   const pathChanged = nextCanonicalKey !== before.canonical_key;
   const enabledChanged = nextEnabled !== before.enabled;
+  const allowWriteChanged = nextAllowWrite !== before.allow_write;
   const nextVersion = input.expectedVersion + 1;
   const nextSecurityVersion =
-    pathChanged || enabledChanged ? nextVersion : before.security_version;
+    pathChanged || enabledChanged || allowWriteChanged ? nextVersion : before.security_version;
   const now = Date.now();
 
   const row = runImmediateTransaction(db, (conn) => {
@@ -211,11 +219,11 @@ export async function updateWorkspace(
     }
     return conn
       .prepare<
-        [string, string, string, number, number, number, number, string, number],
+        [string, string, string, number, number, number, number, number, string, number],
         WorkspaceRow
       >(
         `UPDATE workspaces
-         SET alias = ?, root_path = ?, canonical_key = ?, enabled = ?,
+         SET alias = ?, root_path = ?, canonical_key = ?, enabled = ?, allow_write = ?,
              version = ?, security_version = ?, updated_at_ms = ?
          WHERE id = ? AND version = ?
          RETURNING *`,
@@ -225,6 +233,7 @@ export async function updateWorkspace(
         nextRootPath,
         nextCanonicalKey,
         nextEnabled,
+        nextAllowWrite,
         nextVersion,
         nextSecurityVersion,
         now,
@@ -286,21 +295,41 @@ function resolveSessionGrantState(
   readonly choice: SessionWorkspaceChoice;
   readonly effective: boolean;
   readonly reason: SessionWorkspaceReason | null;
+  readonly writeChoice: SessionWorkspaceChoice;
+  readonly effectiveWrite: boolean;
+  readonly writeReason: SessionWorkspaceReason | null;
 } {
   const defaultOff = forkOptIn && !grant;
   const choice: SessionWorkspaceChoice =
     grant?.choice ?? (defaultOff ? "disabled" : "inherit");
+  const writeChoice: SessionWorkspaceChoice =
+    grant?.write_choice ?? (defaultOff ? "disabled" : "inherit");
+  const resolveWrite = (readEffective: boolean, readReason: SessionWorkspaceReason | null) => {
+    if (row.enabled !== 1 || row.allow_write !== 1) {
+      return { effectiveWrite: false, writeReason: "global_disabled" as const };
+    }
+    if (!readEffective) {
+      return { effectiveWrite: false, writeReason: readReason };
+    }
+    if (writeChoice === "disabled") {
+      return {
+        effectiveWrite: false,
+        writeReason: defaultOff ? ("fork_default_off" as const) : ("session_disabled" as const),
+      };
+    }
+    if (forkOptIn && writeChoice !== "enabled") {
+      return { effectiveWrite: false, writeReason: "fork_default_off" as const };
+    }
+    return { effectiveWrite: true, writeReason: null };
+  };
   if (row.enabled !== 1) {
-    return { choice, effective: false, reason: "global_disabled" };
+    return { choice, effective: false, reason: "global_disabled", writeChoice, ...resolveWrite(false, "global_disabled") };
   }
   if (choice === "disabled") {
-    return {
-      choice,
-      effective: false,
-      reason: defaultOff ? "fork_default_off" : "session_disabled",
-    };
+    const r = defaultOff ? "fork_default_off" : "session_disabled";
+    return { choice, effective: false, reason: r, writeChoice, ...resolveWrite(false, r) };
   }
-  return { choice, effective: true, reason: null };
+  return { choice, effective: true, reason: null, writeChoice, ...resolveWrite(true, null) };
 }
 
 function readSessionWorkspaceVersion(db: SqliteDb, sessionId: string): number {
@@ -325,7 +354,7 @@ export async function getSessionWorkspaces(
       .all();
     const grantRows = db
       .prepare<[string], SessionGrantRow>(
-        "SELECT workspace_id, choice, version FROM session_workspace_grants WHERE session_id = ?",
+        "SELECT workspace_id, choice, write_choice, version FROM session_workspace_grants WHERE session_id = ?",
       )
       .all(sessionId);
     const grantMap = new Map(grantRows.map((g) => [g.workspace_id, g]));
@@ -343,10 +372,14 @@ export async function getSessionWorkspaces(
       workspaceId: row.id,
       alias: row.alias,
       globalEnabled: row.enabled === 1,
+      globalAllowWrite: row.allow_write === 1,
       exists: await workspaceRootExists(row.root_path, row.canonical_key),
       choice: state.choice,
       effective: state.effective,
       reason: state.reason,
+      writeChoice: state.writeChoice,
+      effectiveWrite: state.effectiveWrite,
+      writeReason: state.writeReason,
     };
   }));
 
@@ -376,11 +409,16 @@ export function updateSessionWorkspaces(
     }
     const nextVersion = currentVersion + 1;
     const now = Date.now();
+    const existingStmt = conn.prepare<[string, string], { write_choice: SessionWorkspaceChoice }>(
+      "SELECT write_choice FROM session_workspace_grants WHERE session_id = ? AND workspace_id = ?",
+    );
+    const forkOptIn = externalActionsOptIn(conn, sessionId);
     const upsert = conn.prepare(
-      `INSERT INTO session_workspace_grants (session_id, workspace_id, choice, version, updated_at_ms)
-       VALUES (?, ?, ?, ?, ?)
+      `INSERT INTO session_workspace_grants (session_id, workspace_id, choice, write_choice, version, updated_at_ms)
+       VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT(session_id, workspace_id) DO UPDATE SET
          choice = excluded.choice,
+         write_choice = excluded.write_choice,
          version = excluded.version,
          updated_at_ms = excluded.updated_at_ms`,
     );
@@ -394,7 +432,19 @@ export function updateSessionWorkspaces(
           "该工作区在全局设置中已停用，请先在工具设置中开启。",
         );
       }
-      upsert.run(sessionId, change.workspaceId, change.choice, nextVersion, now);
+      const prevWrite = existingStmt.get(sessionId, change.workspaceId)?.write_choice ?? (forkOptIn ? "disabled" : "inherit");
+      const nextWrite: SessionWorkspaceChoice =
+        change.choice === "disabled"
+          ? (change.writeChoice === "enabled" ? "enabled" : "disabled")
+          : (change.writeChoice ?? prevWrite);
+      if (nextWrite === "enabled" && (ws.enabled !== 1 || ws.allow_write !== 1 || change.choice === "disabled")) {
+        throw new AppError(
+          403,
+          "WORKSPACE_WRITE_NOT_ALLOWED",
+          "该工作区未在全局工具设置中开启受控文本写入，或当前会话已停用该工作区。",
+        );
+      }
+      upsert.run(sessionId, change.workspaceId, change.choice, nextWrite, nextVersion, now);
     }
   });
 }
@@ -424,7 +474,7 @@ export function snapshotSessionWorkspaces(
     if (wsRows.length === 0) return [];
     const grantRows = db
       .prepare<[string], SessionGrantRow>(
-        "SELECT workspace_id, choice, version FROM session_workspace_grants WHERE session_id = ?",
+        "SELECT workspace_id, choice, write_choice, version FROM session_workspace_grants WHERE session_id = ?",
       )
       .all(sessionId);
     const grantMap = new Map(grantRows.map((g) => [g.workspace_id, g]));
@@ -439,8 +489,9 @@ export function snapshotSessionWorkspaces(
         alias: row.alias,
         rootPath: row.root_path,
         canonicalKey: row.canonical_key,
+        allowWrite: state.effectiveWrite,
         securityVersion: row.security_version,
-        grantVersion: `${String(row.security_version)}:${String(grant?.version ?? 0)}:${state.choice}`,
+        grantVersion: `${String(row.security_version)}:${String(grant?.version ?? 0)}:${state.choice}:${state.writeChoice}:${state.effectiveWrite ? "w1" : "w0"}`,
       });
     }
     return result;

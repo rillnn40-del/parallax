@@ -82,6 +82,10 @@ import {
   invalidateEditedWorkspaceCitationsInTx,
   publishWorkspaceCitation,
 } from "./features/workspace/citations.ts";
+import {
+  invalidateEditedWorkspaceChangesInTx,
+  publishWorkspaceChangeRecord,
+} from "./features/workspace/change-records.ts";
 import { createSkillRoutes } from "./features/skills/routes.ts";
 import { buildSkillsCatalogBlock, prepareTurnSkills } from "./features/skills/runtime.ts";
 import { defaultBuiltinSkillsDir } from "./features/skills/scanner.ts";
@@ -91,6 +95,12 @@ import {
 } from "./features/skills/store.ts";
 import { createWorkspaceRoutes } from "./features/workspace/routes.ts";
 import { snapshotWorkspaceGrant } from "./features/workspace/tools.ts";
+import { createProgramRoutes } from "./features/programs/routes.ts";
+import {
+  invalidateEditedProgramRunsInTx,
+  publishProgramRunRecord,
+} from "./features/programs/run-records.ts";
+import { snapshotProgramGrant } from "./features/programs/tools.ts";
 import { createSessionRoutes } from "./features/sessions/routes.ts";
 import {
   appendAssistantNode,
@@ -178,6 +188,7 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
     () => isDraining,
     (id) => mcp.definitions(id),
     (sessionId, toolId) => snapshotWorkspaceGrant(db, sessionId, toolId),
+    (sessionId, toolId) => snapshotProgramGrant(db, sessionId, toolId),
   );
 
   const base = new Hono<AppEnv>();
@@ -461,6 +472,8 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
     onMessageEditedInTx: (conn: SqliteDb, sessionId: string, nodeId: string) => {
       invalidateEditedResultsInTx(conn, sessionId, nodeId);
       invalidateEditedWorkspaceCitationsInTx(conn, sessionId, nodeId);
+      invalidateEditedWorkspaceChangesInTx(conn, sessionId, nodeId);
+      invalidateEditedProgramRunsInTx(conn, sessionId, nodeId);
     },
     onNodeStarred: (sessionId: string, nodeId: string) => {
       clearFailedMemoryNodes(sessionId, [nodeId]);
@@ -632,6 +645,12 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
       workspace: {
         publishCitation: (staged, sourceNodeId) =>
           publishWorkspaceCitation(db, staged, sourceNodeId),
+        publishChange: (staged, sourceNodeId) =>
+          publishWorkspaceChangeRecord(db, staged, sourceNodeId),
+      },
+      programs: {
+        publishRun: (staged, sourceNodeId) =>
+          publishProgramRunRecord(db, staged, sourceNodeId),
       },
     },
     resolveChatProvider: () => resolveSlotProvider(db, "chat"),
@@ -727,6 +746,19 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
         db,
         executions,
         protectedDbPath: options.dbPath,
+      }),
+    )
+    .route(
+      "/api",
+      createProgramRoutes({
+        db,
+        executions,
+        options: {
+          appDataDir:
+            options.dbPath && options.dbPath !== ":memory:"
+              ? dirname(options.dbPath)
+              : undefined,
+        },
       }),
     )
     .route("/api/mcp/servers", createMcpRoutes(db, mcp))

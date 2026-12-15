@@ -6,10 +6,16 @@ import { argumentGuard } from "../mcp/arguments.ts";
 import type { McpConnections } from "../mcp/connections.ts";
 import type { ResolvedChatProvider } from "../runtime/turn-runner.ts";
 import type { StagedWorkspaceCitation } from "../workspace/citations.ts";
+import type { StagedWorkspaceChange } from "../workspace/change-records.ts";
 import {
   captureWorkspaceTurn,
   createWorkspaceActionTools,
 } from "../workspace/tools.ts";
+import type { StagedProgramRun } from "../programs/run-records.ts";
+import {
+  captureProgramTurn,
+  createProgramActionTool,
+} from "../programs/tools.ts";
 import { branchReferenceBase, commitReplyScope } from "./branch-references.ts";
 import { boundProviderSecretMatcher } from "../providers/service.ts";
 import { resultTitle } from "./result-title.ts";
@@ -30,6 +36,10 @@ export interface ActionSource {
   db: SqliteDb;
   workspace?: {
     publishCitation: (staged: StagedWorkspaceCitation, sourceNodeId: string) => void;
+    publishChange?: (staged: StagedWorkspaceChange, sourceNodeId: string) => void;
+  };
+  programs?: {
+    publishRun: (staged: StagedProgramRun, sourceNodeId: string) => void;
   };
 }
 const destination = (chat: ResolvedChatProvider | null) => chat && JSON.stringify([
@@ -56,12 +66,17 @@ export function captureActions(source: ActionSource, sessionId: string, leaf: st
   const workspaceCapture = source.workspace
     ? captureWorkspaceTurn(source.db, sessionId, leaf)
     : null;
+  const programCapture = source.programs
+    ? captureProgramTurn(source.db, sessionId, leaf)
+    : null;
   const base = branchReferenceBase(source.db, sessionId, leaf);
-  const hasActions = Boolean(clock || external.length || workspaceCapture);
+  const hasActions = Boolean(clock || external.length || workspaceCapture || programCapture);
   if (!hasActions && !base) return undefined;
   const results = new ModelResults(base);
   const pending: TurnResult[] = [];
   const pendingCitations: StagedWorkspaceCitation[] = [];
+  const pendingChanges: StagedWorkspaceChange[] = [];
+  const pendingProgramRuns: StagedProgramRun[] = [];
   const diagnostics = new Set<string>();
   let rejected = 0;
   let anyArgumentsRejected = false;
@@ -78,6 +93,14 @@ export function captureActions(source: ActionSource, sessionId: string, leaf: st
     // The first human-confirmed side effect clears the persisted branch guard.
     for (const { turn } of external) turn.grant = { ...turn.grant, branchConfirmationRequired: false };
     if (clock) clock.grant = { ...clock.grant, branchConfirmationRequired: false };
+    if (workspaceCapture) {
+      for (const [id, grant] of workspaceCapture.grants.entries()) {
+        workspaceCapture.grants.set(id, { ...grant, branchConfirmationRequired: false });
+      }
+    }
+    if (programCapture) {
+      programCapture.grant = { ...programCapture.grant, branchConfirmationRequired: false };
+    }
   };
   const prepare = (context: Context) => {
     if (!hasActions) return undefined;
@@ -93,6 +116,8 @@ export function captureActions(source: ActionSource, sessionId: string, leaf: st
             canProceed,
             results,
             stageCitation: (citation) => pendingCitations.push(citation),
+            stageChange: (change) => pendingChanges.push(change),
+            onBranchClaimed: claimed,
             containsChatSecret: text => Boolean(chat.provider.apiKey && text.includes(chat.provider.apiKey)),
             onArgumentRejected: markArgumentRejected,
             onPolicyChanged: markPolicyChanged,
@@ -113,6 +138,23 @@ export function captureActions(source: ActionSource, sessionId: string, leaf: st
           stop: () => { stopped = true; },
         })),
       workspace: workspaceTools,
+      program: programCapture && source.programs
+        ? createProgramActionTool({
+            db: source.db,
+            capture: programCapture,
+            turnId,
+            destination: initial,
+            executions: source.executions,
+            context,
+            canProceed,
+            results,
+            stageRun: (run) => pendingProgramRuns.push(run),
+            onBranchClaimed: claimed,
+            containsChatSecret: (text) => Boolean(chat.provider.apiKey && text.includes(chat.provider.apiKey)),
+            onArgumentRejected: markArgumentRejected,
+            onPolicyChanged: markPolicyChanged,
+          })
+        : undefined,
       externalClosed: () => rejected >= 2 || stopped,
       diagnostic: (text: string) => diagnostics.has(text) ? text : undefined,
       project: (details: unknown) => results.project(details),
@@ -130,6 +172,14 @@ export function captureActions(source: ActionSource, sessionId: string, leaf: st
     for (const citation of pendingCitations.splice(0)) {
       if (citation.refNumber !== undefined) citation.refEnd = originalLength;
       try { source.workspace?.publishCitation(citation, sourceNodeId); } catch { failed = true; }
+    }
+    for (const change of pendingChanges.splice(0)) {
+      if (change.refNumber !== undefined) change.refEnd = originalLength;
+      try { source.workspace?.publishChange?.(change, sourceNodeId); } catch { failed = true; }
+    }
+    for (const run of pendingProgramRuns.splice(0)) {
+      if (run.refNumber !== undefined) run.refEnd = originalLength;
+      try { source.programs?.publishRun(run, sourceNodeId); } catch { failed = true; }
     }
     // Never replay a completed action or skip later results after a local failure.
     if (failed) return "TOOL_RESULT_WRITE_FAILED" as const;

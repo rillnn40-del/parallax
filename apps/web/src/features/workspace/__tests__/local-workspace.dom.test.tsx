@@ -816,6 +816,7 @@ describe("P5 Frontend · Authorized Workspaces, Session Scope & File Citation Vi
 
   const existing: WorkspaceDto = {
     id: "ws_novel", alias: "小说设定集", rootPath: HOST_SECRET_PATH, enabled: true,
+    allowWrite: false,
     exists: true, version: 1, securityVersion: 1, createdAtMs: NOW, updatedAtMs: NOW,
   };
 
@@ -1060,6 +1061,7 @@ describe("P5 Frontend · Authorized Workspaces, Session Scope & File Citation Vi
           alias: "小说设定集",
           rootPath: HOST_SECRET_PATH,
           enabled: true,
+          allowWrite: false,
           exists: true,
           version: 1,
           securityVersion: 1,

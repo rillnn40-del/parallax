@@ -112,7 +112,7 @@ export function SessionWorkspacesSection({
         </div>
       ) : workspaces.length === 0 ? (
         <p className="text-oa-micro text-[var(--oa-ink-3)]">
-          尚未登记本机工作区，可在工具中心登记只读目录。
+          尚未登记本机工作区，可在工具中心登记受控目录。
         </p>
       ) : (
         <ul
@@ -126,78 +126,148 @@ export function SessionWorkspacesSection({
               <li
                 key={ws.workspaceId}
                 data-testid={`session-workspace-row-${ws.workspaceId}`}
-                className="flex items-start justify-between gap-2 py-2 first:pt-0.5 last:pb-0.5"
+                className="space-y-1.5 py-2 first:pt-0.5 last:pb-0.5"
               >
-                <div className="min-w-0 flex-1 space-y-0.5">
-                  <span
-                    className={`block truncate text-oa-meta font-medium ${
-                      ws.effective
-                        ? "text-[var(--oa-ink-1)]"
-                        : "text-[var(--oa-ink-2)]"
-                    }`}
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <span
+                      className={`block truncate text-oa-meta font-medium ${
+                        ws.effective
+                          ? "text-[var(--oa-ink-1)]"
+                          : "text-[var(--oa-ink-2)]"
+                      }`}
+                    >
+                      {ws.alias}
+                    </span>
+                    <span
+                      data-testid={`session-workspace-status-${ws.workspaceId}`}
+                      className={`block text-oa-micro ${
+                        status.tone === "ok"
+                          ? "text-[var(--oa-ok)]"
+                          : status.tone === "warn"
+                            ? "text-[var(--oa-warn)]"
+                            : "text-[var(--oa-ink-3)]"
+                      }`}
+                    >
+                      {status.label}
+                    </span>
+                  </div>
+
+                  <div
+                    role="group"
+                    aria-label={`工作区「${ws.alias}」会话选择`}
+                    className="inline-flex shrink-0 items-center gap-0.5 rounded-[var(--oa-r-ctl)] bg-[var(--oa-fill-soft)] p-0.5"
                   >
-                    {ws.alias}
-                  </span>
-                  <span
-                    data-testid={`session-workspace-status-${ws.workspaceId}`}
-                    className={`block text-oa-micro ${
-                      status.tone === "ok"
-                        ? "text-[var(--oa-ok)]"
-                        : status.tone === "warn"
-                          ? "text-[var(--oa-warn)]"
-                          : "text-[var(--oa-ink-3)]"
-                    }`}
-                  >
-                    {status.label}
-                  </span>
+                    {WORKSPACE_CHOICE_OPTIONS.map((opt) => {
+                      const selected = ws.choice === opt.value;
+                      const blockedByGlobal =
+                        opt.value === "enabled" && !ws.globalEnabled;
+                      const disabled =
+                        isStreaming || isBusy || Boolean(actions.conflictMessage) || blockedByGlobal;
+                      const disabledReason = isStreaming
+                        ? "回复生成中，请稍后再调整"
+                        : blockedByGlobal
+                          ? "该工作区全局已停用，请先在工具中心启用"
+                          : isBusy
+                            ? "正在更新…"
+                            : undefined;
+                      return (
+                        <ActionTooltip
+                          key={opt.value}
+                          disabled={disabled}
+                          disabledReason={disabledReason}
+                          aria-pressed={selected}
+                          data-testid={`session-workspace-choice-${ws.workspaceId}-${opt.value}`}
+                          onClick={() => {
+                            if (!data || selected) return;
+                            void actions.updateChoice({
+                              workspaceId: ws.workspaceId,
+                              choice: opt.value,
+                              expectedVersion: data.version,
+                            });
+                          }}
+                          className={`inline-flex h-6 items-center justify-center rounded-[var(--oa-r-in)] px-2 text-oa-micro whitespace-nowrap transition-[background-color,color,opacity] duration-[120ms] disabled:cursor-not-allowed disabled:opacity-40 aria-disabled:cursor-not-allowed aria-disabled:opacity-40 aria-disabled:hover:bg-transparent ${
+                            selected
+                              ? opt.value === "enabled"
+                                ? "bg-[var(--oa-gold-soft)] font-medium text-[var(--oa-gold)]"
+                                : "bg-[var(--oa-fill)] font-medium text-[var(--oa-ink-1)]"
+                              : "text-[var(--oa-ink-3)] hover:text-[var(--oa-ink-1)]"
+                          }`}
+                        >
+                          {opt.label}
+                        </ActionTooltip>
+                      );
+                    })}
+                  </div>
                 </div>
 
-                <div
-                  role="group"
-                  aria-label={`工作区「${ws.alias}」会话选择`}
-                  className="inline-flex shrink-0 items-center gap-0.5 rounded-[var(--oa-r-ctl)] bg-[var(--oa-fill-soft)] p-0.5"
-                >
-                  {WORKSPACE_CHOICE_OPTIONS.map((opt) => {
-                    const selected = ws.choice === opt.value;
-                    const blockedByGlobal =
-                      opt.value === "enabled" && !ws.globalEnabled;
-                    const disabled =
-                      isStreaming || isBusy || Boolean(actions.conflictMessage) || blockedByGlobal;
-                    const disabledReason = isStreaming
-                      ? "回复生成中，请稍后再调整"
-                      : blockedByGlobal
-                        ? "该工作区全局已停用，请先在工具中心启用"
-                        : isBusy
-                          ? "正在更新…"
-                          : undefined;
-                    return (
-                      <ActionTooltip
-                        key={opt.value}
-                        disabled={disabled}
-                        disabledReason={disabledReason}
-                        aria-pressed={selected}
-                        data-testid={`session-workspace-choice-${ws.workspaceId}-${opt.value}`}
-                        onClick={() => {
-                          if (!data || selected) return;
-                          void actions.updateChoice({
-                            workspaceId: ws.workspaceId,
-                            choice: opt.value,
-                            expectedVersion: data.version,
-                          });
-                        }}
-                        className={`inline-flex h-6 items-center justify-center rounded-[var(--oa-r-in)] px-2 text-oa-micro whitespace-nowrap transition-[background-color,color,opacity] duration-[120ms] disabled:cursor-not-allowed disabled:opacity-40 aria-disabled:cursor-not-allowed aria-disabled:opacity-40 aria-disabled:hover:bg-transparent ${
-                          selected
-                            ? opt.value === "enabled"
-                              ? "bg-[var(--oa-gold-soft)] font-medium text-[var(--oa-gold)]"
-                              : "bg-[var(--oa-fill)] font-medium text-[var(--oa-ink-1)]"
-                            : "text-[var(--oa-ink-3)] hover:text-[var(--oa-ink-1)]"
-                        }`}
+                {ws.globalAllowWrite && ws.effective ? (
+                  <div
+                    data-testid={`session-workspace-write-row-${ws.workspaceId}`}
+                    className="flex items-center justify-between gap-2 pl-1"
+                  >
+                    <span className="text-oa-micro text-[var(--oa-ink-3)]">
+                      受控写入 ·{" "}
+                      <span
+                        data-testid={`session-workspace-write-status-${ws.workspaceId}`}
+                        className={
+                          ws.effectiveWrite
+                            ? "text-[var(--oa-warn)]"
+                            : "text-[var(--oa-ink-3)]"
+                        }
                       >
-                        {opt.label}
-                      </ActionTooltip>
-                    );
-                  })}
-                </div>
+                        {ws.effectiveWrite
+                          ? "可写入"
+                          : ws.writeReason === "fork_default_off"
+                            ? "分叉默认只读"
+                            : "仅只读"}
+                      </span>
+                    </span>
+                    <div
+                      role="group"
+                      aria-label={`工作区「${ws.alias}」受控写入选择`}
+                      className="inline-flex shrink-0 items-center gap-0.5 rounded-[var(--oa-r-ctl)] bg-[var(--oa-fill-soft)] p-0.5"
+                    >
+                      {WORKSPACE_CHOICE_OPTIONS.map((opt) => {
+                        const selected = ws.writeChoice === opt.value;
+                        const disabled =
+                          isStreaming || isBusy || Boolean(actions.conflictMessage);
+                        const disabledReason = isStreaming
+                          ? "回复生成中，请稍后再调整"
+                          : isBusy
+                            ? "正在更新…"
+                            : undefined;
+                        return (
+                          <ActionTooltip
+                            key={opt.value}
+                            disabled={disabled}
+                            disabledReason={disabledReason}
+                            aria-pressed={selected}
+                            data-testid={`session-workspace-write-choice-${ws.workspaceId}-${opt.value}`}
+                            onClick={() => {
+                              if (!data || selected) return;
+                              void actions.updateChoice({
+                                workspaceId: ws.workspaceId,
+                                choice: ws.choice,
+                                writeChoice: opt.value,
+                                expectedVersion: data.version,
+                              });
+                            }}
+                            className={`inline-flex h-5 items-center justify-center rounded-[var(--oa-r-in)] px-1.5 text-oa-micro whitespace-nowrap transition-[background-color,color,opacity] duration-[120ms] disabled:cursor-not-allowed disabled:opacity-40 aria-disabled:cursor-not-allowed aria-disabled:opacity-40 aria-disabled:hover:bg-transparent ${
+                              selected
+                                ? opt.value === "enabled"
+                                  ? "bg-[var(--oa-warn-soft)] font-medium text-[var(--oa-warn)]"
+                                  : "bg-[var(--oa-fill)] font-medium text-[var(--oa-ink-1)]"
+                                : "text-[var(--oa-ink-3)] hover:text-[var(--oa-ink-1)]"
+                            }`}
+                          >
+                            {opt.label}
+                          </ActionTooltip>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : null}
               </li>
             );
           })}

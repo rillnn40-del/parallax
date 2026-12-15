@@ -63,6 +63,8 @@ import {
 import { splitHighlightedText } from "./findHighlight.tsx";
 import { ImageZoomOverlay } from "./ImageZoomOverlay.tsx";
 import { JsonCitationsList, JsonMetadataCollapsible } from "./JsonReadingExtras.tsx";
+import { ProgramRunView } from "./ProgramRunView.tsx";
+import { WorkspaceDiffView } from "./WorkspaceDiffView.tsx";
 import { WorkspaceFileView } from "./WorkspaceFileView.tsx";
 
 const LazyRichDocumentRenderer = lazy(
@@ -241,11 +243,17 @@ export function WorkbenchResultTab({
     }
     if (
       detail.content.kind === "unavailable" ||
-      detail.content.kind === "workspace_file"
+      detail.content.kind === "workspace_file" ||
+      detail.content.kind === "workspace_diff" ||
+      detail.content.kind === "program_run"
     ) {
       return detail.content.kind === "workspace_file"
         ? (detail.content.text ?? "")
-        : "";
+        : detail.content.kind === "workspace_diff"
+          ? (detail.content.diffText ?? "")
+          : detail.content.kind === "program_run"
+            ? (detail.content.outputText ?? "")
+            : "";
     }
     return detail.content.text;
   }, [detail]);
@@ -363,7 +371,7 @@ export function WorkbenchResultTab({
     ? formatResultDisplayTitle(detail)
     : formatCleanToolTitle(fallbackTitle);
   const authoritativeToolMeta =
-    detail && detail.kind !== "workspace_file"
+    detail && detail.kind !== "workspace_file" && detail.kind !== "workspace_diff" && detail.kind !== "program_run"
       ? formatResultAuthoritativeMeta(detail)
       : null;
 
@@ -385,6 +393,10 @@ export function WorkbenchResultTab({
       ? "未保留正文"
       : detail.kind === "workspace_file"
         ? "本机工作区按需核验"
+        : detail.kind === "workspace_diff"
+          ? "已提交只读差异"
+        : detail.kind === "program_run"
+          ? "只读运行摘要"
         : detail.saved
           ? "已收藏资料"
           : null
@@ -462,7 +474,7 @@ export function WorkbenchResultTab({
           <div className="flex shrink-0 flex-wrap items-center gap-0.5">
             {detail &&
             detail.kind !== "unavailable" &&
-            detail.kind !== "workspace_file" ? (
+            detail.kind !== "workspace_file" && detail.kind !== "workspace_diff" && detail.kind !== "program_run" ? (
               detail.saved ? (
                 <OaButton
                   variant="ghost"
@@ -512,7 +524,7 @@ export function WorkbenchResultTab({
 
             {detail &&
             detail.kind !== "unavailable" &&
-            detail.kind !== "workspace_file" ? (
+            detail.kind !== "workspace_file" && detail.kind !== "workspace_diff" && detail.kind !== "program_run" ? (
               <ActionTooltip
                 tooltip="删除该结果正文（不影响执行记录）"
                 aria-label="删除结果"
@@ -849,6 +861,10 @@ export function WorkbenchResultTab({
             ) : detail ? (
               detail.content.kind === "workspace_file" ? (
                 <WorkspaceFileView content={detail.content} isDocked={isDocked} />
+              ) : detail.content.kind === "workspace_diff" ? (
+                <WorkspaceDiffView content={detail.content} isDocked={isDocked} />
+              ) : detail.content.kind === "program_run" ? (
+                <ProgramRunView content={detail.content} isDocked={isDocked} />
               ) : detail.content.kind === "dice" ? (
                 <DiceReadoutView content={detail.content} isDocked={isDocked} />
               ) : detail.content.kind === "unavailable" ? (

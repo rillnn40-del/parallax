@@ -147,6 +147,7 @@ export class DiscoverySession {
     if (!text && !result.structuredContent && result.content.length) return { kind: "unsupported" } as const;
     const plain = displayContent(text, text ? undefined : result.structuredContent, blocked);
     if (plain.kind === "unavailable") return { kind: plain.reason } as const;
+    if (!("text" in plain) || typeof plain.text !== "string") return { kind: "unsupported" } as const;
     const display = result.structuredContent === undefined || plain.text !== text
       ? plain : displayContent("", result.structuredContent, blocked);
     return { kind: "text", text: plain.text, display } as const;

@@ -1,4 +1,12 @@
 import * as v from "valibot";
+import { ProgramLaunchPreviewSchema } from "./program-contracts.ts";
+import { WorkspaceDiffPreviewSchema } from "./workspace-contracts.ts";
+
+export const ToolExecutionPreviewSchema = v.variant("kind", [
+  WorkspaceDiffPreviewSchema,
+  ProgramLaunchPreviewSchema,
+]);
+export type ToolExecutionPreview = v.InferOutput<typeof ToolExecutionPreviewSchema>;
 
 export const ToolEffectSchema = v.picklist(["read", "write", "execute", "external", "billable", "unknown"]);
 
@@ -17,6 +25,7 @@ export const ToolExecutionSchema = v.object({
   approvalMode: ApprovalModeSchema, decisionMethod: v.picklist(["pending", "user", "smart", "auto"]),
   status: ToolExecutionStatusSchema, version: v.number(), approvalId: v.nullable(v.string()),
   expiresAtMs: v.nullable(v.number()), summary: v.nullable(v.string()), reason: v.nullable(v.string()),
+  preview: v.optional(v.nullable(ToolExecutionPreviewSchema)),
   updatedAtMs: v.number(), createdAtMs: v.number(),
 });
 export type ToolExecution = v.InferOutput<typeof ToolExecutionSchema>;

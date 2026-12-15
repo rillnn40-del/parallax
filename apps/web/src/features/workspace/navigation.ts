@@ -24,7 +24,7 @@ export type MemorySubTab = "cosmos" | "ledger";
 export type ContextSubTab = "params" | "budget" | "preview";
 export type ProviderSubTab = "slots" | "endpoints";
 export type PresetSubTab = "blocks" | "preview";
-export type ToolsSubTab = "catalog" | "workspaces" | "servers" | "executions";
+export type ToolsSubTab = "catalog" | "workspaces" | "programs" | "servers" | "executions";
 export type RailTab = "chats" | "studio";
 
 export type StudioNavKey =
@@ -75,7 +75,7 @@ const MEMORY_TAB_SET = new Set<string>(["cosmos", "ledger"]);
 const CONTEXT_TAB_SET = new Set<string>(["params", "budget", "preview"]);
 const PROVIDER_TAB_SET = new Set<string>(["slots", "endpoints"]);
 const PRESET_TAB_SET = new Set<string>(["blocks", "preview"]);
-const TOOLS_TAB_SET = new Set<string>(["catalog", "workspaces", "servers", "executions"]);
+const TOOLS_TAB_SET = new Set<string>(["catalog", "workspaces", "programs", "servers", "executions"]);
 
 function readTrimmedParam(raw: unknown): string | undefined {
   if (typeof raw !== "string") {

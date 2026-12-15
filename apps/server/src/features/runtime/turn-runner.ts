@@ -2,7 +2,6 @@ import {
   type AgentEvent,
   type AgentLoopConfig,
   type AgentTool,
-  type AgentTurnContext,
   type StreamFn,
   runAgentLoop,
 } from "@earendil-works/pi-agent-core";
@@ -35,7 +34,6 @@ import {
   buildPiThinkingBudgets,
   buildProviderOnPayload,
   buildSamplingOverrides,
-  isThinkingBudgetRejectionError,
   resolveKnownModelContextWindow,
   resolvePiApiKey,
   resolvePiReasoningOption,
@@ -54,13 +52,12 @@ import {
   createRetrievalTransformContext,
 } from "./tool-history.ts";
 import type { TurnRetrievalRuntime } from "./tool-retrieval.ts";
-import { isToolsUnsupportedError } from "./tool-compatibility.ts";
 import { captureActions, type ActionSource } from "../tools/action-turn.ts";
 import { createTurnTools } from "./turn-tools.ts";
+import { createTurnRetryPolicy } from "./turn-retry-policy.ts";
 import {
   createMainTurnOutcomeLogger,
   PostMcpFailure,
-  logEmptyProseRetryFallback,
   logThinkingBudgetDowngrade,
   logToolsDowngrade,
   recordTurnPrefix,
@@ -251,9 +248,8 @@ export class TurnRunner {
 
     let lastHttpStatus: number | null = null;
     let activeCompiled = compiled;
-    let budgetDowngradeUsed = false;
-    let toolsDowngradeUsed = false;
     let flattenTools = false;
+    const retryPolicy = createTurnRetryPolicy(mode);
     const mutedLoreIds = new Set(samplingParams.mutedLoreEntryIds ?? []);
     const watchdog = createTurnWatchdog(signal, this.deps, {
       fetchImpl: this.deps.outboundFetchImpl,
@@ -270,15 +266,12 @@ export class TurnRunner {
       actions?.externalClosed,
       actions?.workspace,
       enabled ? args.turnSkills?.tool : undefined,
+      actions?.program,
     );
     const { declarations, declaredNames } = turnTools;
-    let emptyProseRetryUsed = false;
-    let emptyProseRetryInitialStopReason: "length" | "stop" = "length";
-    let pendingEmptyProseRetry = false;
     let liveReasoningEffort = samplingParams.reasoningEffort;
     let liveThinkingBudgetTokens = samplingParams.thinkingBudgetTokens;
     let thinkingBudgetAppliedField: string | null = null;
-    let anyToolCallEmitted = false;
     let wirePrefixHash: string | null = null;
     const output = createTurnOutput(
       sessionId,
@@ -288,22 +281,6 @@ export class TurnRunner {
         if (!watchdog.settled) emit(frame);
       },
     );
-
-    const shouldRetryEmptyProse = (turn: AgentTurnContext): boolean => {
-      const { visibleText, thinkingText } = output.snapshot();
-      return (
-        (mode === "turn" || mode === "swipe") &&
-        !turnTools.actionAttempted() &&
-        !emptyProseRetryUsed &&
-        !watchdog.signal.aborted &&
-        (turn.message.stopReason === "length" ||
-          (turn.message.stopReason === "stop" &&
-            thinkingText.trim().length > 0)) &&
-        turn.toolResults.length === 0 &&
-        visibleText.length === 0 &&
-        liveReasoningEffort !== "off"
-      );
-    };
 
     const observedSafeFetch: typeof fetch = async (fetchInput, fetchInit) => {
       lastHttpStatus = null;
@@ -346,40 +323,35 @@ export class TurnRunner {
             }),
           }
         : {}),
-      ...(!toolsDowngradeUsed && turnTools.beforeToolCall
+      ...(!retryPolicy.toolsDowngradeUsed() && turnTools.beforeToolCall
         ? { beforeToolCall: turnTools.beforeToolCall }
         : {}),
       finishTurn: (turn) => {
-        if (!toolsDowngradeUsed && turnTools.finishTurn(turn)) return { action: "end" };
-        if (shouldRetryEmptyProse(turn)) {
-          emptyProseRetryUsed = true;
-          emptyProseRetryInitialStopReason =
-            turn.message.stopReason === "stop" ? "stop" : "length";
-          pendingEmptyProseRetry = true;
+        if (!retryPolicy.toolsDowngradeUsed() && turnTools.finishTurn(turn)) return { action: "end" };
+        const { visibleText, thinkingText } = output.snapshot();
+        if (
+          retryPolicy.tryScheduleEmptyProseRetry({
+            turn,
+            visibleText,
+            thinkingText,
+            actionAttempted: turnTools.actionAttempted(),
+            aborted: watchdog.signal.aborted,
+            reasoningEffort: liveReasoningEffort,
+          })
+        ) {
           return { action: "continue" };
         }
         return undefined;
       },
       prepareNextTurn: (turn) => {
-        if (!pendingEmptyProseRetry) {
-          return toolsDowngradeUsed ? undefined : turnTools.prepareNextTurn(turn);
+        const retryNext = retryPolicy.consumePendingEmptyProseRetry(turn);
+        if (!retryNext) {
+          return retryPolicy.toolsDowngradeUsed() ? undefined : turnTools.prepareNextTurn(turn);
         }
-        pendingEmptyProseRetry = false;
         liveReasoningEffort = "off";
         liveThinkingBudgetTokens = undefined;
         output.resetForEmptyProseRetry();
-        const lastMsg = turn.context.messages.at(-1);
-        const trimmedMessages =
-          lastMsg === turn.message || lastMsg?.role === "assistant"
-            ? turn.context.messages.slice(0, -1)
-            : [...turn.context.messages];
-        return {
-          context: {
-            ...turn.context,
-            messages: trimmedMessages,
-          },
-          thinkingLevel: "off",
-        };
+        return retryNext;
       },
       convertToLlm: createRetrievalConvertToLlm({
         shouldFlattenTools: () => flattenTools,
@@ -389,12 +361,18 @@ export class TurnRunner {
 
     const handleEvent = (event: AgentEvent) => {
       if (watchdog.settled) return;
-      if (event.type === "tool_execution_start") anyToolCallEmitted = true;
+      if (event.type === "tool_execution_start") retryPolicy.markToolCallEmitted();
       watchdog.observe(event.type);
       // Pi emits start even for unknown names, before validation. Never project
       // undeclared arguments or synthetic results into the user's SSE history.
-      if ((event.type === "tool_execution_start" || event.type === "tool_execution_end") &&
-          (toolsDowngradeUsed || event.toolName === "datetime" || event.toolName.startsWith("mcp_") || event.toolName.startsWith("workspace_") || !declaredNames.has(event.toolName))) return;
+      if (
+        (event.type === "tool_execution_start" || event.type === "tool_execution_end") &&
+        (retryPolicy.toolsDowngradeUsed() ||
+          turnTools.isActionTool(event.toolName) ||
+          !declaredNames.has(event.toolName))
+      ) {
+        return;
+      }
       output.handleEvent(event);
     };
 
@@ -408,9 +386,9 @@ export class TurnRunner {
 
     try {
       for (let attempt = 0; attempt < 3; attempt += 1) {
-        const activeTools = toolsDowngradeUsed ? undefined : declarations;
+        const activeTools = retryPolicy.toolsDowngradeUsed() ? undefined : declarations;
         flattenTools =
-          toolsDowngradeUsed || !(activeTools && activeTools.length > 0);
+          retryPolicy.toolsDowngradeUsed() || !(activeTools && activeTools.length > 0);
         const { context, prompts, toolResultMeta } = buildAttemptInput(
           activeCompiled,
           model,
@@ -432,7 +410,7 @@ export class TurnRunner {
           config,
           handleEvent,
           watchdog.signal,
-          !toolsDowngradeUsed && turnTools.streamBudget
+          !retryPolicy.toolsDowngradeUsed() && turnTools.streamBudget
             ? wrapStreamFnForToolBudget(streamFn, turnTools.streamBudget)
             : streamFn,
         );
@@ -444,64 +422,52 @@ export class TurnRunner {
           output.flush();
         }
 
-        const { visibleText, thinkingText, finishReason, errorMessage } = output.snapshot();
-        const canFailOpenRetry =
-          !watchdog.forceDetached &&
-          !signal.aborted &&
-          !watchdog.signal.aborted &&
-          watchdog.timeoutKind === null &&
-          !emptyProseRetryUsed &&
-          !anyToolCallEmitted &&
-          visibleText.length === 0 &&
-          thinkingText.length === 0 &&
-          finishReason === "error";
+        const snapshot = output.snapshot();
+        const retryDecision = retryPolicy.decideFailOpenRetry({
+          forceDetached: watchdog.forceDetached,
+          clientAborted: signal.aborted,
+          watchdogAborted: watchdog.signal.aborted,
+          timeoutKind: watchdog.timeoutKind,
+          actionAttempted: turnTools.actionAttempted(),
+          snapshot,
+          hasToolsRuntime:
+            retrievalRuntime !== null ||
+            actions !== undefined ||
+            (args.turnSkills ?? null) !== null,
+          lastHttpStatus,
+          appliedThinkingBudgetField: thinkingBudgetAppliedField,
+          requestedThinkingBudget: liveThinkingBudgetTokens,
+        });
 
-        const shouldFailOpenTools =
-          canFailOpenRetry &&
-          (retrievalRuntime !== null || actions !== undefined || (args.turnSkills ?? null) !== null) &&
-          !toolsDowngradeUsed &&
-          isToolsUnsupportedError(lastHttpStatus, errorMessage);
-
-        if (shouldFailOpenTools) {
-          toolsDowngradeUsed = true;
+        if (retryDecision?.kind === "tools") {
+          retryPolicy.markToolsDowngradeUsed();
           logToolsDowngrade(
             { sessionId, mode, provider, modelId },
             lastHttpStatus,
-            errorMessage,
+            snapshot.errorMessage,
           );
-          activeCompiled = retrievalRuntime ? await retrievalRuntime.compileFallbackPrompt(watchdog.signal) : compiled;
+          activeCompiled = retrievalRuntime
+            ? await retrievalRuntime.compileFallbackPrompt(watchdog.signal)
+            : compiled;
           resetAttemptState();
           continue;
         }
 
-        const appliedField = thinkingBudgetAppliedField;
-        const requestedBudget = liveThinkingBudgetTokens;
-        const shouldFailOpenBudget =
-          canFailOpenRetry &&
-          !budgetDowngradeUsed &&
-          appliedField !== null &&
-          requestedBudget !== undefined &&
-          isThinkingBudgetRejectionError(lastHttpStatus, errorMessage);
-
-        if (
-          !shouldFailOpenBudget ||
-          appliedField === null ||
-          requestedBudget === undefined
-        ) {
+        if (retryDecision?.kind !== "thinking_budget") {
           break;
         }
 
-        budgetDowngradeUsed = true;
+        retryPolicy.markBudgetDowngradeUsed();
         logThinkingBudgetDowngrade({
           sessionId,
           mode,
           provider,
           modelId,
           httpStatus: lastHttpStatus,
-          requestedBudgetTokens: requestedBudget,
-          appliedField,
+          requestedBudgetTokens: retryDecision.requestedBudget,
+          appliedField: retryDecision.appliedField,
           fallbackEffort: liveReasoningEffort ?? "auto",
-          message: errorMessage,
+          message: snapshot.errorMessage,
         });
 
         liveThinkingBudgetTokens = undefined;
@@ -517,69 +483,20 @@ export class TurnRunner {
       watchdog.dispose();
     }
 
-    const { timeoutKind } = watchdog;
-    const result = output.snapshot();
-    const { visibleText, finishReason, errorMessage } = result;
-    if (timeoutKind !== null && !signal.aborted) {
-      if (emptyProseRetryUsed && visibleText.length === 0) {
-        logEmptyProseRetryFallback(provider, modelId, "timeout");
-        return {
-          ...result,
-          wirePrefixHash,
-          finishReason: emptyProseRetryInitialStopReason,
-          aborted: false,
-          errorMessage: null,
-          httpStatus: lastHttpStatus,
-          timeoutKind,
-        };
-      }
-      return {
-        ...result,
-        wirePrefixHash,
-        finishReason: "error",
-        aborted: false,
-        errorMessage: watchdog.timeoutMessages[timeoutKind],
-        httpStatus: lastHttpStatus,
-        timeoutKind,
-      };
-    }
-
-    const aborted = signal.aborted || finishReason === "aborted";
-    if (!aborted && emptyProseRetryUsed && visibleText.length === 0 && errorMessage !== null) {
-      logEmptyProseRetryFallback(provider, modelId, "upstream_error");
-      return {
-        ...result,
-        wirePrefixHash,
-        finishReason: emptyProseRetryInitialStopReason,
-        aborted: false,
-        errorMessage: null,
-        httpStatus: lastHttpStatus,
-        timeoutKind: null,
-      };
-    }
-    const postMcp = !aborted && errorMessage && turnTools.externalAttempted()
-      ? new PostMcpFailure(errorMessage, lastHttpStatus) : undefined;
-    const toolArtifacts = toolsDowngradeUsed ? null : turnTools.artifacts();
-    return {
-      ...result,
+    return retryPolicy.finalizeStreamOutcome({
+      result: output.snapshot(),
       wirePrefixHash,
-      finishReason: aborted ? "aborted" : finishReason,
-      aborted,
-      errorMessage: aborted ? null : postMcp?.message ?? errorMessage,
-      diagnostic: postMcp?.diagnostic,
-      httpStatus: lastHttpStatus,
-      timeoutKind: null,
-      ...(toolArtifacts && toolArtifacts.toolExchanges.length > 0
-        ? { toolExchanges: toolArtifacts.toolExchanges }
-        : {}),
-      ...(toolArtifacts && toolArtifacts.retrievedTrace.length > 0
-        ? { retrievedTrace: toolArtifacts.retrievedTrace }
-        : {}),
-      ...(args.turnSkills && args.turnSkills.getSkillTrace().length > 0
-        ? { skillTrace: args.turnSkills.getSkillTrace() }
-        : {}),
-      ...(turnTools.policyChanged() ? { toolPolicyChanged: true as const } : {}),
-    };
+      timeoutKind: watchdog.timeoutKind,
+      timeoutMessages: watchdog.timeoutMessages,
+      clientAborted: signal.aborted,
+      lastHttpStatus,
+      provider,
+      modelId,
+      externalAttempted: turnTools.externalAttempted(),
+      toolArtifacts: turnTools.artifacts(),
+      skillTrace: args.turnSkills ? args.turnSkills.getSkillTrace() : null,
+      toolPolicyChanged: turnTools.policyChanged(),
+    });
   }
 
   prepareTurn(sessionId: string, input: SendTurnInput): PreparedStreamHandle {

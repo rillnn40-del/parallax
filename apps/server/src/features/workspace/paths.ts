@@ -64,7 +64,7 @@ function isLocalAbsolutePath(input: string): boolean {
   return isAbsolute(input);
 }
 
-function isPathInsideOrEqual(parentKey: string, childKey: string): boolean {
+export function isPathInsideOrEqual(parentKey: string, childKey: string): boolean {
   if (childKey === parentKey) {
     return true;
   }

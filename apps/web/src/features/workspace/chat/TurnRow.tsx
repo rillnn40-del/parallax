@@ -2,11 +2,9 @@ import { Collapsible } from "@base-ui/react/collapsible";
 import { Menu } from "@base-ui/react/menu";
 import {
   type CatalogTool,
-  type EpistemicType,
   HIGH_THINKING_RATIO_THRESHOLD,
   type MemoryItemDto,
   type MessageNodeDto,
-  type RetrievedTraceItem,
   type ToolResultSummary,
   expandNameMacros,
   formatThinkingOverheadLabel,
@@ -14,7 +12,6 @@ import {
 } from "@parallax/shared";
 import {
   ArrowRightCircle,
-  BookOpen,
   ChevronLeft,
   ChevronRight,
   Copy,
@@ -22,32 +19,26 @@ import {
   History,
   MoreHorizontal,
   Pencil,
-  Pin,
   RotateCcw,
   Star,
   Trash2,
-  VolumeX,
-  X,
 } from "lucide-react";
 import { memo, useMemo, useState } from "react";
-import { resolveToolDisplay } from "../tools/toolPresentation.ts";
-import { ReplyFooter, type ReplySources } from "./ReplyReferences.tsx";
+import type { ReplySources } from "./ReplyReferences.tsx";
 import type { ToolResultBinding } from "./replyReferenceUtils.ts";
 import { ActionTooltip } from "../shared/ActionTooltip.tsx";
 import { useAppToast } from "../shared/AppToastProvider.tsx";
 import {
-  EclipseGlyph,
   MeridianReticle,
   MeridianWaypoint,
-  getMemoryPhaseMeta,
 } from "../shared/Motifs.tsx";
-import { OaButton, OaKbd, copyTextWithFallback } from "../shared/Primitives.tsx";
-import { MEMORY_EPISTEMIC_LABELS } from "../shared/copy.ts";
-import { useImeGuard } from "../shared/useImeGuard.ts";
-import { DiagnosticEmptyCard } from "./DiagnosticEmptyCard.tsx";
+import { copyTextWithFallback } from "../shared/Primitives.tsx";
 import { RelativeTimestamp } from "./RelativeTimestamp.tsx";
-import { SafeRpMarkdown } from "./SafeRpMarkdown.tsx";
 import { SkillTraceCapsule } from "./SkillTraceCapsule.tsx";
+import { TurnLookupCapsule } from "./TurnLookupCapsule.tsx";
+import { TurnMarginNotes } from "./TurnMarginNotes.tsx";
+import { TurnProseSection } from "./TurnProseSection.tsx";
+import { TurnResultsSection } from "./TurnResultsSection.tsx";
 
 export interface TurnRowProps {
   readonly node: MessageNodeDto;
@@ -101,367 +92,7 @@ export interface TurnRowProps {
   readonly hideLoopFork?: boolean;
 }
 
-const EPISTEMIC_LABELS = MEMORY_EPISTEMIC_LABELS;
 const EMPTY_NODE_TOOL_RESULTS: readonly ToolResultSummary[] = [];
-
-function countLookupCapsuleItems(
-  items: readonly RetrievedTraceItem[],
-): number {
-  const uniqueRefKeys = new Set<string>();
-  for (const step of items) {
-    for (const ref of step.refs) {
-      uniqueRefKeys.add(`${ref.kind}:${ref.id}`);
-    }
-  }
-  return uniqueRefKeys.size > 0 ? uniqueRefKeys.size : items.length;
-}
-
-function shouldShowStepQuery(step: RetrievedTraceItem): boolean {
-  const q = step.query.trim();
-  if (q.length === 0) {
-    return false;
-  }
-  // Hide opaque internal record IDs when the query matches a returned ref identifier.
-  if (step.refs.some((ref) => ref.id === q)) {
-    return false;
-  }
-  if (/^(?:entry|lore|lbe|node|msg|mem)_[a-zA-Z0-9_-]+$/.test(q)) {
-    return false;
-  }
-  return true;
-}
-
-const OUTER_QUERY_QUOTE_PAIRS: ReadonlyArray<readonly [string, string]> = [
-  ["「", "」"],
-  ["『", "』"],
-  ["“", "”"],
-  ['"', '"'],
-  ["'", "'"],
-];
-
-function formatStepQueryLabel(raw: string): string {
-  const trimmed = raw.trim();
-  if (trimmed.length >= 2) {
-    const inner = trimmed.slice(1, -1);
-    const alreadyQuoted = OUTER_QUERY_QUOTE_PAIRS.some(
-      ([open, close]) =>
-        trimmed.startsWith(open) &&
-        trimmed.endsWith(close) &&
-        !inner.includes(close),
-    );
-    if (alreadyQuoted) {
-      return trimmed;
-    }
-  }
-  return `「${trimmed}」`;
-}
-
-function LookupRecordCapsule({
-  nodeId,
-  items,
-  isStreamingSession,
-  pinnedLoreIdSet,
-  mutedLoreIdSet,
-  busyLoreIdSet,
-  onToggleLorePin,
-  onToggleLoreMute,
-  onJumpToSourceNode,
-  onEditMemory,
-  toolCatalog,
-}: {
-  readonly nodeId: string;
-  readonly items: readonly RetrievedTraceItem[];
-  readonly isStreamingSession: boolean;
-  readonly pinnedLoreIdSet?: ReadonlySet<string>;
-  readonly mutedLoreIdSet?: ReadonlySet<string>;
-  readonly busyLoreIdSet?: ReadonlySet<string>;
-  readonly onToggleLorePin?: (entryId: string, title?: string) => void;
-  readonly onToggleLoreMute?: (entryId: string, title?: string) => void;
-  readonly onJumpToSourceNode?: (nodeId: string) => void;
-  readonly onEditMemory?: (memoryId: string) => void;
-  readonly toolCatalog?: readonly CatalogTool[];
-}) {
-  const [open, setOpen] = useState(false);
-  const totalCount = useMemo(() => countLookupCapsuleItems(items), [items]);
-
-  return (
-    <Collapsible.Root open={open} onOpenChange={setOpen} className="mb-2">
-      <Collapsible.Trigger
-        data-testid={`lookup-capsule-${nodeId}`}
-        className="inline-flex items-center gap-1.5 py-0.5 text-oa-meta text-[var(--oa-ink-3)] transition-colors duration-[140ms] hover:text-[var(--oa-ink-1)]"
-      >
-        <ChevronRight
-          aria-hidden="true"
-          className={`size-3 transition-transform duration-[140ms] ${
-            open ? "rotate-90" : "rotate-0"
-          }`}
-        />
-        <BookOpen aria-hidden="true" className="size-3" />
-        <span className="oa-tnum">查阅记录 · {String(totalCount)} 项</span>
-      </Collapsible.Trigger>
-      <Collapsible.Panel
-        data-testid={`lookup-capsule-panel-${nodeId}`}
-        className="oa-collapsible-panel mt-1.5 space-y-3 border-l border-[var(--oa-axis)] py-1 pl-3.5"
-      >
-        {items.map((step, stepIndex) => {
-          const categoryLabel = resolveToolDisplay(
-            step.toolName,
-            toolCatalog,
-          ).displayName;
-          const showQuery = shouldShowStepQuery(step);
-          return (
-            <div
-              key={`${step.toolName}-${String(step.round)}-${String(stepIndex)}`}
-              className="space-y-1.5"
-            >
-              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-oa-meta">
-                <span className="font-medium text-[var(--oa-ink-2)]">
-                  {categoryLabel}
-                </span>
-                {showQuery ? (
-                  <span className="truncate text-[var(--oa-ink-3)]">
-                    {formatStepQueryLabel(step.query)}
-                  </span>
-                ) : null}
-                <span className="oa-tnum text-oa-micro text-[var(--oa-ink-3)]">
-                  {step.hitCount > 0
-                    ? `命中 ${String(step.hitCount)} 条`
-                    : "未命中"}
-                </span>
-                {step.round > 1 ? (
-                  <span className="oa-tnum text-oa-micro text-[var(--oa-ink-3)]">
-                    · 第 {String(step.round)} 轮补查
-                  </span>
-                ) : null}
-              </div>
-
-              {step.nestedTools && step.nestedTools.length > 0 ? (
-                <p className="oa-tnum text-oa-micro text-[var(--oa-ink-3)]">
-                  {step.nestedTools
-                    .map(
-                      (sub) =>
-                        `${resolveToolDisplay(sub.toolName, toolCatalog).displayName} ${String(sub.hitCount)}`,
-                    )
-                    .join(" · ")}
-                </p>
-              ) : null}
-
-              {step.refs.length > 0 ? (
-                <ul className="divide-y divide-[var(--oa-rule)]">
-                  {step.refs.map((ref, refIndex) => {
-                    if (ref.kind === "lorebook") {
-                      const isPinned = pinnedLoreIdSet?.has(ref.id) ?? false;
-                      const isMuted = mutedLoreIdSet?.has(ref.id) ?? false;
-                      const isBusy = busyLoreIdSet?.has(ref.id) ?? false;
-                      const disabled = isStreamingSession || isBusy;
-                      const disabledReason = isStreamingSession
-                        ? "正在生成中，请稍后再调整"
-                        : "正在保存偏好…";
-                      return (
-                        <li
-                          key={`lore-${ref.id}-${String(refIndex)}`}
-                          className="flex flex-col gap-1.5 py-2 sm:flex-row sm:items-start sm:justify-between sm:gap-3"
-                        >
-                          <div className="min-w-0 flex-1 space-y-0.5">
-                            <div className="flex flex-wrap items-center gap-1.5 text-oa-ctl">
-                              <span className="text-oa-micro text-[var(--oa-ink-3)]">
-                                世界书
-                              </span>
-                              <span className="truncate font-medium text-[var(--oa-ink-1)]">
-                                {ref.title || "未命名词条"}
-                              </span>
-                            </div>
-                            {ref.snippet ? (
-                              <p className="line-clamp-2 text-oa-meta leading-[1.6] text-[var(--oa-ink-3)]">
-                                {ref.snippet}
-                              </p>
-                            ) : null}
-                          </div>
-                          {onToggleLorePin || onToggleLoreMute ? (
-                            <div className="flex shrink-0 items-center gap-1.5">
-                              {onToggleLorePin ? (
-                                <ActionTooltip
-                                  tooltip={
-                                    isPinned
-                                      ? "取消本会话常驻"
-                                      : "每轮优先注入（预算紧张时可能让位）"
-                                  }
-                                  disabled={disabled}
-                                  disabledReason={disabledReason}
-                                  aria-pressed={isPinned}
-                                  data-testid={`lore-pin-${ref.id}`}
-                                  onClick={() =>
-                                    onToggleLorePin(ref.id, ref.title)
-                                  }
-                                  className={`inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-oa-micro transition-[background-color,border-color,color] duration-[120ms] disabled:cursor-not-allowed disabled:opacity-45 ${
-                                    isPinned
-                                      ? "border-[var(--oa-gold-line)] bg-[var(--oa-gold-soft)] text-[var(--oa-gold)]"
-                                      : "border-[var(--oa-line-soft)] text-[var(--oa-ink-3)] hover:border-[var(--oa-line)] hover:text-[var(--oa-ink-1)]"
-                                  }`}
-                                >
-                                  <Pin className="size-3" aria-hidden="true" />
-                                  <span>{isPinned ? "已常驻" : "常驻"}</span>
-                                </ActionTooltip>
-                              ) : null}
-                              {onToggleLoreMute ? (
-                                <ActionTooltip
-                                  tooltip={
-                                    isMuted
-                                      ? "取消本会话静音"
-                                      : "在本会话中屏蔽此词条"
-                                  }
-                                  disabled={disabled}
-                                  disabledReason={disabledReason}
-                                  aria-pressed={isMuted}
-                                  data-testid={`lore-mute-${ref.id}`}
-                                  onClick={() =>
-                                    onToggleLoreMute(ref.id, ref.title)
-                                  }
-                                  className={`inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-oa-micro transition-[background-color,border-color,color] duration-[120ms] disabled:cursor-not-allowed disabled:opacity-45 ${
-                                    isMuted
-                                      ? "border-[var(--oa-line-hover)] bg-[var(--oa-fill)] text-[var(--oa-ink-1)]"
-                                      : "border-[var(--oa-line-soft)] text-[var(--oa-ink-3)] hover:border-[var(--oa-line)] hover:text-[var(--oa-ink-1)]"
-                                  }`}
-                                >
-                                  <VolumeX
-                                    className="size-3"
-                                    aria-hidden="true"
-                                  />
-                                  <span>{isMuted ? "已静音" : "静音"}</span>
-                                </ActionTooltip>
-                              ) : null}
-                            </div>
-                          ) : null}
-                        </li>
-                      );
-                    }
-
-                    if (ref.kind === "memory") {
-                      const phase: EpistemicType = ref.epistemicType ?? "fact";
-                      const sourceId = ref.sourceNodeId ?? null;
-                      return (
-                        <li
-                          key={`mem-${ref.id}-${String(refIndex)}`}
-                          className="flex flex-col gap-1.5 py-2 sm:flex-row sm:items-start sm:justify-between sm:gap-3"
-                        >
-                          <div className="min-w-0 flex-1 space-y-0.5">
-                            <div className="flex flex-wrap items-center gap-1.5 text-oa-micro text-[var(--oa-ink-3)]">
-                              <EclipseGlyph phase={phase} />
-                              <span>相关记忆 · {EPISTEMIC_LABELS[phase]}</span>
-                            </div>
-                            <p className="line-clamp-2 text-oa-meta leading-[1.6] text-[var(--oa-ink-2)]">
-                              {ref.snippet || ref.title}
-                            </p>
-                          </div>
-                          {onJumpToSourceNode || onEditMemory ? (
-                            <div className="flex shrink-0 items-center gap-1.5">
-                              {sourceId && onJumpToSourceNode ? (
-                                <button
-                                  type="button"
-                                  data-testid={`lookup-memory-jump-${ref.id}`}
-                                  onClick={() => onJumpToSourceNode(sourceId)}
-                                  className="inline-flex h-7 items-center rounded-full border border-[var(--oa-line-soft)] px-2.5 text-oa-micro text-[var(--oa-ink-3)] transition-[border-color,color] duration-[120ms] hover:border-[var(--oa-gold-line)] hover:text-[var(--oa-gold)]"
-                                >
-                                  查看来源
-                                </button>
-                              ) : null}
-                              {onEditMemory ? (
-                                <button
-                                  type="button"
-                                  data-testid={`lookup-memory-edit-${ref.id}`}
-                                  onClick={() => onEditMemory(ref.id)}
-                                  className="inline-flex h-7 items-center rounded-full border border-[var(--oa-line-soft)] px-2.5 text-oa-micro text-[var(--oa-ink-3)] transition-[border-color,color] duration-[120ms] hover:border-[var(--oa-line)] hover:text-[var(--oa-ink-1)]"
-                                >
-                                  编辑
-                                </button>
-                              ) : null}
-                            </div>
-                          ) : null}
-                        </li>
-                      );
-                    }
-
-                    return (
-                      <li
-                        key={`turn-${ref.id}-${String(refIndex)}`}
-                        className="flex flex-col gap-1.5 py-2 sm:flex-row sm:items-start sm:justify-between sm:gap-3"
-                      >
-                        <div className="min-w-0 flex-1 space-y-0.5">
-                          <div className="flex flex-wrap items-center gap-1.5 text-oa-micro text-[var(--oa-ink-3)]">
-                            <span>早期对话</span>
-                            <span className="oa-tnum text-[var(--oa-ink-2)]">
-                              {ref.title}
-                            </span>
-                          </div>
-                          {ref.snippet ? (
-                            <p className="line-clamp-2 text-oa-meta leading-[1.6] text-[var(--oa-ink-3)]">
-                              {ref.snippet}
-                            </p>
-                          ) : null}
-                        </div>
-                        {onJumpToSourceNode ? (
-                          <div className="flex shrink-0 items-center">
-                            <button
-                              type="button"
-                              data-testid={`lookup-turn-jump-${ref.id}`}
-                              onClick={() => onJumpToSourceNode(ref.id)}
-                              className="inline-flex h-7 items-center rounded-full border border-[var(--oa-line-soft)] px-2.5 text-oa-micro text-[var(--oa-ink-3)] transition-[border-color,color] duration-[120ms] hover:border-[var(--oa-gold-line)] hover:text-[var(--oa-gold)]"
-                            >
-                              跳至该轮
-                            </button>
-                          </div>
-                        ) : null}
-                      </li>
-                    );
-                  })}
-                </ul>
-              ) : null}
-            </div>
-          );
-        })}
-      </Collapsible.Panel>
-    </Collapsible.Root>
-  );
-}
-
-function MarginNoteCard({
-  memory,
-}: {
-  readonly memory: MemoryItemDto;
-}) {
-  const [expanded, setExpanded] = useState(false);
-  const meta = getMemoryPhaseMeta(memory);
-
-  return (
-    <div
-      data-testid={`margin-note-${memory.id}`}
-      className="border-l-2 border-[var(--oa-gold-line)] py-0.5 pl-3.5"
-    >
-      <div className="flex items-center gap-1.5 text-oa-meta">
-        <span
-          className={
-            meta.isGoldAccent
-              ? "inline-flex items-center gap-1 font-medium text-[var(--oa-gold)]"
-              : "inline-flex items-center gap-1 font-medium text-[var(--oa-ink-2)]"
-          }
-        >
-          <EclipseGlyph phase={meta.phase} />
-          <span>{meta.label}</span>
-        </span>
-        <span className="text-[var(--oa-ink-3)]">· {meta.holderLabel}</span>
-      </div>
-      <button
-        type="button"
-        onClick={() => setExpanded((prev) => !prev)}
-        className={`mt-1 block w-full text-left font-serif text-oa-note leading-[1.82] text-[var(--oa-ink-2)] transition-colors hover:text-[var(--oa-ink-1)] ${
-          expanded ? "" : "line-clamp-2"
-        }`}
-      >
-        {memory.content}
-      </button>
-    </div>
-  );
-}
 
 export const TurnRow = memo(function TurnRow({
   node,
@@ -513,8 +144,6 @@ export const TurnRow = memo(function TurnRow({
   const [editDraft, setEditDraft] = useState(node.content);
   const [savingEdit, setSavingEdit] = useState(false);
   const [traceOpen, setTraceOpen] = useState(false);
-  const [extraNotesOpen, setExtraNotesOpen] = useState(false);
-  const ime = useImeGuard();
 
   const isAssistant = node.role === "assistant";
   const isUser = node.role === "user";
@@ -917,7 +546,7 @@ export const TurnRow = memo(function TurnRow({
 
         {/* Collapsible transparent lookup records capsule */}
         {hasLookupRecords ? (
-          <LookupRecordCapsule
+          <TurnLookupCapsule
             nodeId={node.id}
             items={retrievedItems}
             isStreamingSession={isStreamingSession}
@@ -933,141 +562,43 @@ export const TurnRow = memo(function TurnRow({
         ) : null}
 
         {/* Turn content or inline editor or diagnostic empty card */}
-        {isEditing ? (
-          <div className="mt-1 space-y-2">
-            <textarea
-              autoFocus
-              rows={Math.max(3, Math.min(14, editDraft.split("\n").length + 1))}
-              value={editDraft}
-              aria-label="编辑消息正文"
-              onChange={(e) => setEditDraft(e.target.value)}
-              {...ime.compositionProps}
-              onKeyDown={(e) => {
-                if (ime.isConfirmBlocked(e)) {
-                  if (e.key === "Escape" || e.key === "Enter") {
-                    e.stopPropagation();
-                  }
-                  return;
-                }
-                if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-                  e.preventDefault();
-                  void commitInlineEdit();
-                } else if (e.key === "Escape") {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setEditDraft(node.content);
-                  setIsEditing(false);
-                }
-              }}
-              className="w-full resize-y rounded-[var(--oa-r-panel)] border border-[var(--oa-line-hover)] bg-[var(--oa-field-focus)] p-3.5 text-oa-input leading-[1.82] text-[var(--oa-ink-1)] focus:outline-none focus-visible:outline-none"
-            />
-            <div className="flex items-center justify-end gap-2">
-              <OaButton
-                variant="ghost"
-                size="sm"
-                disabled={savingEdit}
-                onClick={() => {
-                  setEditDraft(node.content);
-                  setIsEditing(false);
-                }}
-              >
-                取消
-              </OaButton>
-              <OaButton
-                variant="primary"
-                size="sm"
-                disabled={savingEdit || editDraft.trim().length === 0}
-                onClick={() => {
-                  void commitInlineEdit();
-                }}
-              >
-                {savingEdit ? (
-                  "保存中…"
-                ) : (
-                  <>
-                    <span>保存</span>
-                    <OaKbd tone="inverted">Ctrl+Enter</OaKbd>
-                  </>
-                )}
-              </OaButton>
-            </div>
-          </div>
-        ) : isDiagnosticEmpty ? (
-          <DiagnosticEmptyCard
-            finishReason={node.metadata.finishReason}
-            emptyReason={node.metadata.emptyReason}
-            thinking={node.metadata.thinking}
-            disabled={isStreamingSession}
-            onOpenContextParams={onOpenContextParams}
-            onRetrySwipe={() => onSwipe(node.id)}
-          />
-        ) : (
-          <>
-            <SafeRpMarkdown
-              content={expandedContent}
-              sources={sources}
-              streaming={!!continuingDelta && isStreamingSession}
-              className={isUser ? "opacity-95" : ""}
-            />
-            {continuingAborted ? (
-              <div className="mt-2.5 flex items-center gap-1.5">
-                <OaButton
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => onContinue(node.id)}
-                >
-                  <ArrowRightCircle className="size-3.5" aria-hidden="true" />
-                  <span>重试续写</span>
-                </OaButton>
-                {onDismissAborted ? (
-                  <OaButton
-                    variant="ghost"
-                    size="sm"
-                    onClick={onDismissAborted}
-                  >
-                    <X className="size-3.5" aria-hidden="true" />
-                    <span>收起草稿</span>
-                  </OaButton>
-                ) : null}
-              </div>
-            ) : null}
-          </>
-        )}
+        <TurnProseSection
+          node={node}
+          isUser={isUser}
+          isEditing={isEditing}
+          editDraft={editDraft}
+          savingEdit={savingEdit}
+          isDiagnosticEmpty={isDiagnosticEmpty}
+          isStreamingSession={isStreamingSession}
+          expandedContent={expandedContent}
+          sources={sources}
+          continuingDelta={continuingDelta}
+          continuingAborted={continuingAborted}
+          onEditDraftChange={setEditDraft}
+          onCancelEdit={() => {
+            setEditDraft(node.content);
+            setIsEditing(false);
+          }}
+          onCommitEdit={commitInlineEdit}
+          onOpenContextParams={onOpenContextParams}
+          onSwipe={onSwipe}
+          onContinue={onContinue}
+          onDismissAborted={onDismissAborted}
+        />
 
-        {isDiagnosticEmpty && !isEditing && sources ? <ReplyFooter sources={sources} /> : null}
+        <TurnResultsSection
+          isDiagnosticEmpty={isDiagnosticEmpty}
+          isEditing={isEditing}
+          sources={sources}
+        />
 
         {/* Inline Parallax Margin Notes (1 direct, >=2 collapsed after top salience) */}
         {primaryNote && !isEditing ? (
-          <div
-            data-testid={`margin-notes-${node.id}`}
-            className="mt-3.5 space-y-2.5"
-          >
-            <MarginNoteCard memory={primaryNote} />
-            {hiddenNotes.length > 0 ? (
-              <div>
-                <button
-                  type="button"
-                  data-testid={`expand-margin-notes-${node.id}`}
-                  aria-expanded={extraNotesOpen}
-                  onClick={() => setExtraNotesOpen((prev) => !prev)}
-                  className="inline-flex items-center gap-1 text-oa-meta text-[var(--oa-ink-3)] transition-colors duration-[140ms] hover:text-[var(--oa-gold)]"
-                >
-                  <span>
-                    {extraNotesOpen
-                      ? "收起其余视差记忆 ▾"
-                      : `+ 另有 ${String(hiddenNotes.length)} 条视差记忆 ▸`}
-                  </span>
-                </button>
-                {extraNotesOpen ? (
-                  <div className="mt-2.5 space-y-2.5">
-                    {hiddenNotes.map((mem) => (
-                      <MarginNoteCard key={mem.id} memory={mem} />
-                    ))}
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
-          </div>
+          <TurnMarginNotes
+            nodeId={node.id}
+            primaryNote={primaryNote}
+            hiddenNotes={hiddenNotes}
+          />
         ) : null}
 
         {/* Two-tier action bar */}

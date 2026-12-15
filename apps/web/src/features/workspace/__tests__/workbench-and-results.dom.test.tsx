@@ -763,7 +763,11 @@ class P46WorkbenchBackend {
             const text =
               item.content.kind === "unavailable"
                 ? ""
-                : (item.content.text ?? "");
+                : item.content.kind === "workspace_diff"
+                  ? (item.content.diffText ?? "")
+                  : item.content.kind === "program_run"
+                    ? (item.content.outputText ?? "")
+                    : (item.content.text ?? "");
             return (
               item.toolDisplayName.toLowerCase().includes(needle) ||
               text.toLowerCase().includes(needle)

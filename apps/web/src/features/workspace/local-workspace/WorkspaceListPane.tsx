@@ -238,7 +238,9 @@ export function WorkspaceListPane({
                       {!ws.exists
                         ? "目录不可访问"
                         : ws.enabled
-                          ? "已启用 · 只读"
+                          ? ws.allowWrite
+                            ? "已启用 · 可写入"
+                            : "已启用 · 只读"
                           : "已停用"}
                     </span>
                   </div>

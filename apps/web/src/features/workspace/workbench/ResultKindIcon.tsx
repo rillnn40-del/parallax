@@ -1,5 +1,5 @@
 import type { ToolResultSummary } from "@parallax/shared";
-import { Braces, Dices, FileCode2, FileText, FileWarning } from "lucide-react";
+import { Braces, Dices, FileCode2, FileDiff, FileText, FileWarning, Terminal } from "lucide-react";
 
 export interface ResultKindIconProps {
   readonly kind?: ToolResultSummary["kind"];
@@ -17,6 +17,10 @@ export function ResultKindIcon({
       return <Braces className={className} aria-hidden="true" />;
     case "workspace_file":
       return <FileCode2 className={className} aria-hidden="true" />;
+    case "workspace_diff":
+      return <FileDiff className={className} aria-hidden="true" />;
+    case "program_run":
+      return <Terminal className={className} aria-hidden="true" />;
     case "unavailable":
       return <FileWarning className={className} aria-hidden="true" />;
     default:

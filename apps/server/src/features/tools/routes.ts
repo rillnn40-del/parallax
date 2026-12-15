@@ -9,7 +9,9 @@ import { catalog } from "./catalog.ts";
 import { getToolPolicy, testDateTime, updateToolPolicy } from "./policy.ts";
 import * as v from "valibot";
 import { AppError } from "../../lib/errors.ts";
-import { type ExecutionService, listToolExecutions } from "./executions.ts";
+import { type ExecutionService, getToolExecutionById, listToolExecutions } from "./executions.ts";
+import { getAuthorizedWorkspaceForSession } from "../workspace/store.ts";
+import { recheckWorkspaceDiffConflict } from "../workspace/writes.ts";
 
 export function createToolRoutes(db: SqliteDb, executions: ExecutionService, mcp: Pick<McpConnections, "definitions">) {
   const external = () => mcp.definitions();
@@ -49,6 +51,34 @@ export function createToolRoutes(db: SqliteDb, executions: ExecutionService, mcp
       const parsed = v.safeParse(ListToolExecutionsQuerySchema, query);
       if (!parsed.success) throw new AppError(400, "VALIDATION_FAILED", "Invalid execution query.");
       return c.json(listToolExecutions(db, c.req.param("id"), parsed.output), 200);
+    })
+    .get("/sessions/:id/tool-executions/:executionId/preview-status", async (c) => {
+      c.header("Cache-Control", "private, no-store");
+      const sessionId = c.req.param("id");
+      const executionId = c.req.param("executionId");
+      const exec = getToolExecutionById(db, sessionId, executionId);
+      if (!exec || !exec.preview || exec.preview.kind !== "workspace_diff") {
+        throw new AppError(404, "TOOL_EXECUTION_NOT_FOUND", "未找到对应的候选差异预览。");
+      }
+      const ws = getAuthorizedWorkspaceForSession(db, sessionId, exec.preview.workspaceId);
+      if (!ws) {
+        throw new AppError(404, "WORKSPACE_NOT_FOUND", "目标工作区已不可用或已撤销授权。");
+      }
+      const recheck = await recheckWorkspaceDiffConflict({
+        rootPath: ws.rootPath,
+        canonicalKey: ws.canonicalKey,
+        relativePath: exec.preview.relativePath,
+        operation: exec.preview.operation,
+        baseSha256: exec.preview.baseSha256,
+      });
+      return c.json({
+        executionId,
+        conflictDetected: recheck.conflictDetected,
+        fileExists: recheck.fileExists,
+        baseSha256: exec.preview.baseSha256,
+        currentSha256: recheck.currentSha256,
+        serverNowMs: Date.now(),
+      }, 200);
     })
     .post("/tool-approvals/:id/resolve", jsonValidator(ResolveToolApprovalInputSchema), (c) => {
       return c.json(executions.resolve(c.req.param("id"), c.req.valid("json")), 200);

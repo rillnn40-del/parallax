@@ -1,4 +1,5 @@
 import { Collapsible } from "@base-ui/react/collapsible";
+import type { ExecutionPreviewStatusResponse, WorkspaceDiffPreview } from "@parallax/shared";
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -14,6 +15,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { getToolExecutionPreviewStatus } from "../../../../lib/api.ts";
 import {
   type StreamExecutionRecord,
   type StreamExecutionStatus,
@@ -31,6 +33,15 @@ import {
 } from "../../tools/executionPresentation.ts";
 import { TOOL_EFFECT_LABELS } from "../../tools/toolPresentation.ts";
 import { useSessionToolExecutions } from "../../tools/useToolExecutions.ts";
+import { renderUnifiedDiffLines } from "../../workbench/reader/WorkspaceDiffView.tsx";
+
+const WORKSPACE_EDIT_OP_LABELS: Readonly<
+  Record<WorkspaceDiffPreview["operation"], string>
+> = {
+  create: "新建文件",
+  modify: "修改全文",
+  replace: "局部替换",
+};
 
 function renderStatusIcon(status: StreamExecutionStatus) {
   switch (status) {
@@ -79,6 +90,39 @@ function renderStatusIcon(status: StreamExecutionStatus) {
   }
 }
 
+function WorkspaceDiffPreviewBlock({
+  preview,
+  testId,
+}: {
+  readonly preview: WorkspaceDiffPreview;
+  readonly testId?: string;
+}) {
+  return (
+    <div
+      data-testid={testId}
+      className="mt-2 overflow-hidden rounded-[var(--oa-r-in)] border border-[var(--oa-line-soft)] bg-[var(--oa-canvas)]"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--oa-rule)] bg-[var(--oa-field)] px-2.5 py-1.5 text-oa-micro">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <OaBadge tone="neutral" className="px-1.5 py-0 text-oa-micro font-normal">
+            {WORKSPACE_EDIT_OP_LABELS[preview.operation]}
+          </OaBadge>
+          <span className="truncate font-mono text-[var(--oa-ink-1)]">
+            {preview.workspaceAlias} / {preview.relativePath}
+          </span>
+        </div>
+        <span className="oa-tnum shrink-0 font-mono text-[var(--oa-ink-3)]">
+          +{String(preview.addedLines)} / -{String(preview.removedLines)} 行
+          {preview.truncated ? "（已截断）" : ""}
+        </span>
+      </div>
+      <div className="max-h-56 overflow-x-auto overflow-y-auto py-1 font-mono text-oa-micro leading-relaxed">
+        {renderUnifiedDiffLines(preview.diffText)}
+      </div>
+    </div>
+  );
+}
+
 export interface InlineApprovalCardProps {
   readonly record: StreamExecutionRecord;
   readonly serverOffsetMs: number;
@@ -111,7 +155,16 @@ export function InlineApprovalCard({
 }: InlineApprovalCardProps) {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [rechecking, setRechecking] = useState(false);
+  const [previewStatus, setPreviewStatus] =
+    useState<ExecutionPreviewStatusResponse | null>(null);
+  const [recheckError, setRecheckError] = useState<string | null>(null);
   const isPendingApproval = record.status === "pending_approval";
+
+  useEffect(() => {
+    setPreviewStatus(null);
+    setRecheckError(null);
+  }, [record.executionId, record.version]);
 
   useEffect(() => {
     if (!isPendingApproval || record.expiresAtMs === null) {
@@ -152,6 +205,31 @@ export function InlineApprovalCard({
   const isSuppressedMcpResult =
     record.status === "succeeded" && isSuppressedMcpResultReason(record.reason);
   const isMcpExecution = isMcpExecutionToolId(record.toolId);
+  const workspaceDiffPreview =
+    record.preview?.kind === "workspace_diff" ? record.preview : null;
+  const programLaunchPreview =
+    record.preview?.kind === "program_launch" ? record.preview : null;
+
+  async function handleRecheckPreview() {
+    if (rechecking) return;
+    setRechecking(true);
+    setRecheckError(null);
+    try {
+      const status = await getToolExecutionPreviewStatus(
+        record.sessionId,
+        record.executionId,
+      );
+      setPreviewStatus(status);
+    } catch (err) {
+      setRecheckError(
+        err instanceof Error && err.message.trim().length > 0
+          ? err.message
+          : "重新核对文件版本失败，请稍后重试。",
+      );
+    } finally {
+      setRechecking(false);
+    }
+  }
 
   return (
     <Collapsible.Root
@@ -241,6 +319,72 @@ export function InlineApprovalCard({
           </p>
           {translatedReason ? (
             <p className="text-[var(--oa-ink-3)]">{translatedReason}</p>
+          ) : null}
+
+          {record.reason === "branch_confirmation" && (workspaceDiffPreview || programLaunchPreview) ? (
+            <div
+              role="status"
+              data-testid="approval-branch-disk-notice"
+              className="mt-1.5 flex items-start gap-1.5 rounded-[var(--oa-r-in)] border border-[var(--oa-warn-line)] bg-[var(--oa-warn-soft)] px-2.5 py-1.5 text-[var(--oa-warn)]"
+            >
+              <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+              <span>
+                当前位于历史分支：本机磁盘文件不会随对话分支切换自动回退，请确认下方候选差异后再批准写入。
+              </span>
+            </div>
+          ) : null}
+
+          {programLaunchPreview ? (
+            <div
+              data-testid="approval-program-preview"
+              className="mt-2 space-y-1 rounded-[var(--oa-r-in)] border border-[var(--oa-line-soft)] bg-[var(--oa-canvas)] px-3 py-2 text-oa-micro"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-medium text-[var(--oa-ink-1)]">
+                  指定程序：{programLaunchPreview.programName}
+                </span>
+                <OaBadge tone="neutral" className="px-1.5 py-0 text-oa-micro font-normal">
+                  {programLaunchPreview.mode === "launch" ? "分离启动（发出请求不代表完成）" : "托管运行（等待退出）"}
+                </OaBadge>
+              </div>
+              <p className="oa-tnum text-[var(--oa-ink-3)]">
+                固定静态参数 {String(programLaunchPreview.argsCount)} 项 · 超时上限 {String(Math.round(programLaunchPreview.timeoutMs / 1000))} 秒（不含任何模型自定义参数）
+              </p>
+            </div>
+          ) : null}
+
+          {workspaceDiffPreview ? (
+            <>
+              <WorkspaceDiffPreviewBlock
+                preview={workspaceDiffPreview}
+                testId="approval-diff-preview"
+              />
+              {previewStatus?.conflictDetected ? (
+                <div
+                  role="alert"
+                  data-testid="approval-diff-conflict-banner"
+                  className="mt-1.5 flex items-start gap-1.5 rounded-[var(--oa-r-in)] border border-[var(--oa-danger)]/40 bg-[var(--oa-danger-soft)] px-2.5 py-1.5 text-[var(--oa-danger)]"
+                >
+                  <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                  <span>
+                    目标文件自预览生成后已在磁盘上发生变化，当前候选差异已过期；继续批准将被服务端拒绝，请拒绝本次并让模型重新核对后生成新差异。
+                  </span>
+                </div>
+              ) : previewStatus && !previewStatus.conflictDetected ? (
+                <p
+                  role="status"
+                  data-testid="approval-diff-fresh-status"
+                  className="mt-1 text-[var(--oa-ok)]"
+                >
+                  已重新核对：磁盘文件版本与预览一致，可确认差异后批准。
+                </p>
+              ) : null}
+              {recheckError ? (
+                <p role="alert" className="mt-1 text-[var(--oa-warn)]">
+                  {recheckError}
+                </p>
+              ) : null}
+            </>
           ) : null}
         </div>
       ) : (
@@ -343,6 +487,12 @@ export function InlineApprovalCard({
             </div>
           ) : null}
         </dl>
+        {!isPendingApproval && workspaceDiffPreview ? (
+          <WorkspaceDiffPreviewBlock
+            preview={workspaceDiffPreview}
+            testId={`execution-diff-details-${record.executionId}`}
+          />
+        ) : null}
         {isMcpExecution ? (
           <p className="mt-2 text-[var(--oa-ink-3)]">
             仅展示服务端脱敏摘要，不保存或回显外部工具原始参数正文与原始返回体。
@@ -352,6 +502,23 @@ export function InlineApprovalCard({
 
       {canDecide ? (
         <div className="mt-2.5 flex flex-wrap items-center justify-end gap-2">
+          {workspaceDiffPreview ? (
+            <OaButton
+              variant="secondary"
+              size="sm"
+              disabled={busy || rechecking}
+              data-testid="approval-recheck-conflict-btn"
+              onClick={() => {
+                void handleRecheckPreview();
+              }}
+            >
+              <RefreshCw
+                className={`size-3 ${rechecking ? "animate-spin" : ""}`}
+                aria-hidden="true"
+              />
+              <span>{rechecking ? "核对中…" : "重新核对差异"}</span>
+            </OaButton>
+          ) : null}
           <OaButton
             variant="ghost"
             size="sm"

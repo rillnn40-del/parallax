@@ -659,7 +659,7 @@ export function WorkbenchRecordsTab({
 
                     {result &&
                     result.kind !== "unavailable" &&
-                    result.kind !== "workspace_file" ? (
+                    result.kind !== "workspace_file" && result.kind !== "workspace_diff" && result.kind !== "program_run" ? (
                       result.saved ? (
                         <button
                           type="button"
@@ -710,7 +710,7 @@ export function WorkbenchRecordsTab({
 
                     {result &&
                     result.kind !== "unavailable" &&
-                    result.kind !== "workspace_file" ? (
+                    result.kind !== "workspace_file" && result.kind !== "workspace_diff" && result.kind !== "program_run" ? (
                       <button
                         type="button"
                         disabled={isMutatingResult}

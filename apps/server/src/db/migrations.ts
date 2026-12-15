@@ -10,6 +10,8 @@ import type { SqliteDb } from "./database.ts";
 import { runImmediateTransaction } from "./database.ts";
 import { branchReferencesMigration } from "./branch-references-migration.ts";
 import { skillsMigration } from "./skills-migration.ts";
+import { workspaceWritesMigration } from "./workspace-writes-migration.ts";
+import { programsMigration } from "./programs-migration.ts";
 
 const MAX_PRE_MIGRATION_BACKUPS = 3;
 const PRE_MIGRATION_BACKUP_RE = /\.pre-m\d+-(\d+)(?:-\d+)?\.bak$/;
@@ -1031,6 +1033,8 @@ export const MIGRATIONS: readonly Migration[] = [
   },
   branchReferencesMigration,
   skillsMigration,
+  workspaceWritesMigration,
+  programsMigration,
 ];
 
 export function runMigrations(

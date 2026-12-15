@@ -243,7 +243,11 @@ function inlineSource(
   const tooltipText =
     source.kind === "workspace_file" && source.fileRef
       ? `${source.fileRef.workspaceAlias} · ${source.fileRef.relativePath}（第 ${String(source.fileRef.startLine)}–${String(source.fileRef.endLine)} 行）`
-      : cleanToolName;
+      : source.kind === "workspace_diff" && source.diffRef
+        ? `${source.diffRef.workspaceAlias} · ${source.diffRef.relativePath}（+${String(source.diffRef.addedLines)} / -${String(source.diffRef.removedLines)} 行）`
+        : source.kind === "program_run" && source.runRef
+          ? `${source.runRef.programName}（${source.runRef.outcome === "launched" ? "已发出启动请求" : source.runRef.outcome === "timed_out" ? "运行超时" : `退出码 ${String(source.runRef.exitCode ?? "?")}`}）`
+          : cleanToolName;
   return (
     <ActionTooltip
       key={key}

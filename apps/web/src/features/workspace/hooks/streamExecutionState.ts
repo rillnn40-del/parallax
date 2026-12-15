@@ -29,6 +29,7 @@ export interface StreamExecutionRecord {
   readonly expiresAtMs: number | null;
   readonly summary: string | null;
   readonly reason: string | null;
+  readonly preview?: ToolExecution["preview"];
   readonly createdAtMs?: number;
   readonly updatedAtMs: number;
 }
@@ -50,6 +51,7 @@ export interface StreamExecutionPatch {
   readonly expiresAtMs?: number | null;
   readonly summary?: string | null;
   readonly reason?: string | null;
+  readonly preview?: ToolExecution["preview"];
   readonly createdAtMs?: number;
   readonly updatedAtMs?: number;
 }
@@ -74,6 +76,7 @@ export function toolExecutionToStreamPatch(
     expiresAtMs: execution.expiresAtMs,
     summary: execution.summary,
     reason: execution.reason,
+    ...(execution.preview !== undefined ? { preview: execution.preview } : {}),
     createdAtMs: execution.createdAtMs,
     updatedAtMs: execution.updatedAtMs,
   };
@@ -100,6 +103,7 @@ export function toolExecutionToStreamRecord(
     expiresAtMs: execution.expiresAtMs,
     summary: execution.summary,
     reason: execution.reason,
+    ...(execution.preview !== undefined ? { preview: execution.preview } : {}),
     createdAtMs: execution.createdAtMs,
     updatedAtMs: execution.updatedAtMs,
   };
@@ -290,6 +294,11 @@ export function mergeExecutionRecord(
       patch.summary !== undefined ? patch.summary : (existing?.summary ?? null),
     reason:
       patch.reason !== undefined ? patch.reason : (existing?.reason ?? null),
+    ...(patch.preview !== undefined
+      ? { preview: patch.preview }
+      : existing?.preview !== undefined
+        ? { preview: existing.preview }
+        : {}),
     ...(patch.createdAtMs !== undefined
       ? { createdAtMs: patch.createdAtMs }
       : existing?.createdAtMs !== undefined

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { MCP_LIMITS, ToolExecutionSchema, type McpToolDefinition, type ListToolExecutionsQuerySchema, type ResolveToolApprovalInput,
-  type SseFrame, type ToolEffect, type ToolExecution } from "@parallax/shared";
+import { MCP_LIMITS, PROGRAM_LIMITS, ToolExecutionSchema, type McpToolDefinition, type ListToolExecutionsQuerySchema, type ResolveToolApprovalInput,
+  type SseFrame, type ToolEffect, type ToolExecution, type ToolExecutionPreview, ToolExecutionPreviewSchema } from "@parallax/shared";
 import * as v from "valibot";
 import { runImmediateTransaction, type SqliteDb } from "../../db/database.ts";
 import { AppError } from "../../lib/errors.ts";
@@ -12,10 +12,29 @@ import { snapshotAction, type ActionGrant } from "./policy.ts";
 const projection = `execution_id executionId, session_id sessionId, turn_id turnId, call_id callId,
   tool_id toolId, tool_display_name toolDisplayName, effects_json effects, target_summary targetSummary,
   approval_mode approvalMode, decision_method decisionMethod, approval_id approvalId, expires_at_ms expiresAtMs,
-  status, version, reason, summary, created_at_ms createdAtMs, updated_at_ms updatedAtMs`;
-type Projected = Omit<ToolExecution, "effects"> & { effects: string };
+  status, version, reason, summary, preview_json previewJson, created_at_ms createdAtMs, updated_at_ms updatedAtMs`;
+type Projected = Omit<ToolExecution, "effects" | "preview"> & { effects: string; previewJson: string | null };
+function parsePreview(raw: string | null): ToolExecutionPreview | null {
+  if (!raw) return null;
+  try {
+    const parsed = v.safeParse(ToolExecutionPreviewSchema, JSON.parse(raw));
+    return parsed.success ? parsed.output : null;
+  } catch {
+    return null;
+  }
+}
 function dto(row: Projected) {
-  return v.parse(ToolExecutionSchema, { ...row, effects: JSON.parse(row.effects) });
+  const { previewJson, ...rest } = row;
+  const preview = parsePreview(previewJson);
+  return v.parse(ToolExecutionSchema, {
+    ...rest,
+    effects: JSON.parse(rest.effects),
+    ...(preview ? { preview } : {}),
+  });
+}
+export function getToolExecutionById(db: SqliteDb, sessionId: string, executionId: string): ToolExecution | null {
+  const row = db.prepare<[string, string], Projected>(`SELECT ${projection} FROM tool_executions WHERE session_id=? AND execution_id=?`).get(sessionId, executionId);
+  return row ? dto(row) : null;
 }
 export function listToolExecutions(db: SqliteDb, sessionId: string, opts: v.InferOutput<typeof ListToolExecutionsQuerySchema>) {
   if (!db.prepare("SELECT 1 FROM sessions WHERE id=?").get(sessionId)) {
@@ -34,7 +53,7 @@ export type ActionTurn = Pick<ActionPlan, "grant" | "turnId" | "canProceed"> & {
   executions: ExecutionService;
   destination: string;
 };
-export type ActionOutcome = { status: "succeeded" | "failed"; reason?: string; summary: string };
+export type ActionOutcome = { status: "succeeded" | "failed" | "unknown"; reason?: string; summary: string };
 export interface ActionPlan {
   grant: ActionGrant;
   turnId: string;
@@ -46,6 +65,7 @@ export interface ActionPlan {
   inspect: () => {
     effects: ToolEffect[]; permitted: boolean; trusted: boolean; args: unknown;
     target: string; revision: string; destination: string;
+    preview?: ToolExecutionPreview;
   };
   execute: (signal: AbortSignal) => string | Promise<string | ActionOutcome>;
 }
@@ -77,13 +97,14 @@ function insert(db: SqliteDb, plan: ActionPlan, check: Inspection): ToolExecutio
   const row = db.prepare<unknown[], Projected>(`INSERT INTO tool_executions
     (execution_id,session_id,turn_id,call_id,tool_id,tool_display_name,fingerprint,grant_version,
      action_digest,leaf_id,branch_revision,effects_json,target_summary,approval_mode,decision_method,
-     approval_id,expires_at_ms,status,version,reason,created_at_ms,updated_at_ms)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'requested',0,?,?,?)
+     approval_id,expires_at_ms,status,version,reason,preview_json,created_at_ms,updated_at_ms)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'requested',0,?,?,?,?)
     ON CONFLICT(session_id,turn_id,call_id) DO NOTHING RETURNING ${projection}`)
     .get(id, grant.sessionId, turnId, digest([turnId, plan.callId]), grant.toolId, grant.displayName,
       grant.fingerprint, grant.version, check.hash, grant.leaf, grant.revision, JSON.stringify(check.action.effects),
       check.action.target, grant.mode, approval ? "pending" : grant.mode, approval, expires,
-      check.reason ?? (grant.mode === "smart" ? check.localRead ? "local_read_only" : "trusted_read" : "within_grant"), now, now);
+      check.reason ?? (grant.mode === "smart" ? check.localRead ? "local_read_only" : "trusted_read" : "within_grant"),
+      check.action.preview ? JSON.stringify(check.action.preview) : null, now, now);
   return row ? dto(row) : null;
 }
 
@@ -108,6 +129,7 @@ export class ExecutionService {
 
   private readonly external?: (id: string) => readonly McpToolDefinition[];
   private readonly workspaceGrant?: (sessionId: string, toolId: string) => ActionGrant | null;
+  private readonly programGrant?: (sessionId: string, toolId: string) => ActionGrant | null;
 
   constructor(
     db: SqliteDb,
@@ -115,9 +137,11 @@ export class ExecutionService {
     draining: () => boolean,
     external?: (id: string) => readonly McpToolDefinition[],
     workspaceGrant?: (sessionId: string, toolId: string) => ActionGrant | null,
+    programGrant?: (sessionId: string, toolId: string) => ActionGrant | null,
   ) {
     this.external = external;
     this.workspaceGrant = workspaceGrant;
+    this.programGrant = programGrant;
     this.db = db;
     this.tracker = tracker;
     this.draining = draining;
@@ -133,6 +157,10 @@ export class ExecutionService {
     try {
       if (grant.toolId.startsWith("workspace.")) {
         const current = this.workspaceGrant?.(grant.sessionId, grant.toolId) ?? null;
+        return !!current && digest(current) === digest(grant);
+      }
+      if (grant.toolId.startsWith("program.")) {
+        const current = this.programGrant?.(grant.sessionId, grant.toolId) ?? null;
         return !!current && digest(current) === digest(grant);
       }
       const external = this.external;
@@ -237,7 +265,11 @@ export class ExecutionService {
   private async dispatch(plan: ActionPlan, claimed: ToolExecution) {
     const timeout = new AbortController();
     const signal = AbortSignal.any([plan.signal, this.stop.signal, timeout.signal]);
-    const executionTimeout = plan.grant.toolId.startsWith("mcp.") ? mcpTimeout : 5_000;
+    const executionTimeout = plan.grant.toolId.startsWith("mcp.")
+      ? mcpTimeout
+      : plan.grant.toolId.startsWith("program.")
+        ? PROGRAM_LIMITS.maxTimeoutMs + 5_000
+        : 5_000;
     const deadline = Math.min(Date.now() + executionTimeout, plan.deadlineAtMs);
     const timer = setTimeout(() => timeout.abort(), Math.max(0, deadline - Date.now()));
     let stop!: () => void;

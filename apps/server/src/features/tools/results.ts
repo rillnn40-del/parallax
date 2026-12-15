@@ -10,6 +10,16 @@ import {
   readWorkspaceCitationDetail,
   visibleWorkspaceCitationSummaries,
 } from "../workspace/citations.ts";
+import {
+  isWorkspaceChangeExecution,
+  readWorkspaceChangeDetail,
+  visibleWorkspaceChangeSummaries,
+} from "../workspace/change-records.ts";
+import {
+  isProgramRunExecution,
+  readProgramRunDetail,
+  visibleProgramRunSummaries,
+} from "../programs/run-records.ts";
 import { preparePublication, requireResult, visibleResults, type TurnResult } from "./result-visibility.ts";
 
 export type { TurnResult } from "./result-visibility.ts";
@@ -82,6 +92,20 @@ export function listResults(db: SqliteDb, sessionId: string, query: v.InferOutpu
         candidates.push(summary);
         if (++files > query.limit) break;
       }
+      let diffs = 0;
+      for (const summary of visibleWorkspaceChangeSummaries(db, sessionId, { cursor: query.cursor })) {
+        const diff = summary.diffRef!;
+        if (!accepts(summary, diff.workspaceAlias + " " + diff.relativePath)) continue;
+        candidates.push(summary);
+        if (++diffs > query.limit) break;
+      }
+      let runs = 0;
+      for (const summary of visibleProgramRunSummaries(db, sessionId, { cursor: query.cursor })) {
+        const run = summary.runRef!;
+        if (!accepts(summary, run.programName)) continue;
+        candidates.push(summary);
+        if (++runs > query.limit) break;
+      }
     }
     candidates.sort(newestFirst);
     const items = candidates.slice(0, query.limit);
@@ -97,7 +121,11 @@ function newestFirst(a: ToolResultSummary, b: ToolResultSummary) {
 export function resultOverview(db: SqliteDb, sessionId: string): ToolResultOverview {
   return db.transaction(() => {
     const details = visibleResults(db, sessionId);
-    const fileRefs = visibleWorkspaceCitationSummaries(db, sessionId);
+    const workspaceRefs = [
+      ...visibleWorkspaceCitationSummaries(db, sessionId),
+      ...visibleWorkspaceChangeSummaries(db, sessionId),
+      ...visibleProgramRunSummaries(db, sessionId),
+    ].sort(newestFirst);
     const references: ToolResultSummary[] = [];
     let pinnedCount = 0;
     for (const { content, ...summary } of details) {
@@ -107,7 +135,7 @@ export function resultOverview(db: SqliteDb, sessionId: string): ToolResultOverv
     }
     const mcpIds = new Set(references.map(item => item.executionId));
     let fileCount = 0;
-    for (const ref of fileRefs) {
+    for (const ref of workspaceRefs) {
       if (mcpIds.has(ref.executionId)) continue;
       if (++fileCount <= MAX_OVERVIEW_FILE_CITATIONS) references.push(ref);
     }
@@ -130,11 +158,16 @@ export async function getResult(
   if (mcpDetail) return mcpDetail;
   const fileDetail = await readWorkspaceCitationDetail(db, sessionId, executionId, containsSecret);
   if (fileDetail) return fileDetail;
+  const diffDetail = await readWorkspaceChangeDetail(db, sessionId, executionId, containsSecret);
+  if (diffDetail) return diffDetail;
+  if (isProgramRunExecution(db, sessionId, executionId)) {
+    return readProgramRunDetail(db, sessionId, executionId);
+  }
   throw new AppError(404, "TOOL_RESULT_NOT_FOUND", "No visible tool result.");
 }
 
 export function changeResult(db: SqliteDb, sessionId: string, executionId: string, action: "pin" | "unpin" | "delete") {
-  if (isWorkspaceCitationExecution(db, sessionId, executionId)) {
+  if (isWorkspaceCitationExecution(db, sessionId, executionId) || isWorkspaceChangeExecution(db, sessionId, executionId) || isProgramRunExecution(db, sessionId, executionId)) {
     throw new AppError(
       409,
       "TOOL_RESULT_UNAVAILABLE",

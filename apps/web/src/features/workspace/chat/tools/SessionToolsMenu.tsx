@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { SessionWorkspacesSection } from "../../local-workspace/SessionWorkspacesSection.tsx";
+import { SessionProgramsSection } from "../../programs/SessionProgramsSection.tsx";
 import { useSessionWorkspaces } from "../../local-workspace/useWorkspaces.ts";
 import {
   useMcpConnectionActions,
@@ -64,6 +65,7 @@ export interface SessionToolsMenuProps {
   readonly isStreaming: boolean;
   readonly onOpenTools: () => void;
   readonly onOpenWorkspaces?: () => void;
+  readonly onOpenPrograms?: () => void;
 }
 
 /**
@@ -78,6 +80,7 @@ export function SessionToolsMenu({
   isStreaming,
   onOpenTools,
   onOpenWorkspaces,
+  onOpenPrograms,
 }: SessionToolsMenuProps) {
   const toast = useAppToast();
   const isGeneral = assistantProfile === "general";
@@ -819,6 +822,16 @@ export function SessionToolsMenu({
               onOpenWorkspaces={() => {
                 setOpen(false);
                 (onOpenWorkspaces ?? onOpenTools)();
+              }}
+            />
+
+            <SessionProgramsSection
+              sessionId={sessionId}
+              enabled={shouldLoad}
+              isStreaming={isStreaming}
+              onOpenPrograms={() => {
+                setOpen(false);
+                (onOpenPrograms ?? onOpenTools)();
               }}
             />
           </Popover.Popup>

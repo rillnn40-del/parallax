@@ -5,7 +5,15 @@ import type {
   CharacterDto,
   CreateMcpServerInput,
   CreatePromptPresetInput,
+  CreateProgramInput,
   CreateWorkspaceInput,
+  ProgramDto,
+  ProgramListResponse,
+  SessionProgramsResponse,
+  TrustProgramInput,
+  UpdateProgramInput,
+  UpdateSessionProgramsInput,
+  ExecutionPreviewStatusResponse,
   LoopForkSessionInput,
   LorebookDto,
   McpConnection,
@@ -431,6 +439,15 @@ export async function fetchSessionToolExecutions(
   }`;
   const res = await fetch(url, { credentials: "same-origin" });
   return readApiJson<ToolExecutionListResponse>(res);
+}
+
+export async function getToolExecutionPreviewStatus(
+  sessionId: string,
+  executionId: string,
+): Promise<ExecutionPreviewStatusResponse> {
+  const url = `/api/sessions/${encodeURIComponent(sessionId)}/tool-executions/${encodeURIComponent(executionId)}/preview-status`;
+  const res = await fetch(url, { credentials: "same-origin" });
+  return readApiJson<ExecutionPreviewStatusResponse>(res);
 }
 
 export async function resolveToolApproval(
@@ -880,4 +897,92 @@ export function formatCalibratedRelativeTime(
     return "昨天";
   }
   return `${String(days)} 天前`;
+}
+
+export async function fetchPrograms(): Promise<ProgramListResponse> {
+  const res = await fetch("/api/programs", { credentials: "same-origin" });
+  return readApiJson<ProgramListResponse>(res);
+}
+
+export async function createProgram(input: CreateProgramInput): Promise<ProgramDto> {
+  const res = await fetch("/api/programs", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  return readApiJson<ProgramDto>(res);
+}
+
+export async function updateProgram(
+  id: string,
+  input: UpdateProgramInput,
+): Promise<ProgramDto> {
+  const res = await fetch(`/api/programs/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  return readApiJson<ProgramDto>(res);
+}
+
+export async function trustProgram(
+  id: string,
+  input: TrustProgramInput,
+): Promise<ProgramDto> {
+  const res = await fetch(`/api/programs/${encodeURIComponent(id)}/trust`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  return readApiJson<ProgramDto>(res);
+}
+
+export async function revokeProgramTrust(
+  id: string,
+  input: TrustProgramInput,
+): Promise<ProgramDto> {
+  const res = await fetch(`/api/programs/${encodeURIComponent(id)}/revoke-trust`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  return readApiJson<ProgramDto>(res);
+}
+
+export async function deleteProgram(id: string): Promise<{ deleted: true }> {
+  const res = await fetch(`/api/programs/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    credentials: "same-origin",
+  });
+  return readApiJson<{ deleted: true }>(res);
+}
+
+export async function fetchSessionPrograms(
+  sessionId: string,
+): Promise<SessionProgramsResponse> {
+  const res = await fetch(
+    `/api/sessions/${encodeURIComponent(sessionId)}/programs`,
+    { credentials: "same-origin" },
+  );
+  return readApiJson<SessionProgramsResponse>(res);
+}
+
+export async function updateSessionPrograms(
+  sessionId: string,
+  input: UpdateSessionProgramsInput,
+): Promise<SessionProgramsResponse> {
+  const res = await fetch(
+    `/api/sessions/${encodeURIComponent(sessionId)}/programs`,
+    {
+      method: "PATCH",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    },
+  );
+  return readApiJson<SessionProgramsResponse>(res);
 }

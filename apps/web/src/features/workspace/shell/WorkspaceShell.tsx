@@ -900,6 +900,14 @@ export function WorkspaceShell({
                     ),
                   );
                 }}
+                onOpenPrograms={() => {
+                  requestNavigate(
+                    buildWorkspaceSearch(
+                      { view: "tools", tab: "programs" },
+                      resolvedSessionId,
+                    ),
+                  );
+                }}
                 onOpenExecutions={(executionId) => {
                   requestNavigate(
                     buildWorkspaceSearch(

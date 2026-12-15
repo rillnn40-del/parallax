@@ -15,6 +15,8 @@ export const TOOL_RESULT_KIND_LABELS: Readonly<
   dice: "掷骰结果",
   unavailable: "仅摘要",
   workspace_file: "工作区文件",
+  workspace_diff: "文件变更差异",
+  program_run: "指定程序输出",
 };
 
 export const WORKSPACE_FILE_UNAVAILABLE_REASONS: Readonly<
@@ -72,12 +74,25 @@ export const TOOL_RESULT_UNAVAILABLE_REASONS: Readonly<
 export const TOOL_RESULT_RETENTION_NOTICE = `工具结果自动保存在本机，超出 ${String(ORDINARY_TOOL_RESULT_LIMIT)} 份普通容量时仅清理未收藏结果（收藏上限 ${String(PINNED_TOOL_RESULT_LIMIT)} 份）；工作区文件引用按需从本机只读核验，不复制正文入库。`;
 
 export function formatResultShortStatus(
-  item: Pick<ToolResultSummary, "saved" | "kind" | "fileRef">,
+  item: Pick<ToolResultSummary, "saved" | "kind" | "fileRef" | "diffRef" | "runRef">,
 ): string {
   if (item.kind === "workspace_file") {
     return item.fileRef
       ? `第 ${String(item.fileRef.startLine)}–${String(item.fileRef.endLine)} 行`
       : "本机文件";
+  }
+  if (item.kind === "workspace_diff") {
+    return item.diffRef
+      ? `+${String(item.diffRef.addedLines)} / -${String(item.diffRef.removedLines)} 行`
+      : "变更差异";
+  }
+  if (item.kind === "program_run") {
+    const run = item.runRef;
+    if (!run) return "程序运行";
+    if (run.outcome === "launched") return "已发出启动请求";
+    if (run.outcome === "timed_out") return "已超时终止";
+    if (run.outcome === "unknown") return "结果待核实";
+    return `退出码 ${String(run.exitCode ?? "?")}`;
   }
   if (item.kind === "unavailable") {
     return "仅摘要";
@@ -86,7 +101,7 @@ export function formatResultShortStatus(
 }
 
 export function formatResultDisplayTitle(
-  item: Pick<ToolResultSummary, "title" | "toolDisplayName" | "kind" | "fileRef">,
+  item: Pick<ToolResultSummary, "title" | "toolDisplayName" | "kind" | "fileRef" | "diffRef" | "runRef">,
 ): string {
   const semantic = item.title?.trim();
   if (semantic && semantic.length > 0) {
@@ -95,14 +110,26 @@ export function formatResultDisplayTitle(
   if (item.kind === "workspace_file" && item.fileRef) {
     return item.fileRef.relativePath.split("/").pop() || item.fileRef.relativePath;
   }
+  if (item.kind === "workspace_diff" && item.diffRef) {
+    return item.diffRef.relativePath.split("/").pop() || item.diffRef.relativePath;
+  }
+  if (item.kind === "program_run" && item.runRef) {
+    return item.runRef.programName;
+  }
   return formatCleanToolTitle(item.toolDisplayName);
 }
 
 export function formatResultAuthoritativeMeta(
-  item: Pick<ToolResultSummary, "title" | "toolDisplayName" | "kind" | "fileRef">,
+  item: Pick<ToolResultSummary, "title" | "toolDisplayName" | "kind" | "fileRef" | "diffRef" | "runRef">,
 ): string | null {
   if (item.kind === "workspace_file" && item.fileRef) {
     return `${item.fileRef.workspaceAlias} · ${item.fileRef.relativePath}`;
+  }
+  if (item.kind === "workspace_diff" && item.diffRef) {
+    return `${item.diffRef.workspaceAlias} · ${item.diffRef.relativePath}`;
+  }
+  if (item.kind === "program_run" && item.runRef) {
+    return `${item.runRef.programName} · ${item.runRef.mode === "launch" ? "分离启动" : "托管运行"}`;
   }
   const displayTitle = formatResultDisplayTitle(item);
   const cleanTool = formatCleanToolTitle(item.toolDisplayName);

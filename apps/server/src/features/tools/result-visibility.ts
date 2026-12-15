@@ -46,7 +46,7 @@ export function preparePublication(db: SqliteDb, result: TurnResult, sourceNodeI
   const access = publicationAccess(db, result.sessionId, toolId, fingerprint);
   if (!access || access !== result.access || recordedAccess(grantVersion) !== access) throw notFound();
   const content = v.parse(ToolResultContentSchema, result.content);
-  if (content.kind === "workspace_file") throw notFound();
+  if (content.kind === "workspace_file" || content.kind === "workspace_diff" || content.kind === "program_run") throw notFound();
   if (result.refNumber !== undefined && content.kind === "unavailable") throw notFound();
   const json = JSON.stringify(content);
   if (("text" in content && typeof content.text === "string" && Buffer.byteLength(content.text) > MCP_LIMITS.resultBytes) || Buffer.byteLength(json) > MCP_LIMITS.storageBytes) {

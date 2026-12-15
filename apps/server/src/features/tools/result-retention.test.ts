@@ -48,7 +48,7 @@ it.each([false, true])("migrates a populated 0021 idempotently without losing pi
     expect(() => db.exec("UPDATE tool_results SET ref_number=13")).toThrow();
     runMigrations(db);
     runMigrations(db);
-    expect(db.prepare("SELECT max(version) FROM schema_migrations").pluck().get()).toBe(27);
+    expect(db.prepare("SELECT max(version) FROM schema_migrations").pluck().get()).toBe(29);
     update.run(expanded);
     expect(() => update.run(JSON.stringify("x".repeat(131073)))).toThrow();
     update.run(body);
@@ -261,8 +261,8 @@ it("rejects publication when a second WAL writer revokes after validation begins
 
 it("counts 321 verified sources but bounds only the file overview, never history or early bindings", async () => {
   const h = await seed();
-  h.db.exec("INSERT INTO workspaces VALUES('ws','Novel','root','key',1,1,1,1,1)");
-  h.db.exec("INSERT INTO workspaces VALUES('ws_revoked','Temp','root2','key2',1,1,1,1,1)");
+  h.db.exec("INSERT INTO workspaces (id,alias,root_path,canonical_key,enabled,version,security_version,created_at_ms,updated_at_ms,allow_write) VALUES('ws','Novel','root','key',1,1,1,1,1,0)");
+  h.db.exec("INSERT INTO workspaces (id,alias,root_path,canonical_key,enabled,version,security_version,created_at_ms,updated_at_ms,allow_write) VALUES('ws_revoked','Temp','root2','key2',1,1,1,1,1,0)");
   const upload = (i: number, options?: { workspaceId?: string; refNumber?: number; replyText?: string }) => {
     const replyText = options?.replyText ?? "OK";
     const { result, source, user } = h.stage("succeeded", replyText);

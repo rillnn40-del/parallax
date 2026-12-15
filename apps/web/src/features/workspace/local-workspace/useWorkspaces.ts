@@ -144,7 +144,7 @@ export function useSessionWorkspaces(
     [workspaces],
   );
   const hasLocalOverride = useMemo(
-    () => workspaces.some((ws) => ws.choice !== "inherit"),
+    () => workspaces.some((ws) => ws.choice !== "inherit" || ws.writeChoice !== "inherit"),
     [workspaces],
   );
 
@@ -373,6 +373,7 @@ export function useSessionWorkspaceMutations(sessionId: string | null) {
     async (args: {
       readonly workspaceId: string;
       readonly choice: SessionWorkspaceChoice;
+      readonly writeChoice?: SessionWorkspaceChoice;
       readonly expectedVersion: number;
     }): Promise<WorkspaceMutationOutcome<SessionWorkspacesResponse>> => {
       const targetSessionId = activeSessionIdRef.current;
@@ -404,7 +405,11 @@ export function useSessionWorkspaceMutations(sessionId: string | null) {
           id: targetSessionId,
           input: {
             expectedVersion: args.expectedVersion,
-            changes: [{ workspaceId: args.workspaceId, choice: args.choice }],
+            changes: [{
+              workspaceId: args.workspaceId,
+              choice: args.choice,
+              ...(args.writeChoice !== undefined ? { writeChoice: args.writeChoice } : {}),
+            }],
           },
         });
         queryClient.setQueryData(

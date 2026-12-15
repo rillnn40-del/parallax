@@ -1,5 +1,5 @@
 import type { AgentTool, AgentTurnContext } from "@earendil-works/pi-agent-core";
-import { MCP_LIMITS, SKILL_LIMITS, WORKSPACE_LIMITS } from "@parallax/shared";
+import { MCP_LIMITS, PROGRAM_LIMITS, SKILL_LIMITS, WORKSPACE_LIMITS } from "@parallax/shared";
 import { catalog } from "../tools/catalog.ts";
 import { createToolBudgetGuards, DEFAULT_MAX_TOOL_ROUNDS, DEFAULT_MAX_TOTAL_TOOL_CALLS, type ToolBudgetGuards } from "./tool-budget.ts";
 import { buildPersistedToolArtifacts, type CapturedToolExchange } from "./tool-history.ts";
@@ -49,6 +49,7 @@ export function createTurnTools(
   mcp: readonly AgentTool<any>[] = [], externalClosed: () => boolean = () => false,
   workspace: readonly AgentTool<any>[] = [],
   skillTool?: AgentTool<any>,
+  programTool?: AgentTool<any>,
 ) {
   let knowledgePolicyChanged = false;
   const knowledgeNames = new Set(runtime?.tools.map((tool) => tool.name));
@@ -57,12 +58,15 @@ export function createTurnTools(
     : null;
   const builtins = clock ? [...(runtime?.tools ?? []), clock] : runtime?.tools;
   const external = new Set(mcp.map(t => t.name));
+  const workspaceWriteNames = new Set(workspace.filter(t => t.name === "workspace_create_file" || t.name === "workspace_modify_file" || t.name === "workspace_replace_text").map(t => t.name));
+  const workspaceReadNames = new Set(workspace.filter(t => !workspaceWriteNames.has(t.name)).map(t => t.name));
   const workspaceNames = new Set(workspace.map(t => t.name));
   const extraTools = [
     ...(additional ?? []),
     ...mcp,
     ...workspace,
     ...(skillTool ? [skillTool] : []),
+    ...(programTool ? [programTool] : []),
   ];
   const declarations = composeTurnTools(builtins, extraTools.length ? extraTools : undefined);
   const declaredNames = new Set(declarations?.map((tool) => tool.name));
@@ -74,14 +78,21 @@ export function createTurnTools(
   let externalUsed = false;
   let externalCalls = 0;
   let workspaceUsed = false;
-  let workspaceCalls = 0;
+  let workspaceReadCalls = 0;
+  let workspaceWriteCalls = 0;
+  let programUsed = false;
+  let programCalls = 0;
   let skillCalls = 0;
   const externalFull = () => externalCalls >= MCP_LIMITS.calls || externalClosed();
-  const workspaceFull = () => workspaceCalls >= WORKSPACE_LIMITS.maxCalls;
+  const workspaceReadFull = () => workspaceReadCalls >= WORKSPACE_LIMITS.maxCalls;
+  const workspaceWriteFull = () => workspaceWriteCalls >= WORKSPACE_LIMITS.maxWriteCalls;
+  const programFull = () => programCalls >= PROGRAM_LIMITS.maxTurnCalls;
   const skillFull = () => skillCalls >= SKILL_LIMITS.maxTurnReadCalls;
   const actionSlots = Number(!!clock)
     + (external.size ? MCP_LIMITS.calls + 1 : 0)
-    + (workspaceNames.size ? WORKSPACE_LIMITS.maxCalls : 0)
+    + (workspaceReadNames.size ? WORKSPACE_LIMITS.maxCalls : 0)
+    + (workspaceWriteNames.size ? WORKSPACE_LIMITS.maxWriteCalls : 0)
+    + (programTool ? PROGRAM_LIMITS.maxTurnCalls : 0)
     + (skillTool ? SKILL_LIMITS.maxTurnReadCalls : 0);
   const maxRounds = (guards ? DEFAULT_MAX_TOOL_ROUNDS : 0) + actionSlots;
   const maxCalls = DEFAULT_MAX_TOTAL_TOOL_CALLS + actionSlots;
@@ -101,10 +112,22 @@ export function createTurnTools(
         externalUsed = true;
         return undefined;
       }
-      if (workspaceNames.has(ctx.toolCall.name)) {
-        if (workspaceFull()) return { block: true, reason: "本轮工作区只读调用已达上限，请依据已读取内容回复。" };
-        workspaceCalls++;
+      if (workspaceWriteNames.has(ctx.toolCall.name)) {
+        if (workspaceWriteFull()) return { block: true, reason: "本轮工作区文本修改次数已达上限，请总结当前结果回复。" };
+        workspaceWriteCalls++;
         workspaceUsed = true;
+        return undefined;
+      }
+      if (workspaceReadNames.has(ctx.toolCall.name)) {
+        if (workspaceReadFull()) return { block: true, reason: "本轮工作区只读调用已达上限，请依据已读取内容回复。" };
+        workspaceReadCalls++;
+        workspaceUsed = true;
+        return undefined;
+      }
+      if (programTool && ctx.toolCall.name === programTool.name) {
+        if (programFull()) return { block: true, reason: "本轮指定程序运行次数已达上限，请总结当前结果回复。" };
+        programCalls++;
+        programUsed = true;
         return undefined;
       }
       if (ctx.toolCall.name === clock?.name) {
@@ -118,7 +141,15 @@ export function createTurnTools(
   return {
     declarations,
     declaredNames,
-    actionAttempted: () => clockUsed || externalUsed || workspaceUsed,
+    isActionTool: (toolName: string) =>
+      toolName === clock?.name ||
+      external.has(toolName) ||
+      workspaceNames.has(toolName) ||
+      toolName === "datetime" ||
+      toolName.startsWith("mcp_") ||
+      toolName.startsWith("workspace_") ||
+      toolName.startsWith("program_"),
+    actionAttempted: () => clockUsed || externalUsed || workspaceUsed || programUsed,
     externalAttempted: () => externalUsed,
     policyChanged: () => knowledgePolicyChanged,
     beforeToolCall: actionSlots || guards ? beforeToolCall : undefined,
@@ -128,6 +159,7 @@ export function createTurnTools(
       if (clock && toolResults.some(result => result.toolName === clock.name)) clockUsed = true;
       if (toolResults.some(result => external.has(result.toolName))) externalUsed = true;
       if (toolResults.some(result => workspaceNames.has(result.toolName))) workspaceUsed = true;
+      if (programTool && toolResults.some(result => result.toolName === programTool.name)) programUsed = true;
       // Even an invented or malformed call consumes a round. Leave one prose-only step.
       if (++rounds > (actionSlots ? maxRounds : DEFAULT_MAX_TOOL_ROUNDS + 1)) return true;
       if (!guards) return false;
@@ -139,7 +171,9 @@ export function createTurnTools(
       const atLimit = actionSlots && (rounds >= maxRounds || calls >= maxCalls);
       const tools = context.tools?.filter(tool => !atLimit && !(clockUsed && clock?.name === tool.name)
         && !(externalFull() && external.has(tool.name))
-        && !(workspaceFull() && workspaceNames.has(tool.name))
+        && !(workspaceReadFull() && workspaceReadNames.has(tool.name))
+        && !(workspaceWriteFull() && workspaceWriteNames.has(tool.name))
+        && !(programTool && programFull() && tool.name === programTool.name)
         && !(skillTool && skillFull() && tool.name === skillTool.name)
         && !(stripKnowledge && knowledgeNames.has(tool.name)));
       if (tools?.length === context.tools?.length) return;

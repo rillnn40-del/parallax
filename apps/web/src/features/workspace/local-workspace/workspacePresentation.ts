@@ -8,7 +8,7 @@ import { ApiHttpError } from "../../../lib/api.ts";
 export const WORKSPACE_MAX_COUNT = WORKSPACE_LIMITS.maxWorkspaces;
 
 export const WORKSPACE_DATA_NOTICE =
-  "工作区始终保持只读。仅在对话新发送消息触发读取时，将受控文本片段发送给当前聊天模型；不会主动扫描全盘，不会读取隐藏文件、私钥、凭据或本机数据库，也不会把文件内容写入对话数据库或导出文件。";
+  "工作区默认保持只读，仅在显式开启「允许受控文本修改」并经过审批或会话授权后才可新建、修改或替换文本文件（不支持删除文件）。仅在对话新发送消息触发工具时处理受控文本片段，不会扫描全盘，也不会读取或写入隐藏文件、私钥、凭据或本机数据库。";
 
 export const WORKSPACE_BROWSER_PATH_NOTE =
   "由于浏览器无法直接获取本机目录的绝对路径，请输入完整目录路径并由本机服务端核验存在性与安全边界。";

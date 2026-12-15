@@ -53,6 +53,9 @@ export function WorkspaceEditFormBody({
   const [enabledInput, setEnabledInput] = useState(
     initialWorkspace?.enabled ?? true,
   );
+  const [allowWriteInput, setAllowWriteInput] = useState(
+    initialWorkspace?.allowWrite ?? false,
+  );
   const [disclosureConfirmed, setDisclosureConfirmed] = useState(!isCreate);
 
   const [validating, setValidating] = useState(false);
@@ -78,8 +81,11 @@ export function WorkspaceEditFormBody({
   const enabledChanged = isCreate
     ? !enabledInput
     : enabledInput !== (baseline?.enabled ?? true);
+  const allowWriteChanged = isCreate
+    ? allowWriteInput
+    : allowWriteInput !== (baseline?.allowWrite ?? false);
 
-  const isDirty = pathChanged || aliasChanged || enabledChanged;
+  const isDirty = pathChanged || aliasChanged || enabledChanged || allowWriteChanged;
 
   const applySnapshot = useCallback(
     (snapshot: WorkspaceDto | null, keepEdits: boolean) => {
@@ -90,6 +96,7 @@ export function WorkspaceEditFormBody({
         setPathInput(snapshot.rootPath);
         setAliasInput(snapshot.alias);
         setEnabledInput(snapshot.enabled);
+        setAllowWriteInput(snapshot.allowWrite);
       } else if (prev) {
         if (pathInput.trim() === prev.rootPath) {
           setPathInput(snapshot.rootPath);
@@ -100,11 +107,14 @@ export function WorkspaceEditFormBody({
         if (enabledInput === prev.enabled) {
           setEnabledInput(snapshot.enabled);
         }
+        if (allowWriteInput === prev.allowWrite) {
+          setAllowWriteInput(snapshot.allowWrite);
+        }
       }
       setConflictMessage(null);
       setFormError(null);
     },
-    [aliasInput, baseline, enabledInput, pathInput],
+    [aliasInput, allowWriteInput, baseline, enabledInput, pathInput],
   );
 
   const draftSync = useDraftRefresh(
@@ -173,6 +183,7 @@ export function WorkspaceEditFormBody({
           alias: trimmedAlias,
           path: trimmedPath,
           enabled: enabledInput,
+          allowWrite: allowWriteInput,
           confirmDataDisclosure: true,
         });
         if (!res.ok) {
@@ -191,6 +202,7 @@ export function WorkspaceEditFormBody({
         alias?: string;
         path?: string;
         enabled?: boolean;
+        allowWrite?: boolean;
       } = { expectedVersion: draftSync.expectedVersion };
       if (trimmedAlias !== baseline.alias) {
         patch.alias = trimmedAlias;
@@ -200,6 +212,9 @@ export function WorkspaceEditFormBody({
       }
       if (enabledInput !== baseline.enabled) {
         patch.enabled = enabledInput;
+      }
+      if (allowWriteInput !== baseline.allowWrite) {
+        patch.allowWrite = allowWriteInput;
       }
       const res = await mutations.update(baseline.id, patch);
       if (!res.ok) {
@@ -214,6 +229,7 @@ export function WorkspaceEditFormBody({
       setPathInput(res.data.rootPath);
       setAliasInput(res.data.alias);
       setEnabledInput(res.data.enabled);
+      setAllowWriteInput(res.data.allowWrite);
       setValidationResult(null);
       setConflictMessage(null);
       return true;
@@ -222,6 +238,7 @@ export function WorkspaceEditFormBody({
       setIsSaving(false);
     }
   }, [
+    allowWriteInput,
     baseline,
     canSave,
     draftSync.expectedVersion,
@@ -238,6 +255,7 @@ export function WorkspaceEditFormBody({
       setPathInput("");
       setAliasInput("");
       setEnabledInput(true);
+      setAllowWriteInput(false);
       setDisclosureConfirmed(false);
     } else {
       draftSync.discard();
@@ -360,7 +378,7 @@ export function WorkspaceEditFormBody({
             ) : null}
           </section>
 
-          {/* Section 2: Alias, global switch & data disclosure */}
+          {/* Section 2: Alias, global switches & data disclosure */}
           <section className="space-y-4 border-t border-[var(--oa-rule)] pt-5">
             <div className="space-y-1.5">
               <label
@@ -388,10 +406,10 @@ export function WorkspaceEditFormBody({
             <div className="flex items-center justify-between gap-4 rounded-[var(--oa-r-card)] bg-[var(--oa-field)] px-4 py-3">
               <div className="min-w-0 space-y-0.5">
                 <p className="text-oa-ctl font-medium text-[var(--oa-ink-1)]">
-                  全局启用只读授权
+                  全局启用工作区授权
                 </p>
                 <p className="text-oa-micro text-[var(--oa-ink-3)]">
-                  启用后新会话将默认继承此工作区，分叉会话仍默认关闭；停用后所有会话的读取权限和引用核验将立即失效。
+                  启用后新会话将默认继承此工作区，分叉会话仍默认关闭；停用后所有会话的读取与写入权限和引用核验将立即失效。
                 </p>
               </div>
               <OaSwitch
@@ -400,6 +418,24 @@ export function WorkspaceEditFormBody({
                 disabled={isSaving}
                 ariaLabel="切换工作区全局启用状态"
                 onCheckedChange={setEnabledInput}
+              />
+            </div>
+
+            <div className="flex items-center justify-between gap-4 rounded-[var(--oa-r-card)] bg-[var(--oa-field)] px-4 py-3">
+              <div className="min-w-0 space-y-0.5">
+                <p className="text-oa-ctl font-medium text-[var(--oa-ink-1)]">
+                  允许受控文本修改
+                </p>
+                <p className="text-oa-micro text-[var(--oa-ink-3)]">
+                  默认关闭（只读）。开启后模型可在审批通过时新建、修改或局部替换受控文本文件，不支持删除文件；每次写入均展示差异并在落盘前核验文件版本。
+                </p>
+              </div>
+              <OaSwitch
+                testId="workspace-allow-write-switch"
+                checked={allowWriteInput}
+                disabled={isSaving}
+                ariaLabel="切换工作区受控文本修改授权"
+                onCheckedChange={setAllowWriteInput}
               />
             </div>
 
@@ -422,7 +458,7 @@ export function WorkspaceEditFormBody({
                       className="size-4 shrink-0 text-[var(--oa-gold)]"
                       aria-hidden="true"
                     />
-                    <span>我已确认只读边界与数据去向说明</span>
+                    <span>我已确认安全边界与数据去向说明</span>
                   </span>
                   <span className="block text-oa-micro text-[var(--oa-ink-3)]">
                     {WORKSPACE_DATA_NOTICE}
@@ -462,7 +498,7 @@ export function WorkspaceEditFormBody({
         canSave={canSave}
         saveDisabledReason={
           isCreate && trimmedPath.length > 0 && trimmedAlias.length > 0 && !disclosureConfirmed
-            ? "请先勾选确认只读边界与数据去向说明"
+            ? "请先勾选确认安全边界与数据去向说明"
             : trimmedPath.length === 0
               ? "请填写本机目录路径"
               : trimmedAlias.length === 0

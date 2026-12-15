@@ -6,6 +6,8 @@ const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 90_000;
 const DEFAULT_MAX_TURN_DURATION_MS = 10 * 60_000;
 const DEFAULT_ABORT_FORCE_DETACH_MS = 5_000;
 
+export type TurnTimeoutKind = "connect" | "deadline" | "idle";
+
 export interface TurnTimeouts {
   readonly connectTimeoutMs?: number;
   readonly streamIdleTimeoutMs?: number;

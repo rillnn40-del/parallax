@@ -128,6 +128,7 @@ export interface ChatStageProps {
   readonly onOpenSkills?: () => void;
   readonly activeSessionSkills?: readonly SessionSkillDto[];
   readonly onOpenWorkspaces?: () => void;
+  readonly onOpenPrograms?: () => void;
   readonly onOpenExecutions?: (executionId?: string) => void;
   readonly workbenchOpen?: boolean;
   readonly workbenchHasNewIndicator?: boolean;
@@ -222,6 +223,7 @@ export function ChatStage({
   onOpenSkills,
   activeSessionSkills = EMPTY_SESSION_SKILLS,
   onOpenWorkspaces,
+  onOpenPrograms,
   onOpenExecutions,
   workbenchOpen = false,
   workbenchHasNewIndicator = false,
@@ -2056,6 +2058,7 @@ export function ChatStage({
               isStreaming={Boolean(isStreaming)}
               onOpenTools={onOpenTools}
               onOpenWorkspaces={onOpenWorkspaces}
+              onOpenPrograms={onOpenPrograms}
             />
           ) : undefined
         }

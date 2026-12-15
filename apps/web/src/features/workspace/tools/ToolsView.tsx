@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { queryKeys } from "../../../lib/queryKeys.ts";
 import type { StreamExecutionRecord } from "../hooks/streamExecutionState.ts";
 import { WorkspaceListPane } from "../local-workspace/WorkspaceListPane.tsx";
+import { ProgramsTabPane } from "../programs/ProgramsTabPane.tsx";
+import { usePrograms } from "../programs/usePrograms.ts";
 import { useWorkspaces } from "../local-workspace/useWorkspaces.ts";
 import { WORKSPACE_MAX_COUNT } from "../local-workspace/workspacePresentation.ts";
 import { McpServerListPane } from "../mcp/McpServerListPane.tsx";
@@ -59,6 +61,11 @@ const TOOLS_TAB_OPTIONS = [
     value: "workspaces" as const,
     label: "工作区",
     testId: "tools-tab-workspaces",
+  },
+  {
+    value: "programs" as const,
+    label: "指定程序",
+    testId: "tools-tab-programs",
   },
   { value: "servers" as const, label: "MCP 服务", testId: "tools-tab-servers" },
   {
@@ -150,6 +157,9 @@ export function ToolsView({
   });
   const workspacesQuery = useWorkspaces({
     enabled: activeTab === "workspaces",
+  });
+  const programsQuery = usePrograms({
+    enabled: activeTab === "programs",
   });
   const connActions = useMcpConnectionActions();
 
@@ -1070,6 +1080,25 @@ export function ToolsView({
                 onEditWorkspace={(workspaceId) => {
                   onEditWorkspace?.(workspaceId);
                 }}
+              />
+            </div>
+          ) : null}
+
+          {activeTab === "programs" ? (
+            <div className={hasTabSwitched ? "oa-stage-enter" : ""}>
+              <ProgramsTabPane
+                programs={programsQuery.programs}
+                isInitialLoading={!programsQuery.data && programsQuery.isPending}
+                isError={!programsQuery.data && programsQuery.isError}
+                errorMessage={
+                  programsQuery.error instanceof Error
+                    ? programsQuery.error.message
+                    : undefined
+                }
+                onRetry={() => {
+                  void programsQuery.refetch();
+                }}
+                onRegisterDirtyGuard={onRegisterDirtyGuard}
               />
             </div>
           ) : null}
