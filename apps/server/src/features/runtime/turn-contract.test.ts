@@ -85,9 +85,9 @@ it.each([false, true])("freezes four RP routes at provider, SSE and SQLite bound
     const post = sessionPost(app, session.id);
     const detail = () => getSessionDetail(db, session.id);
     // Full role/content fingerprints, not provider IDs, transport headers or user data.
-    // Recorded against 10a7e4e. Inspect changed messages before updating a hash.
+    // Recorded against 10a7e4e; updated turnHash/tools/wirePrefixHash for search_archive compound-query prompt wording.
     const turnHash = tools
-      ? "4e90d9b9b223377ab9c6bbebb19391fbe0360a3a9d120c51dbd6c8c4a08c6de9"
+      ? "43e58f145de519463003f303abf0e53c83c3b83243eba6c8241d5bbb01c48955"
       : "8000de1913e3413f42a43fb399770c5bb05f94bb32c09d83e56fdb8c4d9fac14";
     const hashes = {
       turns: turnHash,
@@ -109,7 +109,7 @@ it.each([false, true])("freezes four RP routes at provider, SSE and SQLite bound
       expect(fingerprint(wire.messages), route).toBe(hashes[route]);
       if (generates && tools) {
         expect(fingerprint(wire.tools)).toBe(
-          "d453173a93b74962c31894c2def26c1cc6d4794aea7690b8e7bbe5489f1f9635",
+          "2431e5699e620f512ad86cc15c5eed32a049c8c47c845053df6db8e867976775",
         );
       }
       const after = detail();
@@ -125,7 +125,7 @@ it.each([false, true])("freezes four RP routes at provider, SSE and SQLite bound
           thinking: generates ? "note" : "note\n\nnote",
           promptTokens: 40, completionTokens: 8, finishReason: "stop",
           wirePrefixHash: generates && tools
-            ? "165fd775c1dc54a06de26363d7c40f16282bc6e9e577fbe18d0cc35a1c2390df"
+            ? "5e8c3942735046ce6187b6523ba3309a654e708ad3a905cc713bca0a2af40c26"
             : "50680c6e6d317703f2efe90ee6559cd509d65fa4efeda42b91a61e87b7a43f16",
         },
       });

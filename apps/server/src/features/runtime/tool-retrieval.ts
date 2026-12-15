@@ -36,6 +36,7 @@ import { listLorebooks } from "../lorebooks/service.ts";
 import {
   RERANK_MAX_DOCUMENTS,
   formatLorebookRerankDocument,
+  formatRerankDegradedNotice,
   rerankCandidates,
 } from "../lorebooks/reranker.ts";
 import {
@@ -58,7 +59,11 @@ import { computeCalibrationFactor, estimateTokens } from "../prompts/token-budge
 import { getSessionStaticLoreLock } from "../sessions/service.ts";
 import { snapshotKnowledge } from "../tools/policy.ts";
 import { armAllows, READ_ID, SEARCH_ID } from "../tools/catalog.ts";
-import { ACTOR_READ_DESCRIPTION, SEARCH_ONLY_DESCRIPTION } from "../tools/knowledge-definitions.ts";
+import {
+  ACTOR_READ_DESCRIPTION,
+  SEARCH_ARCHIVE_SCHEMA,
+  SEARCH_ONLY_DESCRIPTION,
+} from "../tools/knowledge-definitions.ts";
 import {
   type ArchivistToolDetails,
   type ArchivistToolResultWithStructured,
@@ -76,6 +81,20 @@ export * from "./tool-budget.ts";
 export * from "./tool-history.ts";
 
 export const ACTIVE_TOOL_EMBED_TIMEOUT_MS = 4_000;
+const MIN_STRICT_MUST_INCLUDE_CANDIDATES = 10;
+const MUST_INCLUDE_RULE_SUFFIX =
+  "mustInclude 仅放人名、地名、专有术语或精确标签；外貌、性格、武器类型等描述词一律放进 query（反例：把「尾巴」放进 mustInclude 会误杀写了「龙尾」的条目）。";
+const ACTOR_SEARCH_PARAMETERS = {
+  ...SEARCH_ARCHIVE_SCHEMA,
+  properties: {
+    ...SEARCH_ARCHIVE_SCHEMA.properties,
+    mustInclude: {
+      ...SEARCH_ARCHIVE_SCHEMA.properties.mustInclude,
+      description:
+        "Optional list of up to 4 required exact literals ONLY for proper nouns (person/place names, specialized terms, exact tags). NEVER put appearance, personality, or generic descriptors (e.g., '尾巴' will falsely exclude entries written as '龙尾') — put those in query instead.",
+    },
+  },
+} as const;
 
 export interface ResolvedToolRetrievalConfig {
   readonly arm: ToolRetrievalArm;
@@ -158,11 +177,13 @@ export function buildStaticRetrievalInstruction(args: {
         "<lorebook_manifest>",
         manifestText,
         "</lorebook_manifest>",
-        "检索时请用空格分隔多个关键词（如 search_archive(query=\"关键词1 关键词2\")）；若需多条件精确交集，可附加 mustInclude=[\"条件1\", \"条件2\"]。获取候选后再对需要的条目调用 read_entry 读取正文（超长截断时可传 charOffset 续读）。",
+        "检索时请用空格分隔多个关键词（如 search_archive(query=\"关键词1 关键词2\")，保留原文里的完整词如“龙尾”“长发”，不要拆成单字）；" +
+          MUST_INCLUDE_RULE_SUFFIX +
+          "获取候选后再对需要的条目调用 read_entry 读取正文（超长截断时可传 charOffset 续读）。",
       );
     } else {
       lines.push(
-        `当前存在 ${String(totalDynamicEntries)} 条未直接展开的按需设定；涉及相关线索时先调用 search_archive(query="关键词1 关键词2")（多个关键词用空格分隔）获取候选，再对需要的条目调用 read_entry 读取全文。`,
+        `当前存在 ${String(totalDynamicEntries)} 条未直接展开的按需设定；涉及相关线索时先调用 search_archive(query="关键词1 关键词2")（用空格分隔多个关键词，保留原文里的完整词如“龙尾”“长发”，不要拆成单字；${MUST_INCLUDE_RULE_SUFFIX}）获取候选，再对需要的条目调用 read_entry 读取全文。`,
       );
     }
   }
@@ -326,7 +347,8 @@ export function createMainActorRetrievalTools(
 
   const wrappedSearch: AgentTool<any, ArchivistToolDetails> = {
     ...baseSearch,
-    description: ctx.config.usesReadTool ? baseSearch.description : `${SEARCH_ONLY_DESCRIPTION}.`,
+    description: `${ctx.config.usesReadTool ? baseSearch.description : `${SEARCH_ONLY_DESCRIPTION}.`} Only put proper nouns (person/place names, exact terms) in mustInclude; put appearance/personality words in query (e.g. mustInclude=['尾巴'] drops '龙尾').`,
+    parameters: ACTOR_SEARCH_PARAMETERS as unknown as AgentTool<any, ArchivistToolDetails>["parameters"],
     execute: async (toolCallId, params, signal, onUpdate) => {
       const prepared = (baseSearch.prepareArguments?.(params) ?? params) as {
         readonly query?: string;
@@ -425,7 +447,37 @@ export function createMainActorRetrievalTools(
         limit: candidateLimit,
       });
 
-      const preparedHits = retrieval.hits.flatMap((hit) => {
+      let effectiveHits = retrieval.hits;
+      let mustIncludeFallbackApplied = false;
+      if (
+        rerankSlot &&
+        prepared.mustInclude &&
+        prepared.mustInclude.length > 0 &&
+        retrieval.mustIncludeStatus === "matched" &&
+        retrieval.hits.length < MIN_STRICT_MUST_INCLUDE_CANDIDATES
+      ) {
+        const strictIds = new Set(retrieval.hits.map((hit) => hit.entry.id));
+        const supplemented = retrieveLorebooksBm25f({
+          books: ctx.books,
+          enrichedIndex: searchIndex,
+          ...(vectorMap !== undefined && queryVec !== null
+            ? { vectorMap, vectorMapModel: queryVec.model }
+            : {}),
+          queryText: query,
+          queryEmbedding: queryVec
+            ? { model: queryVec.model, vector: queryVec.vector }
+            : null,
+          excludeIds: new Set([...ctx.alreadyInjectedLoreIds, ...strictIds]),
+          mutedIds: ctx.mutedLoreIds,
+          limit: Math.max(0, candidateLimit - retrieval.hits.length),
+        });
+        if (supplemented.hits.length > 0) {
+          effectiveHits = [...retrieval.hits, ...supplemented.hits];
+          mustIncludeFallbackApplied = true;
+        }
+      }
+
+      const preparedHits = effectiveHits.flatMap((hit) => {
         const book = bookById.get(hit.lorebookId);
         if (!book) {
           return [];
@@ -450,6 +502,7 @@ export function createMainActorRetrievalTools(
 
       let finalHits = preparedHits.slice(0, limit);
       let rerankLowConfidence = false;
+      let rerankDegradedNotice: string | null = null;
       const isSingleVectorOnlyHit =
         preparedHits.length === 1 &&
         !preparedHits[0]!.hit.lexicalStrong &&
@@ -474,7 +527,8 @@ export function createMainActorRetrievalTools(
           topN: limit,
           slot: rerankSlot,
           verifySingleCandidate: isSingleVectorOnlyHit,
-          ...(retrieval.mustIncludeStatus === "matched"
+          stage1RankBonus: false,
+          ...(retrieval.mustIncludeStatus === "matched" && !mustIncludeFallbackApplied
             ? { relativeMinRatio: 0 }
             : {}),
           signal,
@@ -482,6 +536,9 @@ export function createMainActorRetrievalTools(
           lookupFn,
         });
         rerankLowConfidence = reranked.applied && reranked.lowConfidence === true;
+        rerankDegradedNotice = reranked.applied
+          ? null
+          : formatRerankDegradedNotice(reranked.degradedReason);
         finalHits = reranked.items
           .map((ordered) => preparedHits[ordered.index])
           .filter(
@@ -491,12 +548,20 @@ export function createMainActorRetrievalTools(
 
       const loreRefs: RetrievedTraceRef[] = [];
       const loreLines: string[] = [];
+      if (rerankDegradedNotice) {
+        loreLines.push(rerankDegradedNotice);
+      }
       if (
-        retrieval.mustIncludeStatus === "relaxed" &&
+        (retrieval.mustIncludeStatus === "relaxed" || mustIncludeFallbackApplied) &&
         retrieval.mustIncludeTerms.length > 0 &&
         finalHits.length > 0
       ) {
-        loreLines.push(formatMustIncludeRelaxedNotice(retrieval.mustIncludeTerms));
+        loreLines.push(
+          formatMustIncludeRelaxedNotice(
+            retrieval.mustIncludeTerms,
+            mustIncludeFallbackApplied,
+          ),
+        );
       }
       if (rerankLowConfidence && finalHits.length > 0) {
         loreLines.push(

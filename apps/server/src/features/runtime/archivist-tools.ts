@@ -36,6 +36,7 @@ import {
 import {
   RERANK_MAX_DOCUMENTS,
   formatLorebookRerankDocument,
+  formatRerankDegradedNotice,
   rerankCandidates,
 } from "../lorebooks/reranker.ts";
 import { type EmbeddingResult, type ResolvedSlotProvider, requestEmbedding } from "../memory/embeddings.ts";
@@ -363,20 +364,27 @@ function makeErrorResult(
   };
 }
 
-/** Formats a single user-visible line announcing soft fallback when `mustInclude` yields zero exact matches. */
+/** Formats a single user-visible line announcing soft fallback when `mustInclude` relaxes strictly matched candidates. */
 export function formatMustIncludeRelaxedNotice(
   terms: readonly string[],
+  partialBackfill = false,
 ): string {
   const quoted = terms.map((term) => `「${term}」`).join("");
-  return `[提示：未找到同时包含${quoted}的设定条目，以下为放宽条件后的最相近候选]`;
+  return partialBackfill
+    ? `[提示：严格匹配${quoted}的条目不足，mustInclude 已放宽，以下已按相关性补充相近候选]`
+    : `[提示：未找到同时包含${quoted}的设定条目，以下为放宽条件后的最相近候选]`;
 }
 
 /** Formats compact model-visible lines for a `search_archive` payload. */
 export function formatSearchArchiveText(
   payload: SearchArchiveStructuredContent,
   extraNote?: string,
+  headerNote?: string,
 ): string {
   const lines: string[] = [];
+  if (headerNote) {
+    lines.push(headerNote);
+  }
   if (
     payload.mustIncludeStatus === "relaxed" &&
     payload.mustIncludeTerms &&
@@ -672,6 +680,7 @@ export function createArchivistTools(
       }
 
       const lorebookHits: StructuredLoreEntryPayload[] = [];
+      let rerankDegradedNotice: string | null = null;
       let mustIncludeTerms: string[] | undefined;
       let mustIncludeStatus: MustIncludeStatus | undefined;
       if (wantLore && eligibleLoreIds.length > 0 && !signal?.aborted) {
@@ -761,11 +770,15 @@ export function createArchivistTools(
             topN: limit,
             slot: rerankSlot,
             verifySingleCandidate: isSingleVectorOnlyHit,
+            stage1RankBonus: false,
             ...(mustIncludeStatus === "matched" ? { relativeMinRatio: 0 } : {}),
             signal,
             fetchImpl,
             lookupFn,
           });
+          if (!reranked.applied) {
+            rerankDegradedNotice = formatRerankDegradedNotice(reranked.degradedReason);
+          }
           for (const ordered of reranked.items) {
             const matched = expandedHits[ordered.index];
             if (matched) {
@@ -897,7 +910,16 @@ export function createArchivistTools(
       ].slice(0, 16);
 
       return {
-        content: [{ type: "text", text: formatSearchArchiveText(structured) }],
+        content: [
+          {
+            type: "text",
+            text: formatSearchArchiveText(
+              structured,
+              undefined,
+              rerankDegradedNotice ?? undefined,
+            ),
+          },
+        ],
         details: {
           query,
           hitCount: lorebookHits.length + memoryHits.length + pastTurnHits.length,

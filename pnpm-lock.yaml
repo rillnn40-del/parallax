@@ -84,8 +84,8 @@ importers:
         specifier: ^1.6.0
         version: 1.6.0(typescript@7.0.2)
       zh-bm25f-hybrid:
-        specifier: ^0.1.0
-        version: 0.1.0
+        specifier: ^0.3.3
+        version: 0.3.3
     devDependencies:
       '@types/better-sqlite3':
         specifier: ^9.6.0
@@ -2281,8 +2281,8 @@ packages:
       utf-8-validate:
         optional: true
 
-  zh-bm25f-hybrid@0.1.0:
-    resolution: {integrity: sha512-6KhWwWzNMzWWs7DNxdiweXYD2iCs6V2K1QC38jktrH1RWoqoA7Z559Ln/SSnReJJCaiNx7HYVsFHdvHg4BwvaQ==}
+  zh-bm25f-hybrid@0.3.3:
+    resolution: {integrity: sha512-ngBDe+hKhLF8V199YQ4CRSUjTXFUFJhLLoc5IrbK7qGmzf41PTzDy2YUg9ROr51SKFzE7ft+faxCqdBKqFAsGQ==}
     engines: {node: '>=22.18.0'}
 
   zod@4.6.7:
@@ -4562,7 +4562,7 @@ snapshots:
 
   ws@8.23.1: {}
 
-  zh-bm25f-hybrid@0.1.0: {}
+  zh-bm25f-hybrid@0.3.3: {}
 
   zod@4.6.7: {}
 

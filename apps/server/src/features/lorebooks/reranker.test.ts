@@ -5,7 +5,7 @@ import {
   isProviderKindSupportedForSlot,
 } from "@parallax/shared";
 import * as v from "valibot";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { closeDatabase, openDatabase } from "../../db/database.ts";
 import { MIGRATIONS, runMigrations } from "../../db/migrations.ts";
 import type { ResolvedSlotProvider } from "../memory/embeddings.ts";
@@ -22,9 +22,11 @@ import type { ArchivistToolResultWithStructured } from "../runtime/archivist-too
 import { createMainActorRetrievalTools, resolveToolRetrievalConfig } from "../runtime/tool-retrieval.ts";
 import type { EnrichedLoreIndexFile } from "./enriched-index.ts";
 import {
+  DEFAULT_PARALLAX_RERANK_TIMEOUT_MS,
   RERANK_DOC_MAX_CHARS,
   RERANK_MAX_DOCUMENTS,
   formatLorebookRerankDocument,
+  formatRerankDegradedNotice,
   rerankCandidates,
 } from "./reranker.ts";
 
@@ -354,7 +356,7 @@ describe("reranker client contract & fail-open behavior", () => {
     expect((await rank([4, 4.1, -1])).items[0]?.id).toBe("second");
   });
 
-  it("supports deterministic faux reranking and preserves strict mustInclude boundary inside tool-retrieval", async () => {
+  it("supports deterministic faux reranking and backfills strict mustInclude pools under 10 entries before reranking", async () => {
     const docText = formatLorebookRerankDocument({
       title: "汐岚",
       aliases: ["执政官"],
@@ -518,8 +520,89 @@ describe("reranker client contract & fail-open behavior", () => {
         mustInclude: ["深澜族", "大剑"],
         limit: 5,
       })) as ArchivistToolResultWithStructured;
-      expect(sentCount).toBe(2);
-      expect(res.details.refs.map((r) => r.id)).toEqual(["e_strict_2", "e_strict_1"]);
+      expect(sentCount).toBe(3);
+      expect(res.details.refs.map((r) => r.id)).toEqual(["e_strict_2"]);
+      const relaxText = res.content[0]?.type === "text" ? res.content[0].text : "";
+      expect(relaxText).toContain("mustInclude 已放宽");
+    } finally {
+      closeDatabase(db);
+    }
+  });
+
+  it("rescues targets missed by an overly narrow mustInclude (e.g. '尾巴' vs '龙尾') via <10 Stage-1 backfill", async () => {
+    const db = openDatabase(":memory:");
+    try {
+      runMigrations(db);
+      const book = makeBook([
+        makeEntry("e_tail_strict", "林间哨兵", "普通男性护卫，生有一条短小的灰毛尾巴。"),
+        makeEntry("e_dragon_target", "望", "黑白长发男性，身高188cm，生有大且长的白色龙尾。"),
+      ]);
+      const enriched: EnrichedLoreIndexFile = {
+        schemaVersion: 1,
+        entries: {
+          e_tail_strict: {
+            entryId: "e_tail_strict",
+            lorebookId: "lbk_1",
+            contentHash: "ht1",
+            title: "林间哨兵",
+            aliases: ["林间哨兵"],
+            summary: "普通灰毛尾巴护卫。",
+            searchText: "林间哨兵 普通男性护卫 短小灰毛尾巴",
+            indexModel: "mock",
+            updatedAtMs: 1_000,
+          },
+          e_dragon_target: {
+            entryId: "e_dragon_target",
+            lorebookId: "lbk_1",
+            contentHash: "ht2",
+            title: "望",
+            aliases: ["望", "二哥"],
+            summary: "黑白长发男子，持无剑格中长剑。",
+            searchText: "望 黑白长发男性 188cm 白色龙尾",
+            indexModel: "mock",
+            updatedAtMs: 1_000,
+          },
+        },
+      };
+      const tools = createMainActorRetrievalTools({
+        config: resolveToolRetrievalConfig({
+          toolRetrievalArm: "rewritten_hybrid",
+          toolIncludeStKeywords: false,
+        }),
+        sessionId: "sess_tail_backfill",
+        books: [book],
+        enrichedIndex: enriched,
+        resolveRerankSlot: () => makeSlot(),
+        lookupFn: SAFE_LOOKUP,
+        fetchImpl: async (_url, init) => {
+          const body = JSON.parse(String(init?.body)) as { documents: string[] };
+          const results = body.documents.map((d, index) => ({
+            index,
+            relevance_score: d.includes("望") ? 0.99 : 0.25,
+          }));
+          return new Response(JSON.stringify({ results }), { status: 200 });
+        },
+        memoryDeps: { db, resolveEmbeddingProvider: () => null },
+        ancestryNodeIds: [],
+        outOfWindowTurns: [],
+        persistentOrOutOfWindowMemoryCount: 0,
+        alreadyInjectedLoreIds: new Set(),
+        mutedLoreIds: new Set(),
+        charName: "旁白",
+        userName: "旅人",
+        turnSeed: "seed_tail",
+        calibrationFactor: 1.0,
+      });
+      const searchTool = tools.find((t) => t.name === "search_archive")!;
+      const res = (await searchTool.execute("c_tail", {
+        query: "黑白长发 白色龙尾 男性",
+        scope: "lorebook",
+        mustInclude: ["尾巴"],
+        limit: 5,
+      })) as ArchivistToolResultWithStructured;
+      expect(res.details.refs.map((r) => r.id)).toEqual(["e_dragon_target"]);
+      const outText = res.content[0]?.type === "text" ? res.content[0].text : "";
+      expect(outText).toContain("mustInclude 已放宽");
     } finally {
       closeDatabase(db);
     }
@@ -658,5 +741,303 @@ describe("reranker client contract & fail-open behavior", () => {
     expect(loneNeg.applied).toBe(true);
     expect(loneNeg.abstained).toBe(true);
     expect(loneNeg.items).toHaveLength(0);
+  });
+
+  it("supports explicit fusion: 'joint' with stage1Score directly while keeping search_archive on raw reranker scores (stage1RankBonus: false)", async () => {
+    const directJoint = await rerankCandidates({
+      query: "星港核心",
+      candidates: [
+        { id: "s1_strong", text: "一阶段极强", stage1Score: 1.0 },
+        { id: "s1_weak", text: "一阶段较弱", stage1Score: 0.05 },
+      ],
+      topN: 5,
+      fusion: "joint",
+      slot: makeSlot(),
+      lookupFn: SAFE_LOOKUP,
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            results: [
+              { index: 0, relevance_score: 0.25 },
+              { index: 1, relevance_score: 0.92 },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+    });
+    expect(directJoint.applied).toBe(true);
+    expect(directJoint.abstained).toBe(false);
+    expect(directJoint.lowConfidence).toBe(true);
+    // In joint mode, priority(0) = 2*1.0 + 0.25 = 2.25 > priority(1) = 2*0.05 + 0.92 = 1.02,
+    // and both clear 0.28 * 2.25 = 0.63 (whereas raw mode keeps only the high-rerank winner).
+    expect(directJoint.items.map((i) => [i.id, i.score])).toEqual([
+      ["s1_strong", 0.25],
+      ["s1_weak", 0.92],
+    ]);
+
+    const db = openDatabase(":memory:");
+    try {
+      runMigrations(db);
+      const book = makeBook([
+        makeEntry("e_raw_1", "星穹密匙", "星穹密匙是一把用于开启星港密室的钥匙。"),
+        makeEntry("e_raw_2", "港口密室传闻", "港口里流传着秘密房间与地下通道的密室传闻。"),
+      ]);
+      const enriched: EnrichedLoreIndexFile = {
+        schemaVersion: 1,
+        entries: {
+          e_raw_1: {
+            entryId: "e_raw_1",
+            lorebookId: "lbk_1",
+            contentHash: "hj1",
+            title: "星穹密匙",
+            aliases: ["星穹密匙"],
+            summary: "开启星港密室的钥匙。",
+            searchText: "星穹密匙 开启星港密室的钥匙",
+            indexModel: "mock",
+            updatedAtMs: 1_000,
+          },
+          e_raw_2: {
+            entryId: "e_raw_2",
+            lorebookId: "lbk_1",
+            contentHash: "hj2",
+            title: "港口密室传闻",
+            aliases: ["港口密室传闻"],
+            summary: "港口的地下密室传闻。",
+            searchText: "港口密室传闻 港口的地下密室传闻",
+            indexModel: "mock",
+            updatedAtMs: 1_000,
+          },
+        },
+      };
+      const tools = createMainActorRetrievalTools({
+        config: resolveToolRetrievalConfig({
+          toolRetrievalArm: "rewritten_hybrid",
+          toolIncludeStKeywords: false,
+        }),
+        sessionId: "sess_raw",
+        books: [book],
+        enrichedIndex: enriched,
+        resolveRerankSlot: () => makeSlot(),
+        lookupFn: SAFE_LOOKUP,
+        fetchImpl: async (_url, init) => {
+          const body = JSON.parse(String(init?.body)) as { documents: string[] };
+          const results = body.documents.map((doc, index) => ({
+            index,
+            relevance_score: doc.includes("星穹密匙") ? 0.12 : 0.92,
+          }));
+          return new Response(JSON.stringify({ results }), { status: 200 });
+        },
+        memoryDeps: { db, resolveEmbeddingProvider: () => null },
+        ancestryNodeIds: [],
+        outOfWindowTurns: [],
+        persistentOrOutOfWindowMemoryCount: 0,
+        alreadyInjectedLoreIds: new Set(),
+        mutedLoreIds: new Set(),
+        charName: "旁白",
+        userName: "旅人",
+        turnSeed: "seed_raw",
+        calibrationFactor: 1.0,
+      });
+      const searchTool = tools.find((t) => t.name === "search_archive")!;
+      const res = (await searchTool.execute("c_raw", {
+        query: "星穹密匙 密室",
+        scope: "lorebook",
+        limit: 5,
+      })) as ArchivistToolResultWithStructured;
+      // Confirms search_archive runs raw reranker mode (stage1RankBonus: false): even though
+      // e_raw_1 leads Stage-1 with low r=0.12, it does not trigger winner-only abstention and
+      // e_raw_2 (r=0.92) ranks #1 cleanly.
+      expect(res.details.refs.map((r) => r.id)).toEqual(["e_raw_2"]);
+    } finally {
+      closeDatabase(db);
+    }
+  });
+
+  it("serializes concurrent rerank requests per endpoint and cancels aborted waiters before hitting upstream", async () => {
+    let activeCount = 0;
+    let maxObservedConcurrency = 0;
+    let startedCalls = 0;
+    const gate = new AbortController();
+
+    const makeFetch = (delayMs: number): typeof fetch => async () => {
+      startedCalls += 1;
+      activeCount += 1;
+      maxObservedConcurrency = Math.max(maxObservedConcurrency, activeCount);
+      try {
+        await new Promise((r) => setTimeout(r, delayMs));
+        return new Response(
+          JSON.stringify({
+            results: [
+              { index: 1, relevance_score: 0.9 },
+              { index: 0, relevance_score: 0.4 },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      } finally {
+        activeCount -= 1;
+      }
+    };
+
+    const candidates = [
+      { id: "a", text: "候选一" },
+      { id: "b", text: "候选二" },
+    ];
+    const p1 = rerankCandidates({
+      query: "查询1",
+      candidates,
+      topN: 2,
+      slot: makeSlot(),
+      lookupFn: SAFE_LOOKUP,
+      fetchImpl: makeFetch(35),
+    });
+    const p2 = rerankCandidates({
+      query: "查询2",
+      candidates,
+      topN: 2,
+      slot: makeSlot(),
+      lookupFn: SAFE_LOOKUP,
+      fetchImpl: makeFetch(5),
+    });
+    const p3 = rerankCandidates({
+      query: "已取消查询3",
+      candidates,
+      topN: 2,
+      slot: makeSlot(),
+      lookupFn: SAFE_LOOKUP,
+      signal: gate.signal,
+      fetchImpl: makeFetch(5),
+    });
+    gate.abort();
+
+    const [r1, r2, r3] = await Promise.all([p1, p2, p3]);
+    expect(maxObservedConcurrency).toBe(1);
+    expect(startedCalls).toBe(2);
+    expect(r1.applied).toBe(true);
+    expect(r2.applied).toBe(true);
+    expect(r3.applied).toBe(false);
+    expect(r3.degradedReason).toBe("aborted");
+  });
+
+  it("uses an 8s default timeout budget, retries once on timeout with remaining budget, and emits degraded notice + log on failure", async () => {
+    expect(DEFAULT_PARALLAX_RERANK_TIMEOUT_MS).toBe(8_000);
+    expect(formatRerankDegradedNotice("unbound")).toBeNull();
+    expect(formatRerankDegradedNotice("timeout")).toContain("超时");
+
+    // 1. Timeout on attempt 1 -> retries within remaining budget and recovers cleanly.
+    let attempt = 0;
+    const recovered = await rerankCandidates({
+      query: "克莱门莎",
+      candidates: [
+        { id: "a", text: "候选甲" },
+        { id: "b", text: "候选乙" },
+      ],
+      topN: 2,
+      timeoutMs: 1_200,
+      slot: makeSlot(),
+      lookupFn: SAFE_LOOKUP,
+      fetchImpl: (_url, init) => {
+        attempt += 1;
+        if (attempt === 1) {
+          return new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => {
+              reject(new DOMException("Aborted", "AbortError"));
+            });
+          });
+        }
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              results: [
+                { index: 1, relevance_score: 0.94 },
+                { index: 0, relevance_score: 0.35 },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          ),
+        );
+      },
+    });
+    expect(attempt).toBe(2);
+    expect(recovered.applied).toBe(true);
+    expect(recovered.degradedReason).toBeNull();
+    expect(recovered.items.map((i) => i.id)).toEqual(["b", "a"]);
+
+    // 2. When search_archive's rerank degrades, logs warning and prepends notice at tool output head.
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const db = openDatabase(":memory:");
+    try {
+      runMigrations(db);
+      const book = makeBook([
+        makeEntry("e_deg_1", "档案条目甲", "阿戈尔大剑战士记录甲"),
+        makeEntry("e_deg_2", "档案条目乙", "阿戈尔大剑战士记录乙"),
+      ]);
+      const enriched: EnrichedLoreIndexFile = {
+        schemaVersion: 1,
+        entries: {
+          e_deg_1: {
+            entryId: "e_deg_1",
+            lorebookId: "lbk_1",
+            contentHash: "hd1",
+            title: "档案条目甲",
+            aliases: ["条目甲"],
+            summary: "阿戈尔大剑战士记录甲。",
+            searchText: "档案条目甲 阿戈尔大剑战士记录甲",
+            indexModel: "mock",
+            updatedAtMs: 1_000,
+          },
+          e_deg_2: {
+            entryId: "e_deg_2",
+            lorebookId: "lbk_1",
+            contentHash: "hd2",
+            title: "档案条目乙",
+            aliases: ["条目乙"],
+            summary: "阿戈尔大剑战士记录乙。",
+            searchText: "档案条目乙 阿戈尔大剑战士记录乙",
+            indexModel: "mock",
+            updatedAtMs: 1_000,
+          },
+        },
+      };
+      const tools = createMainActorRetrievalTools({
+        config: resolveToolRetrievalConfig({
+          toolRetrievalArm: "rewritten_hybrid",
+          toolIncludeStKeywords: false,
+        }),
+        sessionId: "sess_deg",
+        books: [book],
+        enrichedIndex: enriched,
+        resolveRerankSlot: () => makeSlot(),
+        lookupFn: SAFE_LOOKUP,
+        fetchImpl: async () => new Response("upstream failure", { status: 503 }),
+        memoryDeps: { db, resolveEmbeddingProvider: () => null },
+        ancestryNodeIds: [],
+        outOfWindowTurns: [],
+        persistentOrOutOfWindowMemoryCount: 0,
+        alreadyInjectedLoreIds: new Set(),
+        mutedLoreIds: new Set(),
+        charName: "旁白",
+        userName: "旅人",
+        turnSeed: "seed_deg",
+        calibrationFactor: 1.0,
+      });
+      const searchTool = tools.find((t) => t.name === "search_archive")!;
+      const res = (await searchTool.execute("c_deg", {
+        query: "阿戈尔 大剑",
+        scope: "lorebook",
+        limit: 5,
+      })) as ArchivistToolResultWithStructured;
+      const textBlock = res.content[0];
+      const text = textBlock?.type === "text" ? textBlock.text : "";
+      expect(text.startsWith("[提示：本轮语义精排暂不可用")).toBe(true);
+      expect(res.details.refs.length).toBeGreaterThanOrEqual(2);
+      expect(warnSpy).toHaveBeenCalledWith(
+        "[lorebook-rerank] degraded",
+        expect.objectContaining({ reason: "upstream_error" }),
+      );
+    } finally {
+      warnSpy.mockRestore();
+      closeDatabase(db);
+    }
   });
 });

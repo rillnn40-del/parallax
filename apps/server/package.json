@@ -39,7 +39,7 @@
     "unified": "11.0.5",
     "unist-util-visit": "5.2.0",
     "valibot": "^1.6.0",
-    "zh-bm25f-hybrid": "^0.1.0"
+    "zh-bm25f-hybrid": "^0.3.3"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^9.6.0",
