@@ -371,6 +371,29 @@ function createZeroUsage() {
 }
 
 describe("Slice 3 — Runtime: ThinkStreamSplitter, pi-agent-core TurnRunner & SSE routes", () => {
+  it("disposes the turn deadline when tool preparation fails before the first attempt", async () => {
+    const fixture = createInMemoryStoreFixture();
+    const tool: AgentTool = {
+      name: "duplicate", label: "test", description: "test",
+      parameters: { type: "object", properties: {} },
+      execute: async () => ({ content: [], details: null }),
+    };
+    const runner = new TurnRunner({
+      store: fixture.store,
+      resolveChatProvider: () => ({ provider: FAUX_PROVIDER_RECORD, modelId: FAUX_CHAT_MODEL }),
+      tools: [tool, tool],
+    });
+    const frames: SseFrame[] = [];
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await runner.runTurn("sess_001", { content: "测试" }, (frame) => frames.push(frame));
+      expect(frames).toContainEqual(expect.objectContaining({ type: "error", message: "Duplicate tool alias" }));
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("splits <think> and </think> across 1-character chunks, multiple blocks, false alarms, and unclosed tags without leaking prefixes", () => {
     const splitter = new ThinkStreamSplitter();
     const input =

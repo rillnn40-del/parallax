@@ -82,6 +82,22 @@ export {
 export type { PreparedStreamHandle } from "./turn-streams.ts";
 export { buildPiModel, normalizeStepOutputTokens, readReasoningTokens } from "./pi-client.ts";
 
+interface PiAgentStreamArgs {
+  readonly sessionId: string;
+  readonly mode: TurnMode;
+  readonly compiled: CompiledTurnPrompt;
+  readonly ancestry?: readonly MessageNodeDto[];
+  readonly retrievalRuntime?: TurnRetrievalRuntime<CompiledTurnPrompt> | null;
+  readonly resolvedProvider: ResolvedChatProvider;
+  readonly assistantProfile?: AssistantProfile;
+  readonly samplingParams: SessionSamplingParams;
+  readonly disableTools?: boolean;
+  readonly actions?: ReturnType<typeof captureActions>;
+  readonly turnSkills?: TurnSkillsRuntime | null;
+  readonly emit: (frame: SseFrame) => void;
+  readonly signal: AbortSignal;
+}
+
 export interface RuntimeSessionStore {
   getSessionDetail(sessionId: string): SessionDetailDto;
   getCharacterById(characterId: string, profile?: AssistantProfile): CharacterDto | null;
@@ -215,21 +231,23 @@ export class TurnRunner {
     return resolvePiStreamSimple(model);
   }
 
-  private async runPiAgentStream(args: {
-    readonly sessionId: string;
-    readonly mode: TurnMode;
-    readonly compiled: CompiledTurnPrompt;
-    readonly ancestry?: readonly MessageNodeDto[];
-    readonly retrievalRuntime?: TurnRetrievalRuntime<CompiledTurnPrompt> | null;
-    readonly resolvedProvider: ResolvedChatProvider;
-    readonly assistantProfile?: AssistantProfile;
-    readonly samplingParams: SessionSamplingParams;
-    readonly disableTools?: boolean;
-    readonly actions?: ReturnType<typeof captureActions>;
-    readonly turnSkills?: TurnSkillsRuntime | null;
-    readonly emit: (frame: SseFrame) => void;
-    readonly signal: AbortSignal;
-  }): Promise<LoopExecutionSummary> {
+  private async runPiAgentStream(args: PiAgentStreamArgs): Promise<LoopExecutionSummary> {
+    const watchdog = createTurnWatchdog(args.signal, this.deps, {
+      fetchImpl: this.deps.outboundFetchImpl,
+      lookupFn: this.deps.lookupFn,
+      useOutboundProxy: args.resolvedProvider.provider.useOutboundProxy,
+    });
+    try {
+      return await this.runWatchedStream(args, watchdog);
+    } finally {
+      watchdog.dispose();
+    }
+  }
+
+  private async runWatchedStream(
+    args: PiAgentStreamArgs,
+    watchdog: ReturnType<typeof createTurnWatchdog>,
+  ): Promise<LoopExecutionSummary> {
     const {
       sessionId,
       mode,
@@ -252,11 +270,6 @@ export class TurnRunner {
     let flattenTools = false;
     const retryPolicy = createTurnRetryPolicy(mode);
     const mutedLoreIds = new Set(samplingParams.mutedLoreEntryIds ?? []);
-    const watchdog = createTurnWatchdog(signal, this.deps, {
-      fetchImpl: this.deps.outboundFetchImpl,
-      lookupFn: this.deps.lookupFn,
-      useOutboundProxy: provider.useOutboundProxy,
-    });
     const enabled = mode === "turn" && !disableTools;
     const actions = enabled ? args.actions?.prepare({ emit, signal: watchdog.signal, deadlineAtMs: watchdog.deadlineAtMs }) : undefined;
     const turnTools = createTurnTools(
@@ -480,8 +493,6 @@ export class TurnRunner {
         if (turnTools.externalAttempted()) throw new PostMcpFailure(err, lastHttpStatus);
         throw err;
       }
-    } finally {
-      watchdog.dispose();
     }
 
     return retryPolicy.finalizeStreamOutcome({
