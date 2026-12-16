@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,7 +10,7 @@ import {
   ToolResultOverviewSchema,
 } from "@parallax/shared";
 import * as v from "valibot";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createServerRuntime } from "../../app.ts";
 import { createCharacter } from "../characters/service.ts";
 import { bindSlot, createProvider } from "../providers/service.ts";
@@ -414,6 +414,71 @@ describe("P6 Batch 2A — minimal registered program launch", () => {
 
     await h.shutdown();
   });
+
+  it.each(["timeout", "shutdown"])("reaps managed descendants holding output pipes on %s", async (reason) => {
+    const cwd = makeTempDir();
+    const ready = join(cwd, "ready");
+    writeFileSync(join(cwd, "parent.cjs"), `
+      require("node:child_process").spawn(process.execPath, ["child.cjs"], {
+        stdio: "inherit", windowsHide: true, detached: process.platform === "win32",
+      });
+      setTimeout(() => {}, 10000);
+    `);
+    writeFileSync(join(cwd, "child.cjs"), `
+      console.log("child ready");
+      require("node:fs").writeFileSync("ready", String(process.pid));
+      setTimeout(() => {}, 10000);
+    `);
+    let programId = "";
+    const h = await setupHarness((index) => index === 0
+      ? openAiToolCallStream("call_tree", "program_run", { programId })
+      : openAiTextStream("运行结束 [[ref:1]]"));
+    const created = await createProgram(h.db, {
+      name: "进程树测试", executablePath: process.execPath, workingDir: cwd,
+      args: ["parent.cjs"], mode: "managed", timeoutMs: reason === "timeout" ? 1_500 : 10_000,
+    });
+    programId = created.id;
+    await setProgramTrust(h.db, programId, true, created.version);
+    const { session } = createSession(h.db, {
+      characterId: h.character.id, greetingIndex: 0, assistantProfile: "general",
+    });
+    const base = `/api/sessions/${session.id}`;
+    const policy = await (await h.app.request(base + "/tool-policy")).json() as { version: number };
+    expect((await h.jsonReq(base + "/tool-policy", {
+      expectedVersion: policy.version, approvalMode: "auto", confirmAuto: true,
+    }, "PATCH")).status).toBe(200);
+    const response = await h.jsonReq(base + "/turns", { content: "运行进程树测试" });
+    const transcript = response.text();
+    let pid: number | undefined;
+    try {
+      await vi.waitFor(() => expect(existsSync(ready)).toBe(true), { timeout: 3000 });
+      pid = Number(readFileSync(ready, "utf8"));
+      expect(pid).toBeGreaterThan(0);
+      expect(process.kill(pid, 0)).toBe(true);
+      if (reason === "shutdown") {
+        await h.shutdown(2000);
+        expect(h.taskTracker.inFlightCount()).toBe(0);
+      } else {
+        await vi.waitFor(async () => {
+          const ledger = v.parse(ToolExecutionListSchema, await (await h.app.request(base + "/tool-executions")).json());
+          expect(ledger.items[0]).toMatchObject({ status: "failed", reason: "program_timed_out" });
+        }, { timeout: 3500 });
+        await transcript;
+        const results = v.parse(ToolResultOverviewSchema, await (await h.app.request(base + "/tool-results/overview")).json());
+        expect(results.references[0]?.runRef).toMatchObject({ outcome: "timed_out", exitCode: null });
+      }
+      await vi.waitFor(() => expect(() => process.kill(pid!, 0)).toThrow(
+        expect.objectContaining({ code: "ESRCH" }),
+      ));
+      pid = undefined;
+    } finally {
+      if (pid && Number.isSafeInteger(pid) && pid > 0) {
+        try { process.kill(pid, "SIGKILL"); } catch { /* already exited */ }
+      }
+      if (h.db.open) await h.shutdown();
+      await transcript;
+    }
+  }, 12_000);
 
   it("handles bounded output truncation, timeout kill, secret redaction, and distinct launch mode", async () => {
     const cwd = makeTempDir();

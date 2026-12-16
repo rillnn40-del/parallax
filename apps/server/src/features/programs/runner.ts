@@ -1,4 +1,6 @@
-import { spawn } from "node:child_process";
+import { type ChildProcess, execFile, spawn } from "node:child_process";
+import { join } from "node:path";
+import { promisify } from "node:util";
 import { PROGRAM_LIMITS, type ProgramRunOutcome } from "@parallax/shared";
 import { AppError } from "../../lib/errors.ts";
 import type { AuthorizedProgramSnapshot } from "./store.ts";
@@ -46,21 +48,27 @@ function decodeBoundedUtf8(chunks: readonly Buffer[], truncated: boolean): strin
   return truncated ? `${text}\n…[输出已按安全上限截断]` : text;
 }
 
-function killChildBestEffort(pid: number | undefined, killFn: (sig?: NodeJS.Signals) => boolean): void {
+const execFileAsync = promisify(execFile);
+
+async function stopManagedTree(child: ChildProcess): Promise<void> {
+  const { pid } = child;
+  if (!pid) return;
   try {
-    killFn("SIGTERM");
+    if (process.platform === "win32") {
+      // Keep the parent alive until taskkill has enumerated its descendants.
+      if (child.exitCode !== null || child.signalCode !== null) return;
+      const taskkill = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe");
+      await execFileAsync(taskkill, ["/PID", String(pid), "/T", "/F"], {
+        windowsHide: true,
+        timeout: 1_500,
+      });
+    } else {
+      // Managed children own a separate POSIX process group.
+      process.kill(-pid, "SIGKILL");
+    }
   } catch {
-    // ignore already exited
-  }
-  if (pid !== undefined) {
-    const force = setTimeout(() => {
-      try {
-        killFn("SIGKILL");
-      } catch {
-        // ignore
-      }
-    }, 400);
-    force.unref();
+    // The process may already be gone, or the OS tree helper may be unavailable.
+    try { child.kill("SIGKILL"); } catch { /* best effort */ }
   }
 }
 
@@ -129,7 +137,6 @@ export async function runRegisteredProgram(
   return new Promise<ProgramRunResult>((resolve, reject) => {
     let settled = false;
     let spawned = false;
-    let timedOut = false;
     const chunks: Buffer[] = [];
     let totalBytes = 0;
     let truncated = false;
@@ -137,34 +144,39 @@ export async function runRegisteredProgram(
     const child = spawn(program.executablePath, [...program.args], {
       cwd: program.workingDir,
       shell: false,
+      detached: process.platform !== "win32",
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });
 
-    const cleanup = () => {
+    const claimResult = () => {
+      if (settled) return false;
+      settled = true;
       clearTimeout(timeoutTimer);
       options.signal.removeEventListener("abort", onAbort);
+      return true;
     };
 
-    const onAbort = () => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      killChildBestEffort(child.pid, (sig) => child.kill(sig));
-      if (spawned) {
+    const interrupt = async (timedOut: boolean) => {
+      if (!claimResult()) return;
+      const started = spawned || child.pid !== undefined;
+      const durationMs = Math.max(0, Date.now() - startedAt);
+      const stopped = stopManagedTree(child);
+      child.stdout.destroy();
+      child.stderr.destroy();
+      await stopped;
+      if (timedOut) {
+        finish("timed_out", null, durationMs);
+      } else if (started) {
         reject(new ProgramRunUnknownError("程序已启动但当前会话被中断，执行结果待核实。"));
       } else {
         reject(new AppError(409, "PROGRAM_ABORTED", "程序尚未启动即已取消。"));
       }
     };
 
+    const onAbort = () => { void interrupt(false); };
     options.signal.addEventListener("abort", onAbort, { once: true });
-
-    const timeoutTimer = setTimeout(() => {
-      if (settled) return;
-      timedOut = true;
-      killChildBestEffort(child.pid, (sig) => child.kill(sig));
-    }, program.timeoutMs);
+    const timeoutTimer = setTimeout(() => { void interrupt(true); }, program.timeoutMs);
     timeoutTimer.unref();
 
     const onData = (buf: Buffer) => {
@@ -181,9 +193,7 @@ export async function runRegisteredProgram(
     });
 
     child.once("error", (err) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
+      if (!claimResult()) return;
       reject(
         new AppError(
           500,
@@ -193,11 +203,7 @@ export async function runRegisteredProgram(
       );
     });
 
-    child.once("close", (code) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-
+    function finish(outcome: "timed_out" | "exited", exitCode: number | null, durationMs: number) {
       const rawOutput = decodeBoundedUtf8(chunks, truncated);
       const secretBlocked = rawOutput.length > 0 && options.secretMatcher(rawOutput);
       const outputText = secretBlocked
@@ -205,13 +211,17 @@ export async function runRegisteredProgram(
         : rawOutput;
 
       resolve({
-        outcome: timedOut ? "timed_out" : "exited",
-        exitCode: timedOut ? null : (code ?? null),
-        durationMs: Math.max(0, Date.now() - startedAt),
+        outcome,
+        exitCode,
+        durationMs,
         outputText,
         truncated: secretBlocked ? false : truncated,
         secretBlocked,
       });
+    }
+
+    child.once("close", (code) => {
+      if (claimResult()) finish("exited", code, Math.max(0, Date.now() - startedAt));
     });
   });
 }

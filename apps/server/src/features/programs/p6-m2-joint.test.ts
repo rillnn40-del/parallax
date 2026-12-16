@@ -2,6 +2,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   unlinkSync,
@@ -107,10 +108,12 @@ describe("P6 C / M2 Joint Acceptance — chapter edit + registered program + sym
     mkdirSync(join(storyDir, "chapters"), { recursive: true });
     const ch1 = join(storyDir, "chapters", "ch01.md");
     const ch2 = join(storyDir, "chapters", "ch02.md");
-    const outsideSecret = join(outsideDir, "outside.txt");
+    const outsideSecret = join(outsideDir, "ch02.md");
     writeFileSync(ch1, "# 第一章\n旧结尾\n", "utf8");
     writeFileSync(ch2, "# 第二章\n原文\n", "utf8");
-    writeFileSync(outsideSecret, "OUTSIDE_INTACT", "utf8");
+    // Match the preview exactly so a content mismatch alone cannot prevent the escape.
+    const original = readFileSync(ch2, "utf8");
+    writeFileSync(outsideSecret, original, "utf8");
 
     let wsId = "";
     let progId = "";
@@ -261,9 +264,9 @@ describe("P6 C / M2 Joint Acceptance — chapter edit + registered program + sym
     const turn2Promise = jsonReq(`/api/sessions/${session.id}/turns`, {
       content: "修改第二章",
     });
-    let swapHandled = false;
+    let swapExecutionId: string | undefined;
     const deadline2 = Date.now() + 8_000;
-    while (Date.now() < deadline2 && !swapHandled) {
+    while (Date.now() < deadline2 && !swapExecutionId) {
       const list = v.parse(
         ToolExecutionListSchema,
         await (await h.app.request(`/api/sessions/${session.id}/tool-executions?pendingOnly=true`)).json(),
@@ -272,7 +275,18 @@ describe("P6 C / M2 Joint Acceptance — chapter edit + registered program + sym
       if (item && item.approvalId) {
         // Swap ch02.md to symlink pointing outside workspace before approving
         unlinkSync(ch2);
-        symlinkSync(outsideSecret, ch2);
+        try {
+          symlinkSync(outsideSecret, ch2);
+        } catch (err) {
+          if (process.platform !== "win32" || (err as NodeJS.ErrnoException).code !== "EPERM") {
+            throw err;
+          }
+          // Non-admin Windows can still exercise a real out-of-root reparse point.
+          const chapters = join(storyDir, "chapters");
+          renameSync(chapters, join(storyDir, "original-chapters"));
+          symlinkSync(outsideDir, chapters, "junction");
+        }
+        expect(readFileSync(ch2, "utf8")).toBe(original);
         const res = await jsonReq(`/api/tool-approvals/${item.approvalId}/resolve`, {
           sessionId: session.id,
           turnId: item.turnId,
@@ -280,16 +294,16 @@ describe("P6 C / M2 Joint Acceptance — chapter edit + registered program + sym
           decision: "approve",
         });
         expect(res.status).toBe(200);
-        swapHandled = true;
+        swapExecutionId = item.executionId;
         break;
       }
       await new Promise((r) => setTimeout(r, 30));
     }
-    expect(swapHandled).toBe(true);
+    expect(swapExecutionId).toBeDefined();
     await (await turn2Promise).text();
 
     // Outside file MUST remain completely untouched!
-    expect(readFileSync(outsideSecret, "utf8")).toBe("OUTSIDE_INTACT");
+    expect(readFileSync(outsideSecret, "utf8")).toBe(original);
 
     // Verify audit ledger survives deleting the assistant message node
     const detailBefore = (await (await h.app.request(`/api/sessions/${session.id}`)).json()) as {
@@ -306,6 +320,7 @@ describe("P6 C / M2 Joint Acceptance — chapter edit + registered program + sym
       await (await h.app.request(`/api/sessions/${session.id}/tool-executions`)).json(),
     );
     expect(ledgerAfter.items.length).toBeGreaterThanOrEqual(3);
+    expect(ledgerAfter.items.find((e) => e.executionId === swapExecutionId)?.status).toBe("failed");
     expect(ledgerAfter.items.some((e) => e.toolId === "workspace.replace_text")).toBe(true);
     expect(ledgerAfter.items.some((e) => e.toolId === "program.run")).toBe(true);
 
