@@ -177,6 +177,19 @@ afterEach(() => {
 });
 
 describe("ChatStage hero view contracts", () => {
+  it("only offers continuation for the current session's active terminal assistant reply", () => {
+    const { props, unmount } = renderChatStage();
+    fireEvent.click(screen.getByRole("button", { name: "续写" }));
+    expect(props.onContinueNode).toHaveBeenCalledWith("n_1", "");
+    unmount();
+    const detail = props.sessionDetail!;
+    renderChatStage({ sessionDetail: { ...detail, activeLeafHasChildren: true } });
+    expect(screen.queryByRole("button", { name: "续写" })).toBeNull();
+    cleanup();
+    renderChatStage({ sessionId: "s_2", sessionDetail: detail });
+    expect(screen.queryByRole("button", { name: "续写" })).toBeNull();
+  });
+
   it("retires dead tension and executionMode toggle, adds fixed-width retrieval arm pill, and keeps margin notes unlocked on classic sessions", async () => {
     const onChangeToolRetrievalArm = vi.fn();
     renderChatStage({

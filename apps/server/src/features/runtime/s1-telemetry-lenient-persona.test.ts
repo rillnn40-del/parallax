@@ -345,7 +345,7 @@ describe("reasoningTokens persistence and three-tier overhead calculation", () =
     const continued = appendToAssistantNode(
       db,
       created.session.id,
-      afterTurn1.id,
+      afterTurn2.id,
       "补充一句。",
       { reasoningTokens: 320, wirePrefixHash: "f".repeat(64) },
     );

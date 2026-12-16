@@ -423,6 +423,7 @@ export const SessionSummaryDtoSchema = v.object({
 export const SessionDetailDtoSchema = v.object({
   session: SessionSummaryDtoSchema,
   ancestry: v.array(MessageNodeDtoSchema),
+  activeLeafHasChildren: v.optional(v.boolean()),
   activeWorldSnapshot: v.nullable(WorldStateSnapshotSchema),
   sleepPending: v.boolean(),
   serverNowMs: v.number(),

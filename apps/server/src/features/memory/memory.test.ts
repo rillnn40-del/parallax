@@ -1760,31 +1760,48 @@ describe("Slice 4 — Ancestry-Isolated Memory, sqlite-vec/FTS5 Hybrid Retrieval
     // 4. Fresh memories re-extracted matching the edited content
     const newA1Memories = runtime.db
       .prepare(
-        "SELECT content FROM memories WHERE session_id = ? AND source_node_id = ? AND is_global = 0",
+        "SELECT id, content FROM memories WHERE session_id = ? AND source_node_id = ? AND is_global = 0",
       )
-      .all(sessionId, a1.id) as Array<{ content: string }>;
+      .all(sessionId, a1.id) as Array<{ id: string; content: string }>;
     expect(newA1Memories.length).toBeGreaterThan(0);
     expect(newA1Memories.some((m) => m.content.includes("翡翠匕首"))).toBe(true);
 
-    // 5. Continuing (POST /continue) an already-confirmed node also invalidates old memories & summary and re-extracts
+    // 5. A shared ancestor cannot be continued. Its memories and descendants stay intact.
     updateNodeEpisodeSummary(runtime.db, a2.id, "第二版摘要：即将被续写清空。");
+    const continueAt = (targetNodeId?: string) => runtime.app.request(
+      `/api/sessions/${sessionId}/continue`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ targetNodeId }),
+      },
+    );
+    const conflict = await continueAt(a1.id);
+    expect(conflict.status).toBe(409);
+    expect(v.parse(ApiErrorEnvelopeSchema, await conflict.json()).error.code).toBe("CONTINUE_TARGET_CHANGED");
+    expect(getMessageNode(runtime.db, sessionId, a2.id)?.episodeSummary).toBe("第二版摘要：即将被续写清空。");
+    expect(runtime.db.prepare("SELECT id FROM memories WHERE id=?").get(newA1Memories[0]!.id)).toBeTruthy();
+
+    // A stale active pointer must not make an ancestor eligible, even with no explicit target.
+    runtime.db.prepare("UPDATE sessions SET active_leaf_id=? WHERE id=?").run(a1.id, sessionId);
+    expect((await continueAt()).status).toBe(409);
+    selectBranch(runtime.db, sessionId, a2.id);
+    const starLeaf = await runtime.app.request(`/api/sessions/${sessionId}/messages/${a2.id}/star`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ starred: true }),
+    });
+    expect(starLeaf.status).toBe(200);
+    await runtime.taskTracker.drain(2_000);
     const preContinueIds = (
       runtime.db
         .prepare(
           "SELECT id FROM memories WHERE session_id = ? AND source_node_id = ? AND is_global = 0",
         )
-        .all(sessionId, a1.id) as Array<{ id: string }>
+        .all(sessionId, a2.id) as Array<{ id: string }>
     ).map((r) => r.id);
-
-    // Test Continue route on confirmed node a1
-    const contRes = await runtime.app.request(
-      `http://127.0.0.1:3001/api/sessions/${sessionId}/continue`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ targetNodeId: a1.id }),
-      },
-    );
+    expect(preContinueIds.length).toBeGreaterThan(0);
+    const contRes = await continueAt(a2.id);
     expect(contRes.status).toBe(200);
     await contRes.text(); // drain SSE stream
     await runtime.taskTracker.drain(2_000);
@@ -1800,6 +1817,7 @@ describe("Slice 4 — Ancestry-Isolated Memory, sqlite-vec/FTS5 Hybrid Retrieval
     }
     expect(getMessageNode(runtime.db, sessionId, a2.id)?.episodeSummary).toBeNull();
     // Service-level direct appendToAssistantNode backwards compatibility still works with 4 args
+    selectBranch(runtime.db, sessionId, a1Sibling.id);
     const directAppended = appendToAssistantNode(
       runtime.db,
       sessionId,

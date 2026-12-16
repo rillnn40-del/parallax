@@ -1,6 +1,17 @@
 import type { SqliteDb } from "../../db/database.ts";
 import { AppError } from "../../lib/errors.ts";
 
+export function hasChildNode(db: SqliteDb, sessionId: string, nodeId: string): boolean {
+  return !!db.prepare("SELECT 1 FROM message_nodes WHERE session_id=? AND parent_id=? LIMIT 1")
+    .get(sessionId, nodeId);
+}
+
+export function assertContinuationTarget(nodeId: string, activeLeafId: string | null, hasChildren: boolean) {
+  if (nodeId !== activeLeafId || hasChildren) {
+    throw new AppError(409, "CONTINUE_TARGET_CHANGED", "只能续写当前分支末尾且没有后续消息的助手回复。");
+  }
+}
+
 interface DescendantEdgeRow {
   id: string;
   parent_id: string | null;

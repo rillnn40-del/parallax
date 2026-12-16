@@ -23,7 +23,7 @@ export interface TurnProseSectionProps {
   readonly onCommitEdit: () => Promise<void>;
   readonly onOpenContextParams: () => void;
   readonly onSwipe: (nodeId: string) => void;
-  readonly onContinue: (nodeId: string) => void;
+  readonly onContinue?: (nodeId: string) => void;
   readonly onDismissAborted?: () => void;
 }
 
@@ -131,14 +131,12 @@ export function TurnProseSection({
       />
       {continuingAborted ? (
         <div className="mt-2.5 flex items-center gap-1.5">
-          <OaButton
-            variant="ghost"
-            size="sm"
-            onClick={() => onContinue(node.id)}
-          >
-            <ArrowRightCircle className="size-3.5" aria-hidden="true" />
-            <span>重试续写</span>
-          </OaButton>
+          {onContinue ? (
+            <OaButton variant="ghost" size="sm" onClick={() => onContinue(node.id)}>
+              <ArrowRightCircle className="size-3.5" aria-hidden="true" />
+              <span>重试续写</span>
+            </OaButton>
+          ) : null}
           {onDismissAborted ? (
             <OaButton
               variant="ghost"

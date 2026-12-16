@@ -63,7 +63,7 @@ export interface TurnRowProps {
   readonly nowMs?: number;
   readonly serverOffsetMs: number;
   readonly onSwipe: (nodeId: string) => void;
-  readonly onContinue: (nodeId: string) => void;
+  readonly onContinue?: (nodeId: string) => void;
   readonly onEdit: (
     nodeId: string,
     content: string,
@@ -739,7 +739,7 @@ export const TurnRow = memo(function TurnRow({
               </ActionTooltip>
             ) : null}
 
-            {isAssistant && isLast && !isDiagnosticEmpty ? (
+            {isAssistant && isLast && onContinue && !isDiagnosticEmpty ? (
               <ActionTooltip
                 tooltip="继续写下去"
                 disabled={isStreamingSession}

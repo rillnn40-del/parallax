@@ -814,6 +814,22 @@ describe("Slice 3 — Branching Session Tree & Message Nodes", () => {
     expect(() => confirmBranchInTx(db, id, null, 2)).not.toThrow();
   });
 
+  it("rejects continuation writes after the active leaf changes or acquires descendants", () => {
+    const { db } = createTestContext();
+    openDbs.push(db);
+    const id = appendSetupSession(db, seedCharacter(db).id);
+    const user = appendUserNode(db, id, null, "出发");
+    const reply = appendAssistantNode(db, id, user.id, "北塔");
+    appendAssistantNode(db, id, user.id, "南塔");
+    const write = () => appendToAssistantNode(db, id, reply.id, "追加");
+    const conflict = expect.objectContaining({ status: 409, code: "CONTINUE_TARGET_CHANGED" });
+    expect(write).toThrow(conflict);
+    appendUserNode(db, id, reply.id, "下一轮");
+    db.prepare("UPDATE sessions SET active_leaf_id=? WHERE id=?").run(reply.id, id);
+    expect(write).toThrow(conflict);
+    expect(getMessageNode(db, id, reply.id)).toMatchObject({ content: "北塔", version: reply.version });
+  });
+
   it("exposes single-writer mutators for runtime continuation, episode summaries, atomic idempotent memory extraction, and state snapshots", () => {
     const { db } = createTestContext();
     openDbs.push(db);

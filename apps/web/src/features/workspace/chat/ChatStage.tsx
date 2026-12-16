@@ -1643,6 +1643,10 @@ export function ChatStage({
                 const isLastNode =
                   idx === timelinePlan.visibleNodes.length - 1 &&
                   !showOverlayRow;
+                const isActiveLeaf = hasMatchingSessionDetail &&
+                  node.id === sessionDetail?.session.activeLeafId;
+                const canContinue = isLastNode && isActiveLeaf &&
+                  node.role === "assistant" && !sessionDetail.activeLeafHasChildren;
                 return (
                   <TurnRow
                     key={node.id}
@@ -1650,7 +1654,7 @@ export function ChatStage({
                     turnNumber={idx + 1}
                     isFirst={idx === 0}
                     isLast={isLastNode}
-                    isActiveLeaf={isLastNode}
+                    isActiveLeaf={isActiveLeaf}
                     isFlashing={effectiveFlashNodeId === node.id}
                     showMarginNotes={showMarginNotes}
                     isStreamingSession={Boolean(isStreaming)}
@@ -1673,7 +1677,7 @@ export function ChatStage({
                     siblingPreviews={siblingPreviews}
                     serverOffsetMs={serverOffsetMs}
                     onSwipe={handleSwipe}
-                    onContinue={handleContinue}
+                    onContinue={canContinue ? handleContinue : undefined}
                     onEdit={onEditNode}
                     onToggleStar={onToggleStar}
                     onSelectBranch={onSelectBranch}

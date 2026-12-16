@@ -27,6 +27,7 @@ import {
   extractWireStaticPrefix,
 } from "../prompts/prefix-diagnostics.ts";
 import type { ProviderSecretRecord } from "../providers/service.ts";
+import { assertContinuationTarget } from "../sessions/branches.ts";
 import type { TurnSkillsRuntime } from "../skills/runtime.ts";
 import { createFauxStreamFn } from "./faux-stream.ts";
 import {
@@ -1225,7 +1226,12 @@ export class TurnRunner {
       );
     }
 
-    const ancestryForPrompt = resources.detail.ancestry.slice(0, targetIndex + 1);
+    assertContinuationTarget(
+      targetNode.id,
+      resources.detail.session.activeLeafId,
+      resources.detail.activeLeafHasChildren === true,
+    );
+    const ancestryForPrompt = resources.detail.ancestry;
     return this.streams.prepare(sessionId, "continue", async ({ turnId, emit, signal, canProceed, isCurrent }) => {
       emit({
         type: "meta",

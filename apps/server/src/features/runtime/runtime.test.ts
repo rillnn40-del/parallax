@@ -4008,11 +4008,10 @@ describe("Slice 3 — Runtime: ThinkStreamSplitter, pi-agent-core TurnRunner & S
         expect(opts?.cacheRetention).toBe("short");
         return makeTextStream("<think>续写思考耗尽", "length");
       });
-      await contRunner.runContinue(
-        sessionId,
-        { targetNodeId: a1.id },
-        () => undefined,
-      );
+      expect(() => contRunner.prepareContinue(sessionId, { targetNodeId: a1.id }))
+        .toThrow(expect.objectContaining({ status: 409, code: "CONTINUE_TARGET_CHANGED" }));
+      expect(contCalls).toBe(0);
+      await contRunner.runContinue(sessionId, { targetNodeId: swipeDiag.id }, () => undefined);
       expect(contCalls).toBe(1);
 
       let impCalls = 0;

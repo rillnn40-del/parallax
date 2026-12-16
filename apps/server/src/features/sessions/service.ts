@@ -34,7 +34,7 @@ import {
 } from "../characters/service.ts";
 import { stripThinkTags } from "../runtime/think-splitter.ts";
 import { resetForkActionsInTx } from "../tools/policy-store.ts";
-import { resolveDescendantLeaf, setActiveLeafInTx } from "./branches.ts";
+import { assertContinuationTarget, hasChildNode, resolveDescendantLeaf, setActiveLeafInTx } from "./branches.ts";
 import { assertPersonaExists, createSessionInTx, resolveGreeting } from "./creation.ts";
 import {
   mergeSamplingParams,
@@ -592,6 +592,7 @@ export function getSessionDetail(
   return {
     session,
     ancestry,
+    activeLeafHasChildren: siblingIdsByParent.has(session.activeLeafId),
     activeWorldSnapshot,
     sleepPending,
     serverNowMs: Date.now(),
@@ -1386,7 +1387,10 @@ export function appendToAssistantNode(
   hooks?: NodeMemoryInvalidationHooks,
 ): MessageNodeDto {
   const { dto, shouldReextract } = runImmediateTransaction(db, (conn) => {
-    assertSessionExists(conn, sessionId);
+    const session = conn.prepare<[string], { active_leaf_id: string | null }>(
+      "SELECT active_leaf_id FROM sessions WHERE id=?",
+    ).get(sessionId);
+    if (!session) throw new AppError(404, "SESSION_NOT_FOUND", "Session not found.");
 
     const existing = conn
       .prepare("SELECT * FROM message_nodes WHERE id = ? AND session_id = ?")
@@ -1408,6 +1412,7 @@ export function appendToAssistantNode(
       );
     }
 
+    assertContinuationTarget(nodeId, session.active_leaf_id, hasChildNode(conn, sessionId, nodeId));
     const nextContent = existing.content + deltaText;
     const existingMetadata = parseMessageNodeMetadataJson(existing.metadata_json);
     const nextMetadata = mergeMessageNodeMetadata(
