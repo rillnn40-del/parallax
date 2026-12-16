@@ -2,6 +2,7 @@ import { type RefObject, useEffect, useRef } from "react";
 import type { DirtyGuardHandler } from "../shell/WorkspaceShell.tsx";
 
 export interface UseDirtySaveGuardOptions {
+  readonly enabled?: boolean;
   readonly label: string;
   readonly isDirty: boolean;
   readonly isSavingRef: RefObject<boolean>;
@@ -17,6 +18,7 @@ export interface UseDirtySaveGuardOptions {
  * `DirtyGuardHandler` with `WorkspaceShell`, unregistering on unmount.
  */
 export function useDirtySaveGuard({
+  enabled = true,
   label,
   isDirty,
   isSavingRef,
@@ -32,6 +34,7 @@ export function useDirtySaveGuard({
   discardRef.current = onDiscard;
 
   useEffect(() => {
+    if (!enabled) return;
     onRegisterDirtyGuard({
       label,
       isDirty: () => isDirtyRef.current,
@@ -42,5 +45,5 @@ export function useDirtySaveGuard({
     return () => {
       onRegisterDirtyGuard(null);
     };
-  }, [isSavingRef, label, onRegisterDirtyGuard]);
+  }, [enabled, isSavingRef, label, onRegisterDirtyGuard]);
 }

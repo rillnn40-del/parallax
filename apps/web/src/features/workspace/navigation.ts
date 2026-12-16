@@ -24,7 +24,12 @@ export type MemorySubTab = "cosmos" | "ledger";
 export type ContextSubTab = "params" | "budget" | "preview";
 export type ProviderSubTab = "slots" | "endpoints";
 export type PresetSubTab = "blocks" | "preview";
-export type ToolsSubTab = "catalog" | "workspaces" | "programs" | "servers" | "executions";
+const TOOLS_TABS = ["catalog", "workspaces", "programs", "servers", "executions"] as const;
+export type ToolsSubTab = (typeof TOOLS_TABS)[number];
+
+export function parseToolsTab(tab: string | undefined): ToolsSubTab | undefined {
+  return TOOLS_TABS.find((value) => value === tab);
+}
 export type RailTab = "chats" | "studio";
 
 export type StudioNavKey =
@@ -75,7 +80,6 @@ const MEMORY_TAB_SET = new Set<string>(["cosmos", "ledger"]);
 const CONTEXT_TAB_SET = new Set<string>(["params", "budget", "preview"]);
 const PROVIDER_TAB_SET = new Set<string>(["slots", "endpoints"]);
 const PRESET_TAB_SET = new Set<string>(["blocks", "preview"]);
-const TOOLS_TAB_SET = new Set<string>(["catalog", "workspaces", "programs", "servers", "executions"]);
 
 function readTrimmedParam(raw: unknown): string | undefined {
   if (typeof raw !== "string") {
@@ -116,7 +120,7 @@ export function parseWorkspaceSearch(
   } else if (view === "preset-edit") {
     tab = rawTab && PRESET_TAB_SET.has(rawTab) ? rawTab : undefined;
   } else if (view === "tools") {
-    tab = rawTab && TOOLS_TAB_SET.has(rawTab) ? rawTab : undefined;
+    tab = parseToolsTab(rawTab);
   }
   const q = readQueryTextParam(input.q);
   const scope = toSearchScopeParam(parseSearchScope(input.scope));

@@ -187,7 +187,7 @@ function makeFixtures(): {
 
 function mockWorkspaceFetch() {
   const { bootstrap, detail, memories } = makeFixtures();
-  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url =
       typeof input === "string"
         ? input
@@ -196,6 +196,12 @@ function mockWorkspaceFetch() {
           : input.url;
     if (url.endsWith("/api/bootstrap")) {
       return Response.json(bootstrap);
+    }
+    if (url.endsWith("/api/programs")) {
+      if (init?.method === "POST") {
+        return Response.json({ id: "prog_1", name: "检查版本" }, { status: 201 });
+      }
+      return Response.json({ programs: [], serverNowMs: NOW });
     }
     if (url.includes("/api/sessions/sess_1/memories")) {
       return Response.json(memories);
@@ -263,6 +269,40 @@ afterEach(() => {
 });
 
 describe("WorkspaceShell dual-tab rail, Option C footer, Ctrl+K & dirty guard", () => {
+  it("opens programs from the URL and guards a program draft on tab switch, Ctrl+S and page exit", async () => {
+    const { router } = renderShell({ initialUrl: "/app?view=tools&tab=programs" });
+    await screen.findByTestId("tools-tab-programs");
+    expect(screen.getByTestId("tools-tab-programs").getAttribute("aria-selected")).toBe("true");
+    fireEvent.click(await screen.findByTestId("program-empty-create-btn"));
+    const name = screen.getByTestId<HTMLInputElement>("program-name-input");
+    fireEvent.change(name, { target: { value: "检查版本" } });
+    fireEvent.click(screen.getByTestId("tools-tab-catalog"));
+    const dialog = await screen.findByTestId("dirty-leave-dialog");
+    expect(dialog.textContent).toContain("登记指定程序");
+    fireEvent.click(within(dialog).getByRole("button", { name: "继续编辑" }));
+    await waitFor(() => expect(screen.queryByTestId("dirty-leave-dialog")).toBeNull());
+    expect(router.state.location.searchStr).toContain("tab=programs");
+    expect(name.value).toBe("检查版本");
+    fireEvent.change(screen.getByTestId("program-exec-input"), { target: { value: "/bin/node" } });
+    fireEvent.change(screen.getByTestId("program-cwd-input"), { target: { value: "/tmp" } });
+    fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+    await screen.findByTestId("program-list-pane");
+    expect(vi.mocked(fetch).mock.calls.filter(([url, init]) =>
+      url === "/api/programs" && init?.method === "POST")).toHaveLength(1);
+    fireEvent.click(screen.getByTestId("program-create-btn"));
+    fireEvent.click(screen.getByTestId("program-mode-launch"));
+    fireEvent.click(screen.getByTestId("program-form-back-btn"));
+    const back = await screen.findByTestId("dirty-leave-dialog");
+    fireEvent.click(within(back).getByRole("button", { name: "继续编辑" }));
+    await waitFor(() => expect(screen.queryByTestId("dirty-leave-dialog")).toBeNull());
+    expect(screen.getByTestId("program-mode-launch").getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(screen.getByTestId("studio-nav-providers"));
+    const leave = await screen.findByTestId("dirty-leave-dialog");
+    expect(leave.textContent).toContain("登记指定程序");
+    fireEvent.click(within(leave).getByRole("button", { name: "放弃改动" }));
+    await waitFor(() => expect(router.state.location.searchStr).toContain("view=providers"));
+  });
+
   it("switches left rail [对话 | 工坊] without interrupting right chat stage and keeps single aria-current='page'", async () => {
     const { container } = renderShell();
 

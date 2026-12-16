@@ -78,6 +78,7 @@ const TOOLS_TAB_OPTIONS = [
 export interface ToolsViewProps {
   readonly activeTab?: ToolsSubTab;
   readonly onTabChange?: (next: ToolsSubTab) => void;
+  readonly onRequestProgramLeave: () => void;
   readonly activeSessionId?: string | null;
   readonly activeSessionTitle?: string | null;
   readonly focusedExecutionId?: string | null;
@@ -109,6 +110,7 @@ export interface ToolsViewProps {
 export function ToolsView({
   activeTab = "catalog",
   onTabChange,
+  onRequestProgramLeave,
   activeSessionId = null,
   activeSessionTitle = null,
   focusedExecutionId = null,
@@ -273,6 +275,7 @@ export function ToolsView({
   });
 
   useDirtySaveGuard({
+    enabled: activeTab !== "programs",
     label: "全局工具权限",
     isDirty: draft.isDirty,
     isSavingRef: draft.isSavingRef,
@@ -1087,6 +1090,7 @@ export function ToolsView({
           {activeTab === "programs" ? (
             <div className={hasTabSwitched ? "oa-stage-enter" : ""}>
               <ProgramsTabPane
+                onRequestLeave={onRequestProgramLeave}
                 programs={programsQuery.programs}
                 isInitialLoading={!programsQuery.data && programsQuery.isPending}
                 isError={!programsQuery.data && programsQuery.isError}

@@ -34,6 +34,7 @@ export interface ProgramsTabPaneProps {
   readonly isError: boolean;
   readonly errorMessage?: string;
   readonly onRetry: () => void;
+  readonly onRequestLeave: () => void;
   readonly onRegisterDirtyGuard: (handler: DirtyGuardHandler | null) => void;
 }
 
@@ -45,11 +46,13 @@ const MODE_LABELS: Readonly<Record<ProgramLaunchMode, string>> = {
 function ProgramForm({
   initial,
   onDone,
+  onRequestLeave,
   onRegisterDirtyGuard,
   mutations,
 }: {
   readonly initial: ProgramDto | null;
   readonly onDone: () => void;
+  readonly onRequestLeave: () => void;
   readonly onRegisterDirtyGuard: (handler: DirtyGuardHandler | null) => void;
   readonly mutations: ReturnType<typeof useProgramMutations>;
 }) {
@@ -60,7 +63,7 @@ function ProgramForm({
   const [argsText, setArgsText] = useState((initial?.args ?? []).join("\n"));
   const [mode, setMode] = useState<ProgramLaunchMode>(initial?.mode ?? "managed");
   const [timeoutSec, setTimeoutSec] = useState(
-    String(Math.round((initial?.timeoutMs ?? PROGRAM_LIMITS.defaultTimeoutMs) / 1000)),
+    String((initial?.timeoutMs ?? PROGRAM_LIMITS.defaultTimeoutMs) / 1000),
   );
   const [enabled, setEnabled] = useState(initial?.enabled ?? true);
   const [formError, setFormError] = useState<string | null>(null);
@@ -85,7 +88,10 @@ function ProgramForm({
     ? name.trim().length > 0 ||
       executablePath.trim().length > 0 ||
       workingDir.trim().length > 0 ||
-      parsedArgs.length > 0
+      parsedArgs.length > 0 ||
+      mode !== "managed" ||
+      parsedTimeoutMs !== PROGRAM_LIMITS.defaultTimeoutMs ||
+      !enabled
     : name.trim() !== initial.name ||
       executablePath.trim() !== initial.executablePath ||
       workingDir.trim() !== initial.workingDir ||
@@ -174,7 +180,8 @@ function ProgramForm({
           variant="ghost"
           size="sm"
           data-testid="program-form-back-btn"
-          onClick={onDone}
+          disabled={submitting}
+          onClick={isDirty ? onRequestLeave : onDone}
         >
           <ArrowLeft className="size-3.5" aria-hidden="true" />
           <span>返回列表</span>
@@ -358,6 +365,7 @@ export function ProgramsTabPane({
   isError,
   errorMessage,
   onRetry,
+  onRequestLeave,
   onRegisterDirtyGuard,
 }: ProgramsTabPaneProps) {
   const mutations = useProgramMutations();
@@ -391,6 +399,7 @@ export function ProgramsTabPane({
       <ProgramForm
         key={editingProgram ? `${editingProgram.id}:${String(editingProgram.version)}` : "__create__"}
         initial={editingProgram}
+        onRequestLeave={onRequestLeave}
         onDone={() => setEditingId(null)}
         onRegisterDirtyGuard={onRegisterDirtyGuard}
         mutations={mutations}

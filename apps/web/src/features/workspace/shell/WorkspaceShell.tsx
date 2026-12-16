@@ -57,6 +57,7 @@ import {
   type ProviderSubTab,
   type ToolsSubTab,
   buildWorkspaceSearch,
+  parseToolsTab,
 } from "../navigation.ts";
 import { ActionTooltip, ActionTooltipProvider } from "../shared/ActionTooltip.tsx";
 import { ConfirmDialog } from "../shared/ConfirmDialog.tsx";
@@ -616,14 +617,7 @@ export function WorkspaceShell({
 
   const activeProviderTab: ProviderSubTab =
     search.tab === "endpoints" ? "endpoints" : "slots";
-  const activeToolsTab: ToolsSubTab =
-    search.tab === "executions"
-      ? "executions"
-      : search.tab === "servers"
-        ? "servers"
-        : search.tab === "workspaces"
-          ? "workspaces"
-          : "catalog";
+  const activeToolsTab = parseToolsTab(search.tab) ?? "catalog";
 
   const expandRailButton = (
     <ActionTooltip
@@ -1870,20 +1864,22 @@ export function WorkspaceShell({
           ) : search.view === "tools" ? (
             <ToolsView
               activeTab={activeToolsTab}
+              onRequestProgramLeave={() => guard.setPendingLeaveTarget(search)}
               onTabChange={(nextTab: ToolsSubTab) => {
-                commitNavigate(
-                  buildWorkspaceSearch(
-                    {
-                      view: "tools",
-                      tab: nextTab,
-                      ...(nextTab === "executions" && search.id
-                        ? { id: search.id }
-                        : {}),
-                    },
-                    resolvedSessionId,
-                  ),
-                  true,
+                const next = buildWorkspaceSearch(
+                  {
+                    view: "tools",
+                    tab: nextTab,
+                    ...(nextTab === "executions" && search.id ? { id: search.id } : {}),
+                  },
+                  resolvedSessionId,
                 );
+                // Other tabs keep the catalog draft mounted under the same guard.
+                if (activeToolsTab === "programs" || nextTab === "programs") {
+                  requestNavigate(next, { replace: true });
+                } else {
+                  commitNavigate(next, true);
+                }
               }}
               activeSessionId={resolvedSessionId}
               activeSessionTitle={activeSession?.title ?? null}

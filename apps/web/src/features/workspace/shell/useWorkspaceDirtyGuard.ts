@@ -55,8 +55,13 @@ export function useWorkspaceDirtyGuard({
   const [pendingDeleteSession, setPendingDeleteSession] =
     useState<SessionSummaryDto | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
-  const [pendingLeaveTarget, setPendingLeaveTarget] =
-    useState<WorkspaceSearch | null>(null);
+  const [pendingLeave, setPendingLeave] = useState<{
+    target: WorkspaceSearch;
+    replace: boolean;
+  } | null>(null);
+  const setPendingLeaveTarget = useCallback((target: WorkspaceSearch | null, replace = false) => {
+    setPendingLeave(target ? { target, replace } : null);
+  }, []);
   const [leaveBusy, setLeaveBusy] = useState(false);
 
   const registeredDirtyGuardRef = useRef<DirtyGuardHandler | null>(null);
@@ -81,12 +86,12 @@ export function useWorkspaceDirtyGuard({
       }
       const guard = dirtyGuardRef.current;
       if (guard && guard.isDirty()) {
-        setPendingLeaveTarget(next);
+        setPendingLeaveTarget(next, options?.replace);
         return;
       }
       commitNavigate(next, options?.replace ?? false);
     },
-    [commitNavigate, search, setMobileRailOpen],
+    [commitNavigate, search, setMobileRailOpen, setPendingLeaveTarget],
   );
 
   const requestStartChatWithCharacter = useCallback(
@@ -108,7 +113,7 @@ export function useWorkspaceDirtyGuard({
         greetingIndex: 0,
       });
     },
-    [],
+    [setPendingLeaveTarget],
   );
 
   const handleLeaveDialogOpenChange = useCallback(
@@ -119,12 +124,12 @@ export function useWorkspaceDirtyGuard({
         setPendingLeaveTarget(null);
       }
     },
-    [leaveBusy, pendingFlashNodeRef],
+    [leaveBusy, pendingFlashNodeRef, setPendingLeaveTarget],
   );
 
   const handleLeaveDiscard = useCallback(
     (createSession: CreateCharacterSessionFn) => {
-      const target = pendingLeaveTarget;
+      const target = pendingLeave?.target;
       const startChar = pendingStartChatCharRef.current;
       pendingStartChatCharRef.current = null;
       dirtyGuardRef.current?.discard();
@@ -137,15 +142,15 @@ export function useWorkspaceDirtyGuard({
         return;
       }
       if (target) {
-        commitNavigate(target);
+        commitNavigate(target, pendingLeave.replace);
       }
     },
-    [commitNavigate, pendingLeaveTarget],
+    [commitNavigate, pendingLeave, setPendingLeaveTarget],
   );
 
   const handleLeaveSaveAndContinue = useCallback(
     async (createSession: CreateCharacterSessionFn) => {
-      const target = pendingLeaveTarget;
+      const target = pendingLeave?.target;
       const startChar = pendingStartChatCharRef.current;
       const guard = dirtyGuardRef.current;
       if (!guard || !target) {
@@ -170,10 +175,10 @@ export function useWorkspaceDirtyGuard({
           });
           return;
         }
-        commitNavigate(target);
+        commitNavigate(target, pendingLeave.replace);
       }
     },
-    [commitNavigate, pendingLeaveTarget],
+    [commitNavigate, pendingLeave, setPendingLeaveTarget],
   );
 
   const handleDeleteDialogOpenChange = useCallback(
@@ -205,7 +210,7 @@ export function useWorkspaceDirtyGuard({
     registerDirtyGuard,
     requestNavigate,
     requestStartChatWithCharacter,
-    pendingLeaveTarget,
+    pendingLeaveTarget: pendingLeave?.target ?? null,
     setPendingLeaveTarget,
     leaveBusy,
     handleLeaveDialogOpenChange,

@@ -515,6 +515,9 @@ class StatefulToolBackend {
       if (pathname === "/api/presets" && method === "GET") {
         return Response.json({ presets: [], serverNowMs: NOW });
       }
+      if (pathname === "/api/programs" && method === "GET") {
+        return Response.json({ programs: [], serverNowMs: NOW });
+      }
       if (pathname === "/api/tools" && method === "GET") {
         const res: ToolCatalogResponse = {
           tools: this.catalog,
@@ -646,6 +649,29 @@ afterEach(() => {
 });
 
 describe("P1 Studio ToolsView — catalog, search/filter, diff-only save, discard & 412 conflicts", () => {
+  it("guards the catalog before entering programs and restores its guard after leaving programs", async () => {
+    const backend = new StatefulToolBackend();
+    backend.installFetchMock();
+    const { router } = renderWorkspace("/app?view=tools&tab=catalog");
+    const historyLength = router.history.length;
+    fireEvent.click(await screen.findByTestId("tool-switch-builtin.datetime"));
+    fireEvent.click(screen.getByTestId("tools-tab-programs"));
+    const dialog = await screen.findByTestId("dirty-leave-dialog");
+    expect(dialog.textContent).toContain("全局工具权限");
+    fireEvent.click(within(dialog).getByRole("button", { name: "放弃改动" }));
+    fireEvent.click(await screen.findByTestId("program-create-btn"));
+    fireEvent.change(screen.getByTestId("program-name-input"), { target: { value: "脚本" } });
+    fireEvent.click(screen.getByTestId("tools-tab-catalog"));
+    const programDialog = await screen.findByTestId("dirty-leave-dialog");
+    expect(programDialog.textContent).toContain("登记指定程序");
+    fireEvent.click(within(programDialog).getByRole("button", { name: "放弃改动" }));
+    await waitFor(() => expect(screen.queryByTestId("program-edit-form")).toBeNull());
+    expect(router.history.length).toBe(historyLength);
+    fireEvent.click(screen.getByTestId("tool-switch-builtin.datetime"));
+    fireEvent.click(screen.getByTestId("studio-nav-providers"));
+    expect((await screen.findByTestId("dirty-leave-dialog")).textContent).toContain("全局工具权限");
+  });
+
   it("lists tools with category/source/search filtering, clearly marks manual-only action tool, supports discard and diff-only save, and recovers from 412 conflict without auto-overwrite", async () => {
     const backend = new StatefulToolBackend();
     backend.installFetchMock();

@@ -82,6 +82,7 @@ describe("P6 Batch 2B — minimal registered programs UI", () => {
     renderWithProviders(
       <ProgramsTabPane
         programs={[]}
+        onRequestLeave={vi.fn()}
         isInitialLoading={false}
         isError={false}
         onRetry={vi.fn()}
@@ -105,6 +106,7 @@ describe("P6 Batch 2B — minimal registered programs UI", () => {
     renderWithProviders(
       <ProgramsTabPane
         programs={[prog]}
+        onRequestLeave={vi.fn()}
         isInitialLoading={false}
         isError={false}
         onRetry={vi.fn()}
@@ -128,6 +130,7 @@ describe("P6 Batch 2B — minimal registered programs UI", () => {
     renderWithProviders(
       <ProgramsTabPane
         programs={[{ ...prog, trusted: true, version: 2 }]}
+        onRequestLeave={vi.fn()}
         isInitialLoading={false}
         isError={false}
         onRetry={vi.fn()}
