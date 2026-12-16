@@ -1,4 +1,5 @@
 import type { SqliteDb } from "../../db/database.ts";
+import { AppError } from "../../lib/errors.ts";
 
 interface DescendantEdgeRow {
   id: string;
@@ -79,7 +80,9 @@ export function confirmBranchInTx(db: SqliteDb, id: string, leaf: string | null,
   const result = db.prepare(`UPDATE sessions SET branch_confirmation_required=0
     WHERE id=? AND active_leaf_id IS ? AND branch_revision=? AND branch_confirmation_required=1`)
     .run(id, leaf, revision);
-  if (result.changes !== 1) throw new Error("Branch changed during action claim");
+  if (result.changes !== 1) {
+    throw new AppError(409, "TOOL_APPROVAL_STALE", "分支已变更，请重新确认操作。");
+  }
 }
 
 /** Only a complete active path is evidence of ownership. UNION terminates even on a corrupt cycle.

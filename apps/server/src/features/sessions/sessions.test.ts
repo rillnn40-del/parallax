@@ -29,6 +29,7 @@ import {
   tryInitSqliteVec,
 } from "../memory/service.ts";
 import { createSessionRoutes } from "./routes.ts";
+import { confirmBranchInTx } from "./branches.ts";
 import {
   appendAssistantNode,
   appendToAssistantNode,
@@ -800,6 +801,17 @@ describe("Slice 3 — Branching Session Tree & Message Nodes", () => {
     const customFork = v.parse(SessionDetailDtoSchema, await customForkRes.json());
     expect(customFork.session.title).toBe("平行分支·星门前");
     expect(customFork.session.messageCount).toBe(2);
+  });
+
+  it("rejects stale branch confirmation with a typed conflict and leaves the new grant pending", () => {
+    const { db } = createTestContext();
+    openDbs.push(db);
+    const id = appendSetupSession(db, seedCharacter(db).id);
+    db.prepare("UPDATE sessions SET branch_confirmation_required=1, branch_revision=2 WHERE id=?").run(id);
+    const confirm = () => confirmBranchInTx(db, id, null, 1);
+    expect(confirm).toThrow(AppError);
+    expect(confirm).toThrow(expect.objectContaining({ status: 409, code: "TOOL_APPROVAL_STALE" }));
+    expect(() => confirmBranchInTx(db, id, null, 2)).not.toThrow();
   });
 
   it("exposes single-writer mutators for runtime continuation, episode summaries, atomic idempotent memory extraction, and state snapshots", () => {
