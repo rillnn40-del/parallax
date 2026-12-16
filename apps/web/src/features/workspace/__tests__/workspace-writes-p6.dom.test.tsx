@@ -7,7 +7,7 @@ import type {
 } from "@parallax/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { InlineApprovalCard } from "../chat/tools/InlineApprovalCard.tsx";
 import type { StreamExecutionRecord } from "../hooks/streamExecutionState.ts";
 import { SessionWorkspacesSection } from "../local-workspace/SessionWorkspacesSection.tsx";
@@ -53,6 +53,11 @@ const SAMPLE_PREVIEW: WorkspaceDiffPreview = {
   diffText: "--- a/chapters/ch01.md\n+++ b/chapters/ch01.md\n@@ -1,2 +1,2 @@\n # 第一章\n-旧段落\n+新段落",
   truncated: false,
 };
+
+beforeAll(async () => {
+  // Keep the lazy renderer's cold import outside the preview assertions' waitFor budget.
+  await import("../workbench/reader/RichDocumentRenderer.tsx");
+});
 
 afterEach(() => {
   cleanup();
