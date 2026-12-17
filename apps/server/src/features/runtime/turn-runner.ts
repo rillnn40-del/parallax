@@ -29,6 +29,7 @@ import {
 import type { ProviderSecretRecord } from "../providers/service.ts";
 import { assertContinuationTarget } from "../sessions/branches.ts";
 import type { TurnSkillsRuntime } from "../skills/runtime.ts";
+import type { GenerationMeter, UsageWriter } from "./generation-usage.ts";
 import { createFauxStreamFn } from "./faux-stream.ts";
 import {
   buildPiModel,
@@ -83,6 +84,8 @@ export type { PreparedStreamHandle } from "./turn-streams.ts";
 export { buildPiModel, normalizeStepOutputTokens, readReasoningTokens } from "./pi-client.ts";
 
 interface PiAgentStreamArgs {
+  readonly meter: GenerationMeter;
+  readonly branchNodeId: string | null;
   readonly sessionId: string;
   readonly mode: TurnMode;
   readonly compiled: CompiledTurnPrompt;
@@ -134,6 +137,7 @@ export interface ResolvedChatProvider {
 }
 
 export interface TurnRunnerDeps extends TurnTimeouts {
+  readonly writeUsage?: UsageWriter;
   readonly store: RuntimeSessionStore;
   readonly resolveChatProvider: () => ResolvedChatProvider | null;
   readonly promptCompiler?: PromptCompilerFn;
@@ -168,10 +172,11 @@ export interface TurnRunnerDeps extends TurnTimeouts {
 export class TurnRunner {
   private readonly deps: TurnRunnerDeps;
   private readonly compilePrompt: PromptCompilerFn;
-  private readonly streams = new TurnStreams();
+  private readonly streams: TurnStreams;
 
   constructor(deps: TurnRunnerDeps) {
     this.deps = deps;
+    this.streams = new TurnStreams(deps.writeUsage);
     this.compilePrompt = deps.promptCompiler ?? defaultPromptCompiler;
   }
 
@@ -262,7 +267,10 @@ export class TurnRunner {
     } = args;
     const { provider, modelId } = resolvedProvider;
     const model = buildPiModel(provider, modelId, samplingParams);
-    const streamFn = this.resolveStreamFn(provider, model, args.assistantProfile);
+    const streamFn = args.meter.track(
+      this.resolveStreamFn(provider, model, args.assistantProfile),
+      provider.id, modelId.trim() || provider.defaultModel.trim(), args.branchNodeId,
+    );
     const apiKey = resolvePiApiKey(provider);
 
     let lastHttpStatus: number | null = null;
@@ -387,6 +395,7 @@ export class TurnRunner {
       ) {
         return;
       }
+      args.meter.observe(event);
       output.handleEvent(event);
     };
 
@@ -547,7 +556,7 @@ export class TurnRunner {
     const shouldRollbackOnPreChunkFailure =
       input.rollbackOnPreChunkFailure !== false;
 
-    return this.streams.prepare(sessionId, "turn", async ({ turnId, emit, signal, canProceed, isCurrent, release }) => {
+    return this.streams.prepare(sessionId, "turn", async ({ meter, turnId, emit, signal, canProceed, isCurrent, release }) => {
       if (!canProceed()) {
         emit({
           type: "done",
@@ -758,6 +767,7 @@ export class TurnRunner {
         summary = await this.runPiAgentStream({
           sessionId,
           mode: "turn",
+          meter, branchNodeId: userNode.id,
           compiled,
           ancestry: ancestryForPrompt,
           retrievalRuntime,
@@ -816,7 +826,7 @@ export class TurnRunner {
         return;
       }
 
-      // Generation fence: superseded streams must perform zero DB writes.
+      // Generation fence: superseded streams cannot modify the conversation tree.
       if (!isCurrent()) {
         logOutcome({
           outcome: "superseded",
@@ -850,12 +860,13 @@ export class TurnRunner {
         let partialPersisted = false;
         if (summary.visibleText.trim().length > 0) {
           emitTurnConfirmedOnce();
-          this.deps.store.appendAssistantNode(
+          const partial = this.deps.store.appendAssistantNode(
             sessionId,
             userNode.id,
             summary.visibleText,
             metadata,
           );
+          meter.attach(partial.id);
           partialPersisted = true;
         } else if (noChunksArrived) {
           rolledBack = tryRollbackOrphanUserNode();
@@ -982,7 +993,7 @@ export class TurnRunner {
         })();
 
     // Auto-abort any prior active stream on this session and advance the generation fence.
-    return this.streams.prepare(sessionId, "swipe", async ({ turnId, emit, signal, canProceed, isCurrent, release }) => {
+    return this.streams.prepare(sessionId, "swipe", async ({ meter, turnId, emit, signal, canProceed, isCurrent, release }) => {
       emit({
         type: "meta",
         turnId,
@@ -1080,6 +1091,7 @@ export class TurnRunner {
         summary = await this.runPiAgentStream({
           sessionId,
           mode: "swipe",
+          meter, branchNodeId: generationParentId,
           compiled,
           ancestry: ancestryForPrompt,
           retrievalRuntime,
@@ -1103,7 +1115,7 @@ export class TurnRunner {
         throw err;
       }
 
-      // Generation fence: superseded streams must perform zero DB writes.
+      // Generation fence: superseded streams cannot modify the conversation tree.
       if (!isCurrent()) {
         logOutcome({
           outcome: "superseded",
@@ -1132,12 +1144,13 @@ export class TurnRunner {
       if (summary.errorMessage && !summary.aborted) {
         let partialPersisted = false;
         if (summary.visibleText.trim().length > 0) {
-          this.deps.store.appendAssistantNode(
+          const partial = this.deps.store.appendAssistantNode(
             sessionId,
             generationParentId,
             summary.visibleText,
             metadata,
           );
+          meter.attach(partial.id);
           partialPersisted = true;
         }
         logOutcome({
@@ -1243,7 +1256,7 @@ export class TurnRunner {
       resources.detail.activeLeafHasChildren === true,
     );
     const ancestryForPrompt = resources.detail.ancestry;
-    return this.streams.prepare(sessionId, "continue", async ({ turnId, emit, signal, canProceed, isCurrent }) => {
+    return this.streams.prepare(sessionId, "continue", async ({ meter, turnId, emit, signal, canProceed, isCurrent }) => {
       emit({
         type: "meta",
         turnId,
@@ -1323,6 +1336,7 @@ export class TurnRunner {
         summary = await this.runPiAgentStream({
           sessionId,
           mode: "continue",
+          meter, branchNodeId: targetNode.id,
           compiled,
           resolvedProvider: resources.resolvedProvider,
           assistantProfile: resources.detail.session.assistantProfile,
@@ -1343,7 +1357,7 @@ export class TurnRunner {
         throw err;
       }
 
-      // Generation fence: superseded streams must perform zero DB writes.
+      // Generation fence: superseded streams cannot modify the conversation tree.
       if (!isCurrent()) {
         logOutcome({
           outcome: "superseded",
@@ -1439,7 +1453,7 @@ export class TurnRunner {
     input: ImpersonateInput,
   ): PreparedStreamHandle {
     const resources = this.resolveTurnResources(sessionId);
-    return this.streams.prepare(sessionId, "impersonate", async ({ turnId, emit, signal, canProceed, isCurrent }) => {
+    return this.streams.prepare(sessionId, "impersonate", async ({ meter, turnId, emit, signal, canProceed, isCurrent }) => {
       // Strictly read-only: NEVER mutates message_nodes or sessions.
       emit({
         type: "meta",
@@ -1520,6 +1534,7 @@ export class TurnRunner {
         summary = await this.runPiAgentStream({
           sessionId,
           mode: "impersonate",
+          meter, branchNodeId: resources.detail.session.activeLeafId,
           compiled,
           resolvedProvider: resources.resolvedProvider,
           assistantProfile: resources.detail.session.assistantProfile,

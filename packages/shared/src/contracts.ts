@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import { GenerationUsageSchema } from "./usage-contracts.ts";
 import {
   MessageNodeDtoSchema,
   MessageNodeMetadataSchema,
@@ -423,6 +424,7 @@ export const SessionSummaryDtoSchema = v.object({
 export const SessionDetailDtoSchema = v.object({
   session: SessionSummaryDtoSchema,
   ancestry: v.array(MessageNodeDtoSchema),
+  latestUsage: v.optional(v.record(v.string(), GenerationUsageSchema)),
   activeLeafHasChildren: v.optional(v.boolean()),
   activeWorldSnapshot: v.nullable(WorldStateSnapshotSchema),
   sleepPending: v.boolean(),

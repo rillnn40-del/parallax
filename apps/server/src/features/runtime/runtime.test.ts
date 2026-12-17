@@ -371,6 +371,31 @@ function createZeroUsage() {
 }
 
 describe("Slice 3 — Runtime: ThinkStreamSplitter, pi-agent-core TurnRunner & SSE routes", () => {
+  it("preserves reported usage when a provider stalls before the final event", async () => {
+    const { store } = createInMemoryStoreFixture();
+    const writeUsage = vi.fn();
+    const runner = new TurnRunner({
+      store, writeUsage,
+      resolveChatProvider: () => ({ provider: FAUX_PROVIDER_RECORD, modelId: FAUX_CHAT_MODEL }),
+      maxTurnDurationMs: 80, abortForceDetachMs: 10,
+      streamFnOverride: model => {
+        const stream = createAssistantMessageEventStream();
+        const partial: AssistantMessage = {
+          role: "assistant", api: model.api, provider: model.provider, model: model.id,
+          usage: { ...createZeroUsage(), reasoning: 8 },
+          stopReason: "pending", timestamp: Date.now(), content: [{ type: "text", text: "有内容" }],
+        };
+        stream.push({ type: "start", partial });
+        stream.push({ type: "text_delta", partial, contentIndex: 0, delta: "有内容" });
+        return stream;
+      },
+    });
+    await runner.runTurn("sess_001", { content: "等待" }, () => undefined);
+    expect(writeUsage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      steps: 1, totalTokens: 42, reasoning: 8, output: 18, source: "reported", status: "failed",
+    }));
+  });
+
   it("disposes the turn deadline when tool preparation fails before the first attempt", async () => {
     const fixture = createInMemoryStoreFixture();
     const tool: AgentTool = {
@@ -1922,7 +1947,9 @@ describe("Slice 3 — Runtime: ThinkStreamSplitter, pi-agent-core TurnRunner & S
       return stream;
     };
 
+    const writeUsage = vi.fn();
     const cacheRunner = new TurnRunner({
+      writeUsage,
       store: cacheFixture.store,
       resolveChatProvider: () => ({
         provider: FAUX_PROVIDER_RECORD,
@@ -1940,6 +1967,10 @@ describe("Slice 3 — Runtime: ThinkStreamSplitter, pi-agent-core TurnRunner & S
       (f): f is Extract<SseFrame, { type: "done" }> => f.type === "done",
     );
     expect(cacheDone).toBeDefined();
+    expect(writeUsage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      status: "completed", nodeId: cacheDone?.assistantNodeId, input: 120, output: 50,
+      cacheRead: 3400, cacheWrite: 80, totalTokens: 3650, estimatedTokens: 0, steps: 1,
+    }));
     expect(cacheDone?.promptTokens).toBe(3600);
     expect(cacheDone?.completionTokens).toBe(50);
     const cacheNode = cacheFixture.nodes.get(cacheDone!.assistantNodeId);
@@ -2085,7 +2116,9 @@ describe("Slice 3 — Runtime: ThinkStreamSplitter, pi-agent-core TurnRunner & S
       return stream;
     };
 
+    writeUsage.mockClear();
     const partialErrRunner = new TurnRunner({
+      writeUsage,
       store: partialErrFixture.store,
       resolveChatProvider: () => ({
         provider: FAUX_PROVIDER_RECORD,
@@ -2106,6 +2139,9 @@ describe("Slice 3 — Runtime: ThinkStreamSplitter, pi-agent-core TurnRunner & S
     expect(leafAfterErr?.role).toBe("assistant");
     expect(leafAfterErr?.content).toBe("半截剧情内容");
     expect(leafAfterErr?.metadata.finishReason).toBe("error");
+    expect(writeUsage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      nodeId: leafAfterErr?.id, status: "failed", source: "reported", totalTokens: 42,
+    }));
 
     // Subsequent swipe & continue on the session MUST succeed (no 400 dangling user leaf)
     const swipeFrames: SseFrame[] = [];

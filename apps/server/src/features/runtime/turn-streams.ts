@@ -1,6 +1,7 @@
 import type { SseFrame } from "@parallax/shared";
 import { AppError } from "../../lib/errors.ts";
 import { createId } from "../../lib/ids.ts";
+import { GenerationMeter, type UsageWriter } from "./generation-usage.ts";
 import type { TurnMode } from "./turn-input.ts";
 
 export interface PreparedStreamHandle {
@@ -19,6 +20,7 @@ interface ActiveSessionStream {
 }
 
 interface TurnStream {
+  readonly meter: GenerationMeter;
   readonly turnId: string;
   readonly signal: AbortSignal;
   readonly emit: (frame: SseFrame) => void;
@@ -30,6 +32,10 @@ interface TurnStream {
 
 /** One generation per session. Replacement aborts the old work without transferring ownership. */
 export class TurnStreams {
+  private readonly writeUsage?: UsageWriter;
+  constructor(writeUsage?: UsageWriter) {
+    this.writeUsage = writeUsage;
+  }
   private readonly activeStreams = new Map<string, ActiveSessionStream>();
 
   isSessionActive(sessionId: string): boolean {
@@ -92,6 +98,7 @@ export class TurnStreams {
       turnId: active.turnId,
       release,
       execute: async (emit, clientSignal, requestId) => {
+        const meter = new GenerationMeter(sessionId, active.turnId, mode, this.writeUsage);
         const emitWithRequestId =
           requestId !== undefined
             ? (frame: SseFrame) =>
@@ -113,7 +120,16 @@ export class TurnStreams {
           await work({
             turnId: active.turnId,
             signal: active.controller.signal,
-            emit: emitWithRequestId,
+            meter,
+            emit: (frame) => {
+              if (frame.type === "done") {
+                if (frame.assistantNodeId && mode !== "impersonate") meter.attach(frame.assistantNodeId);
+                meter.finish(frame.finishReason === "aborted" || active.controller.signal.aborted ? "aborted" : "completed");
+              } else if (frame.type === "error") {
+                meter.finish(active.controller.signal.aborted ? "aborted" : "failed");
+              }
+              emitWithRequestId(frame);
+            },
             isCurrent,
             canProceed: () => !active.controller.signal.aborted && isCurrent(),
             release,
@@ -121,6 +137,7 @@ export class TurnStreams {
         } finally {
           clientSignal?.removeEventListener("abort", onClientAbort);
           release();
+          meter.finish(active.controller.signal.aborted ? "aborted" : "failed");
         }
       },
     };

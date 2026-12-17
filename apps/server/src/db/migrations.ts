@@ -11,6 +11,7 @@ import { runImmediateTransaction } from "./database.ts";
 import { branchReferencesMigration } from "./branch-references-migration.ts";
 import { skillsMigration } from "./skills-migration.ts";
 import { workspaceWritesMigration } from "./workspace-writes-migration.ts";
+import { usageMigration } from "./usage-migration.ts";
 import { programsMigration } from "./programs-migration.ts";
 
 const MAX_PRE_MIGRATION_BACKUPS = 3;
@@ -1035,6 +1036,7 @@ export const MIGRATIONS: readonly Migration[] = [
   skillsMigration,
   workspaceWritesMigration,
   programsMigration,
+  usageMigration,
 ];
 
 export function runMigrations(

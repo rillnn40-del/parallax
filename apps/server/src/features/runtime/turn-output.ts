@@ -9,7 +9,7 @@ import {
   type SkillTraceItem,
   type SseFrame,
 } from "@parallax/shared";
-import { normalizeStepOutputTokens, readReasoningTokens } from "./pi-client.ts";
+import { createReportedUsage } from "./generation-usage.ts";
 import { type ThinkSplitChunk, ThinkStreamSplitter } from "./think-splitter.ts";
 import { checkReasoningAccounting } from "./turn-diagnostics.ts";
 import type { CompiledTurnPrompt } from "./turn-input.ts";
@@ -114,13 +114,7 @@ export function createTurnOutput(
   let splitter = new ThinkStreamSplitter();
   let visibleText = "";
   let thinkingText = "";
-  let promptTokens: number | null = null;
-  let cacheReadTokens: number | null = null;
-  let cacheWriteTokens: number | null = null;
-  let reasoningTokens: number | null = null;
-  let firstStepPromptTokens: number | null = null;
-  let llmStepCount = 0;
-  let completionTokens: number | null = null;
+  let reported = createReportedUsage();
   let finishReason = "stop";
   let errorMessage: string | null = null;
 
@@ -177,48 +171,14 @@ export function createTurnOutput(
       emitSplitChunks(splitter.flush());
       const assistantMsg = event.message;
       const { usage } = assistantMsg;
-      const stepPromptTokens =
-        usage.input + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0);
-      const stepReasoningTokens = readReasoningTokens(usage);
-      if (
-        stepPromptTokens > 0 ||
-        usage.output > 0 ||
-        usage.totalTokens > 0 ||
-        stepReasoningTokens !== null
-      ) {
-        llmStepCount += 1;
-        if (firstStepPromptTokens === null && stepPromptTokens > 0) {
-          firstStepPromptTokens = stepPromptTokens;
-        }
-        promptTokens = (promptTokens ?? 0) + stepPromptTokens;
-        if (
-          typeof usage.cacheRead === "number" &&
-          Number.isFinite(usage.cacheRead)
-        ) {
-          cacheReadTokens = (cacheReadTokens ?? 0) + usage.cacheRead;
-        }
-        if (
-          typeof usage.cacheWrite === "number" &&
-          Number.isFinite(usage.cacheWrite)
-        ) {
-          cacheWriteTokens = (cacheWriteTokens ?? 0) + usage.cacheWrite;
-        }
-        if (stepReasoningTokens !== null) {
-          reasoningTokens = (reasoningTokens ?? 0) + stepReasoningTokens;
-        }
-        const stepOutputTokens = normalizeStepOutputTokens({
-          stepPromptTokens,
-          rawOutputTokens: usage.output,
-          reasoningTokens: stepReasoningTokens,
-          totalTokens: usage.totalTokens,
-        });
+      if (usage) {
+        const { stepPromptTokens, stepReasoningTokens, stepOutputTokens } = reported.add(usage);
         if (api.startsWith("google-") && stepReasoningTokens !== null) {
           checkReasoningAccounting({
             sessionId, modelId, usage, visibleText,
             stepPromptTokens, stepReasoningTokens, stepOutputTokens,
           });
         }
-        completionTokens = (completionTokens ?? 0) + stepOutputTokens;
       }
       finishReason = assistantMsg.stopReason;
       if (assistantMsg.stopReason === "error") {
@@ -234,7 +194,7 @@ export function createTurnOutput(
     // A reasoning-only retry remains part of the same Pi loop. Keep its prior
     // thinking and cumulative usage, but don't carry a partial tag across steps.
     resetForEmptyProseRetry() {
-      reasoningTokens = null;
+      reported.resetReasoning();
       splitter = new ThinkStreamSplitter();
     },
     // Provider compatibility retries start fresh before any output is emitted.
@@ -242,24 +202,12 @@ export function createTurnOutput(
       errorMessage = null;
       finishReason = "stop";
       splitter = new ThinkStreamSplitter();
-      llmStepCount = 0;
-      firstStepPromptTokens = null;
-      promptTokens = null;
-      cacheReadTokens = null;
-      cacheWriteTokens = null;
-      reasoningTokens = null;
-      completionTokens = null;
+      reported = createReportedUsage();
     },
     snapshot: () => ({
       visibleText,
       thinkingText,
-      promptTokens,
-      cacheReadTokens,
-      cacheWriteTokens,
-      reasoningTokens,
-      firstStepPromptTokens,
-      llmStepCount,
-      completionTokens,
+      ...reported.snapshot(),
       finishReason,
       errorMessage,
     }),

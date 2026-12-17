@@ -56,6 +56,8 @@ import {
   resolveSlotProvider,
 } from "./features/providers/service.ts";
 import { resolveKnownModelContextWindow } from "./features/runtime/pi-client.ts";
+import { createUsageRoutes } from "./features/usage/routes.ts";
+import { recordUsage } from "./features/usage/service.ts";
 import { createRuntimeRoutes } from "./features/runtime/routes.ts";
 import {
   enrichLorebookIndexInDb,
@@ -628,6 +630,7 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
   };
 
   const turnRunner = new TurnRunner({
+    writeUsage: row => recordUsage(db, row),
     store: runtimeStore,
     resolveTurnSkills: ({ session, explicitSkillIds }) =>
       prepareTurnSkills({
@@ -738,6 +741,7 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
       });
       return c.json(payload, 200);
     })
+    .route("/api", createUsageRoutes(db))
     .route("/api", createToolRoutes(db, executions, mcp))
     .route("/api", createResultRoutes(db, text => boundProviderSecretMatcher(db)(text)))
     .route(

@@ -29,7 +29,7 @@ export async function setup(stdio = false, dbPath?: string, dice = false, custom
   const calls: unknown[] = [];
   const methods: string[] = [];
   const requests: string[] = [];
-  const state = { tools, reply: "OK", outputs: [] as unknown[], result: success as unknown, echoFailure: false, stall: false, respond: () => {}, batch: [{ q: input }] as unknown[], next: [] as unknown[][], second: false, clock: false, onModelRequest: undefined as undefined | ((count: number) => Promise<void> | void) };
+  const state = { usage: [] as object[], tools, reply: "OK", outputs: [] as unknown[], result: success as unknown, echoFailure: false, stall: false, respond: () => {}, batch: [{ q: input }] as unknown[], next: [] as unknown[][], second: false, clock: false, onModelRequest: undefined as undefined | ((count: number) => Promise<void> | void) };
   const server = createServer(async (req, res) => {
     if (req.method !== "POST") { res.writeHead(405).end(); return; }
     let body = "";
@@ -70,7 +70,7 @@ export async function setup(stdio = false, dbPath?: string, dice = false, custom
     const delta = batch.length ? { role: "assistant", tool_calls: batch.map((args, index) => ({
       index, id: `call_${requests.length}_${index}`, type: "function", function: { name: index && state.clock ? "datetime" : index && state.second ? other.alias : def.alias, arguments: JSON.stringify(args) },
     })) } : { role: "assistant", content: state.reply };
-    const chunk = { id: "chatcmpl-test", object: "chat.completion.chunk", model: modelId, created: 1,
+    const chunk = { usage: state.usage.shift(), id: "chatcmpl-test", object: "chat.completion.chunk", model: modelId, created: 1,
       choices: [{ index: 0, delta, finish_reason: batch.length ? "tool_calls" : "stop" }] };
     return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, { headers: { "Content-Type": "text/event-stream" } });
   } });
