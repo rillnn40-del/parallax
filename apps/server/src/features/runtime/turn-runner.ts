@@ -164,6 +164,14 @@ export interface TurnRunnerDeps extends TurnTimeouts {
     sessionId: string,
     confirmedAssistantNodeId: string,
   ) => void;
+  readonly onNormalTurnCommitted?: (args: {
+    readonly sessionId: string;
+    readonly character: CharacterDto;
+    readonly persona: UserPersonaDto | null;
+    readonly userNode: MessageNodeDto;
+    readonly assistantNode: MessageNodeDto;
+    readonly compiled: CompiledTurnPrompt;
+  }) => void;
   readonly outboundFetchImpl?: FetchImpl;
   readonly lookupFn?: LookupFn;
   readonly prefixDiagnostics?: WirePrefixDiagnosticsStore;
@@ -940,6 +948,22 @@ export class TurnRunner {
         summary.visibleText,
         metadata,
       );
+      if (
+        summary.visibleText.trim().length > 0 &&
+        !summary.errorMessage &&
+        !summary.aborted &&
+        !isSingularity &&
+        (summary.toolExchanges?.length ?? 0) === 0
+      ) {
+        this.deps.onNormalTurnCommitted?.({
+          sessionId,
+          character: resources.character,
+          persona: resources.persona,
+          userNode,
+          assistantNode,
+          compiled,
+        });
+      }
       const toolResultWarning = actions?.publish(assistantNode.id, assistantNode.content.length);
       release();
 

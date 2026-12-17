@@ -12,6 +12,10 @@ import {
 } from "@parallax/shared";
 import type { StaticRetrievalContext } from "./tool-retrieval.ts";
 import { compilePrompt } from "../prompts/compiler.ts";
+import type {
+  LoreHistoryReuseOverride,
+  LoreHistoryReusePlan,
+} from "../prompts/lore-history-reuse.ts";
 import { estimateTokens } from "../prompts/token-budget.ts";
 import { CONTINUE_DIRECTIVE_MARKER, IMPERSONATE_DIRECTIVE_MARKER } from "./faux-stream.ts";
 import { stripThinkTags } from "./think-splitter.ts";
@@ -34,6 +38,8 @@ export interface CompiledTurnPrompt {
     readonly sourceNodeIds?: readonly string[];
   }>;
   readonly historySourceNodeIds?: ReadonlyArray<readonly string[]>;
+  readonly loreHistoryReuse?: LoreHistoryReuseOverride;
+  readonly loreReusePlan?: LoreHistoryReusePlan;
   readonly outOfWindowNodeIds?: readonly string[];
   readonly injectedLoreIds?: readonly string[];
   readonly injectedMemoryIds?: readonly string[];
@@ -284,11 +290,13 @@ export function buildAgentInput(
   }
 
   const lastEntry = normalizedHistory.pop()!;
-  for (const entry of normalizedHistory) {
+  const loreReuse = compiled.loreHistoryReuse;
+  for (let idx = 0; idx < normalizedHistory.length; idx += 1) {
+    const entry = normalizedHistory[idx]!;
     if (entry.role === "user") {
       const userMsg: UserMessage = {
         role: "user",
-        content: entry.content,
+        content: loreReuse?.historyOverrides.get(idx) ?? entry.content,
         timestamp: now,
       };
       initialMessages.push(userMsg);
@@ -308,7 +316,9 @@ export function buildAgentInput(
   }
 
   let triggerContent = lastEntry.content;
-  if (usesCacheStableSplit) {
+  if (loreReuse) {
+    triggerContent = loreReuse.triggerContent;
+  } else if (usesCacheStableSplit) {
     const dynamicText = (compiled.dynamicContext ?? "").trim();
     const tailText = (compiled.postHistoryTail ?? "").trim();
     const parts: string[] = [lastEntry.content];

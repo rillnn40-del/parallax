@@ -23,6 +23,10 @@ import { estimateTokens } from "./token-budget.ts";
 
 export interface InjectedLoreSnippet {
   readonly id: string;
+  readonly bookId?: string;
+  readonly isPinned?: boolean;
+  readonly hasDynamicMacros?: boolean;
+  readonly triggerConfigDigest?: string;
   readonly name: string;
   readonly content: string;
   readonly position: string;
@@ -156,6 +160,14 @@ function buildLoreCandidates(args: {
     loreCandidates.push({
       id: `lore-${snippet.id}`,
       rawId: snippet.id,
+      ...(snippet.bookId !== undefined ? { bookId: snippet.bookId } : {}),
+      ...(snippet.isPinned !== undefined ? { isPinned: snippet.isPinned } : {}),
+      ...(snippet.hasDynamicMacros !== undefined
+        ? { hasDynamicMacros: snippet.hasDynamicMacros }
+        : {}),
+      ...(snippet.triggerConfigDigest !== undefined
+        ? { triggerConfigDigest: snippet.triggerConfigDigest }
+        : {}),
       label:
         expandedTitle.length > 0 ? `世界书：${expandedTitle}` : "世界书条目",
       tier: "knowledge",

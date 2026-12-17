@@ -42,6 +42,11 @@ import {
   buildGoldenPrompt,
   inspectSessionPrompt,
 } from "./features/prompts/golden-prompt.ts";
+import {
+  type LoreHistoryReuseOptions,
+  commitLoreHistoryReuse,
+  createLoreHistoryReuseStore,
+} from "./features/prompts/lore-history-reuse.ts";
 import { createWirePrefixDiagnosticsStore } from "./features/prompts/prefix-diagnostics.ts";
 import { createPromptRoutes } from "./features/prompts/routes.ts";
 import { ensureDefaultPromptPreset } from "./features/prompts/service.ts";
@@ -148,6 +153,8 @@ export interface ServerAppOptions {
   readonly staticDistDir?: string;
   readonly builtinSkillsDir?: string;
   readonly userSkillsDir?: string;
+  /** Off-by-default experimental history-anchored lore reuse (process-local, zero migrations). */
+  readonly experimentalLoreReuse?: LoreHistoryReuseOptions;
 }
 
 const APP_VERSION = "0.1.0";
@@ -484,6 +491,7 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
     onBeforeDeleteSessionInTx: (conn: SqliteDb, sessionId: string) => {
       clearFailedMemoryNodes(sessionId);
       wirePrefixDiagnostics.delete(sessionId);
+      loreHistoryReuseStore.deleteSession(sessionId);
       purgeSessionMemoryVecInTx(
         conn,
         sessionId,
@@ -589,6 +597,8 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
   };
 
   const wirePrefixDiagnostics = createWirePrefixDiagnosticsStore();
+  const loreHistoryReuseStore = createLoreHistoryReuseStore();
+  const loreReuseOpts = options.experimentalLoreReuse;
 
   const goldenPromptDeps: GoldenPromptDeps = {
     db,
@@ -619,9 +629,22 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
           : undefined,
       staticRetrievalBlock: retrievalCtx?.staticRetrievalBlock,
       extraStaticBookIds: retrievalCtx?.extraStaticBookIds,
+      ...(loreReuseOpts?.enabled
+        ? {
+            loreReuse: {
+              store: loreHistoryReuseStore,
+              options: loreReuseOpts,
+              hasActiveTools:
+                retrievalCtx !== null ||
+                Boolean(args.staticSkillsBlock) ||
+                Boolean(args.explicitSkillsBlock),
+            },
+          }
+        : {}),
     });
     return {
       ...out.compiled,
+      ...(out.loreReusePlan ? { loreReusePlan: out.loreReusePlan } : {}),
       retrievalContext: retrievalCtx,
       outOfWindowNodeIds: out.outOfWindowNodeIds,
       injectedLoreIds: out.inspector.triggeredLorebookIds,
@@ -711,6 +734,20 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
         allowCompensatingRetry: true,
       });
     },
+    onNormalTurnCommitted: loreReuseOpts?.enabled
+      ? ({ sessionId, character, persona, userNode, assistantNode, compiled }) => {
+          commitLoreHistoryReuse({
+            db,
+            store: loreHistoryReuseStore,
+            sessionId,
+            character,
+            persona,
+            userNode,
+            assistantNode,
+            plan: compiled.loreReusePlan,
+          });
+        }
+      : undefined,
     outboundFetchImpl: options.outboundFetchImpl,
     lookupFn: options.lookupFn,
     prefixDiagnostics: wirePrefixDiagnostics,
@@ -884,7 +921,7 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
             directorsNote,
             chatSlot?.modelId,
             modelContextWindow,
-            retrievalCtx || staticSkillsBlock
+            retrievalCtx || staticSkillsBlock || loreReuseOpts?.enabled
               ? {
                   ...(retrievalCtx
                     ? {
@@ -897,6 +934,16 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
                       }
                     : {}),
                   ...(staticSkillsBlock ? { staticSkillsBlock } : {}),
+                  ...(loreReuseOpts?.enabled
+                    ? {
+                        loreReuse: {
+                          store: loreHistoryReuseStore,
+                          options: loreReuseOpts,
+                          hasActiveTools:
+                            retrievalCtx !== null || Boolean(staticSkillsBlock),
+                        },
+                      }
+                    : {}),
                 }
               : undefined,
           );

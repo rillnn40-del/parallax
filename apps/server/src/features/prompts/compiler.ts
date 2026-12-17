@@ -16,11 +16,13 @@ import {
   resolvePresetTopology,
 } from "./compiler-core-tail.ts";
 import {
+  type DynamicLoreAssembly,
   allocateHistoryAndExamples,
   buildPromptInspectorPayload,
   enforceBudgetWithShedding,
   extractAncestryDialogAndSummaries,
 } from "./compiler-history.ts";
+import type { LoreHistoryReuseOverride } from "./lore-history-reuse.ts";
 import {
   type InjectedLoreSnippet,
   type InjectedMemorySnippet,
@@ -82,6 +84,8 @@ export interface CompilePromptOutput {
       readonly content: string;
     }>;
     readonly historySourceNodeIds?: ReadonlyArray<readonly string[]>;
+    readonly dynamicLoreAssembly?: DynamicLoreAssembly;
+    readonly loreHistoryReuse?: LoreHistoryReuseOverride;
     readonly estimatedPromptTokens: number;
     readonly rawEstimatedPromptTokens: number;
   };
@@ -349,6 +353,9 @@ export function compilePrompt(input: PromptCompilerInput): CompilePromptOutput {
       historySourceNodeIds: compiledMessages.map(
         ({ sourceNodeIds }) => sourceNodeIds ?? [],
       ),
+      ...(finalState.assembled.dynamicLoreAssembly
+        ? { dynamicLoreAssembly: finalState.assembled.dynamicLoreAssembly }
+        : {}),
       estimatedPromptTokens: finalState.usedTokens,
       rawEstimatedPromptTokens,
     },

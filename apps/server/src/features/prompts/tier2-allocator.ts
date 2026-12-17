@@ -11,6 +11,10 @@ export type NormalizedLorePosition = "before_char" | "after_char" | "at_depth";
 export interface LoreBlockRecord {
   readonly id: string;
   readonly rawId: string;
+  readonly bookId?: string;
+  readonly isPinned?: boolean;
+  readonly hasDynamicMacros?: boolean;
+  readonly triggerConfigDigest?: string;
   readonly label: string;
   readonly tier: "knowledge";
   readonly content: string;

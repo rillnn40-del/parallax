@@ -24,6 +24,14 @@ import {
   compilePrompt,
 } from "./compiler.ts";
 import { computePromptBudget } from "./compiler-core-tail.ts";
+import {
+  type LoreHistoryReuseOptions,
+  type LoreHistoryReusePlan,
+  type LoreHistoryReuseStore,
+  computeLoreTriggerConfigDigest,
+  hasDynamicLoreMacros,
+  planLoreHistoryReuse,
+} from "./lore-history-reuse.ts";
 import { estimateLoreTokens } from "./lore-tokens.ts";
 import { getDefaultPromptPreset } from "./service.ts";
 import { resolveStaticLoreSelection } from "./static-lore.ts";
@@ -49,9 +57,17 @@ export type BuildGoldenPromptArgs = Parameters<PromptCompilerFn>[0] & {
   readonly explicitSkillsBlock?: string;
   /** Optional `auto` books promoted statically when catalog compression is too low. */
   readonly extraStaticBookIds?: ReadonlySet<string>;
+  /** Optional off-by-default experimental history-anchored lore reuse context (read-only). */
+  readonly loreReuse?: {
+    readonly store: LoreHistoryReuseStore;
+    readonly options: LoreHistoryReuseOptions;
+    readonly hasActiveTools?: boolean;
+  };
 };
 
-export type GoldenPromptOutput = CompilePromptOutput;
+export type GoldenPromptOutput = CompilePromptOutput & {
+  readonly loreReusePlan?: LoreHistoryReusePlan;
+};
 
 function collectRoleLore(deps: GoldenPromptDeps, args: BuildGoldenPromptArgs) {
   const books = listLorebooks(deps.db, args.character.id);
@@ -135,9 +151,11 @@ function collectRoleLore(deps: GoldenPromptDeps, args: BuildGoldenPromptArgs) {
         (item) => item.entry.constant || pinnedLoreIdSet.has(item.entry.id),
       )
     : loreResult.triggered;
-  return [
+  const bookById = new Map(books.map((book) => [book.id, book] as const));
+  const loreSnippets = [
     ...staticLore.promotedEntries.map(({ entry }) => ({
       id: entry.id,
+      bookId: entry.lorebookId,
       name: entry.name || entry.keys[0] || entry.id,
       content: entry.content,
       position: entry.position,
@@ -147,21 +165,38 @@ function collectRoleLore(deps: GoldenPromptDeps, args: BuildGoldenPromptArgs) {
       staticLocked: true,
       triggerReason: "constant" as const,
     })),
-    ...effectiveTriggeredLore.map((item) => ({
-      id: item.entry.id,
-      name: item.entry.name || item.entry.keys[0] || item.entry.id,
-      content: item.entry.content,
-      position: item.entry.position,
-      depth: item.entry.depth,
-      insertionOrder: item.entry.insertionOrder,
-      constant: item.entry.constant,
-      ...(item.matchedInWindow ? { matchedInWindow: true } : {}),
-      ...(item.hitRecencyTier !== undefined
-        ? { hitRecencyTier: item.hitRecencyTier }
-        : {}),
-      triggerReason: item.triggerReason,
-    })),
+    ...effectiveTriggeredLore.map((item) => {
+      const parentBook = bookById.get(item.entry.lorebookId);
+      return {
+        id: item.entry.id,
+        bookId: item.entry.lorebookId,
+        isPinned: pinnedLoreIdSet.has(item.entry.id),
+        hasDynamicMacros:
+          hasDynamicLoreMacros(item.entry.name) ||
+          hasDynamicLoreMacros(item.entry.content),
+        ...(parentBook
+          ? {
+              triggerConfigDigest: computeLoreTriggerConfigDigest(
+                parentBook,
+                item.entry,
+              ),
+            }
+          : {}),
+        name: item.entry.name || item.entry.keys[0] || item.entry.id,
+        content: item.entry.content,
+        position: item.entry.position,
+        depth: item.entry.depth,
+        insertionOrder: item.entry.insertionOrder,
+        constant: item.entry.constant,
+        ...(item.matchedInWindow ? { matchedInWindow: true } : {}),
+        ...(item.hitRecencyTier !== undefined
+          ? { hitRecencyTier: item.hitRecencyTier }
+          : {}),
+        triggerReason: item.triggerReason,
+      };
+    }),
   ];
+  return { books, loreSnippets };
 }
 
 export async function buildGoldenPrompt(
@@ -172,7 +207,37 @@ export async function buildGoldenPrompt(
   const ancestryIds = args.ancestry.map((node) => node.id);
   const isActorMode = profile !== "rp" || args.mode !== "impersonate";
   const preset = profile === "rp" ? getDefaultPromptPreset(deps.db) : null;
-  const loreSnippets = profile === "general" ? [] : collectRoleLore(deps, args);
+  const roleLore =
+    profile === "general"
+      ? { books: [], loreSnippets: [] }
+      : collectRoleLore(deps, args);
+  const loreSnippets = roleLore.loreSnippets;
+
+  const finalizeWithLoreReuse = (output: CompilePromptOutput): GoldenPromptOutput => {
+    if (!args.loreReuse) {
+      return output;
+    }
+    const plan = planLoreHistoryReuse({
+      books: roleLore.books,
+      session: args.session,
+      character: args.character,
+      persona: args.persona,
+      ancestry: args.ancestry,
+      mode: args.mode,
+      hasActiveTools: args.loreReuse.hasActiveTools === true,
+      compiled: output.compiled,
+      store: args.loreReuse.store,
+      options: args.loreReuse.options,
+    });
+    return {
+      ...output,
+      compiled:
+        plan.usedReuse && plan.override
+          ? { ...output.compiled, loreHistoryReuse: plan.override }
+          : output.compiled,
+      loreReusePlan: plan,
+    };
+  };
 
   // Probe verbatim window synchronously before issuing any remote embedding HTTP.
   // Skip passive memory RAG when every ancestry turn fits verbatim AND no persistent
@@ -198,7 +263,7 @@ export async function buildGoldenPrompt(
   const windowProbe = compilePrompt(baseInput);
 
   if (profile === "general" && args.session.samplingParams.memoryExtractionEnabled !== true) {
-    return windowProbe;
+    return finalizeWithLoreReuse(windowProbe);
   }
   const hasWindowOverflow = windowProbe.outOfWindowNodeIds.length > 0;
   const shouldRunPassiveRag =
@@ -212,7 +277,7 @@ export async function buildGoldenPrompt(
     );
 
   if (!shouldRunPassiveRag) {
-    return windowProbe;
+    return finalizeWithLoreReuse(windowProbe);
   }
 
   const userFirstQuery = buildUserFirstRetrievalQuery(
@@ -251,9 +316,9 @@ export async function buildGoldenPrompt(
   const pass1 = await compileWithMemory(!hasWindowOverflow);
   // Persistent notes may evict an older turn. Re-evaluate the same preset and tool snapshot.
   if (!hasWindowOverflow && pass1.outOfWindowNodeIds.length > 0) {
-    return compileWithMemory(false);
+    return finalizeWithLoreReuse(await compileWithMemory(false));
   }
-  return pass1;
+  return finalizeWithLoreReuse(pass1);
 }
 
 export async function inspectSessionPrompt(
@@ -268,6 +333,11 @@ export async function inspectSessionPrompt(
     readonly staticRetrievalBlock?: string;
     readonly staticSkillsBlock?: string;
     readonly extraStaticBookIds?: ReadonlySet<string>;
+    readonly loreReuse?: {
+      readonly store: LoreHistoryReuseStore;
+      readonly options: LoreHistoryReuseOptions;
+      readonly hasActiveTools?: boolean;
+    };
   },
 ): Promise<CompilePromptOutput["inspector"]> {
   const detail = getSessionDetail(deps.db, sessionId);
@@ -299,6 +369,7 @@ export async function inspectSessionPrompt(
     staticRetrievalBlock: options?.staticRetrievalBlock,
     staticSkillsBlock: options?.staticSkillsBlock,
     extraStaticBookIds: options?.extraStaticBookIds,
+    loreReuse: options?.loreReuse,
   });
   return out.inspector;
 }

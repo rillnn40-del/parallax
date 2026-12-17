@@ -27,6 +27,7 @@ import {
   type MemoryBlockRecord,
   injectAtDepthLoreBlocks,
 } from "./tier2-allocator.ts";
+import type { LorebookTriggerReason } from "../lorebooks/evaluator.ts";
 import {
   estimateTokens,
   truncateTextToTokenBudget,
@@ -65,12 +66,36 @@ export interface HistoryAllocationResult {
   readonly remainingBudget: number;
 }
 
+export interface DynamicLoreAssemblyItem {
+  readonly entryId: string;
+  readonly bookId?: string;
+  readonly position: "before_char" | "after_char";
+  readonly triggerReason: LorebookTriggerReason;
+  readonly isPinned: boolean;
+  readonly hasDynamicMacros: boolean;
+  readonly triggerConfigDigest?: string;
+  readonly content: string;
+  readonly tokens: number;
+  readonly cost: number;
+}
+
+export interface DynamicLoreAssembly {
+  readonly worldKnowledgeIsFirstDynamic: boolean;
+  readonly dynamicLoreItems: readonly DynamicLoreAssemblyItem[];
+  readonly nonLoreDynamicParts: readonly string[];
+  readonly effectiveBudget: number;
+  readonly calibrationFactor: number;
+  readonly tier2HardCap: number;
+  readonly tier2UsedTokens: number;
+}
+
 export interface AssembledPromptParts {
   readonly staticSystemPrefix: string;
   readonly dynamicContext: string;
   readonly postHistoryTail: string;
   readonly compiledSystemPrompt: string;
   readonly compiledMessages: CompiledHistoryMessage[];
+  readonly dynamicLoreAssembly?: DynamicLoreAssembly;
 }
 
 export interface BudgetSheddingResult {
@@ -762,6 +787,9 @@ export function assemblePromptParts(args: {
   const dynamicParts: string[] = [];
   let constantLoreEmitted = false;
   let worldDynamicEmitted = false;
+  let worldKnowledgeIsFirstDynamic = false;
+  const dynamicLoreItems: DynamicLoreAssemblyItem[] = [];
+  let dynamicLorePrefixCount = 0;
 
   for (const identifier of topology.effectivePreIdentifiers) {
     if (identifier === "main_system") {
@@ -793,6 +821,30 @@ export function assemblePromptParts(args: {
         constantLoreEmitted = true;
       }
       if (topology.worldKnowledgeEnabled && !topology.worldIsPostHistory) {
+        if (dynamicParts.length === 0) {
+          worldKnowledgeIsFirstDynamic = true;
+          for (const pos of ["before_char", "after_char"] as const) {
+            for (const block of loreBlocks) {
+              if (block.included && !block.isConstant && block.position === pos) {
+                dynamicLoreItems.push({
+                  entryId: block.rawId,
+                  ...(block.bookId !== undefined ? { bookId: block.bookId } : {}),
+                  position: pos,
+                  triggerReason: block.triggerReason,
+                  isPinned: block.isPinned === true || block.triggerReason === "pinned",
+                  hasDynamicMacros: block.hasDynamicMacros === true,
+                  ...(block.triggerConfigDigest !== undefined
+                    ? { triggerConfigDigest: block.triggerConfigDigest }
+                    : {}),
+                  content: block.content,
+                  tokens: block.tokens,
+                  cost: block.cost,
+                });
+              }
+            }
+          }
+          dynamicLorePrefixCount = dynamicLoreItems.length;
+        }
         pushDynamicKnowledgeParts(
           dynamicParts,
           loreBlocks,
@@ -923,6 +975,17 @@ export function assemblePromptParts(args: {
     postHistoryTail,
     compiledSystemPrompt,
     compiledMessages: atDepthResult.messages,
+    dynamicLoreAssembly: {
+      worldKnowledgeIsFirstDynamic,
+      dynamicLoreItems,
+      nonLoreDynamicParts: worldKnowledgeIsFirstDynamic
+        ? dynamicParts.slice(dynamicLorePrefixCount)
+        : dynamicParts,
+      effectiveBudget: 0,
+      calibrationFactor: args.calibrationFactor,
+      tier2HardCap: 0,
+      tier2UsedTokens: 0,
+    },
   };
 }
 
@@ -1107,8 +1170,25 @@ export function enforceBudgetWithShedding(args: {
     }
   }
 
+  const tier2HardCap = Math.floor(effectiveBudget * 0.35);
+  const tier2UsedTokens =
+    computeCurrentLoreCost(loreBlocks) +
+    computeCurrentMemoryCost(memorySections, args.memoryHeaderCost);
+  const finalAssembled: AssembledPromptParts = assembled.dynamicLoreAssembly
+    ? {
+        ...assembled,
+        dynamicLoreAssembly: {
+          ...assembled.dynamicLoreAssembly,
+          effectiveBudget,
+          calibrationFactor,
+          tier2HardCap,
+          tier2UsedTokens,
+        },
+      }
+    : assembled;
+
   return {
-    assembled,
+    assembled: finalAssembled,
     usedTokens,
     includedVerbatimTurns,
     droppedVerbatimTurns,
