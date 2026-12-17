@@ -2692,17 +2692,24 @@ describe("Slice 3 — Runtime: ThinkStreamSplitter, pi-agent-core TurnRunner & S
       content: "潮汐读数如何？",
     });
 
-    // Final trigger prompt orders dynamicContext -> user text -> postHistoryTail
+    // Final trigger prompt orders user text -> dynamicContext -> postHistoryTail
+    // so turn 2's verbatim history user message shares an exact prefix with turn 1's trigger prompt.
+    const prompt1Text =
+      typeof turn1.prompts[0]?.content === "string"
+        ? turn1.prompts[0].content
+        : "";
+    expect(prompt1Text.startsWith("潮汐读数如何？")).toBe(true);
+
     const prompt2Text =
       typeof turn2.prompts[0]?.content === "string"
         ? turn2.prompts[0].content
         : "";
-    const dynIdx = prompt2Text.indexOf("灯塔重启。");
     const userIdx = prompt2Text.indexOf("立刻查看灯塔。");
+    const dynIdx = prompt2Text.indexOf("灯塔重启。");
     const tailIdx = prompt2Text.indexOf("加快冲突推进。");
-    expect(dynIdx).toBeGreaterThan(-1);
-    expect(userIdx).toBeGreaterThan(dynIdx);
-    expect(tailIdx).toBeGreaterThan(userIdx);
+    expect(userIdx).toBe(0);
+    expect(dynIdx).toBeGreaterThan(userIdx);
+    expect(tailIdx).toBeGreaterThan(dynIdx);
   });
 
   it("Slice 4C: DELETE /messages/:nodeId returns 409 while streaming, swipe supports trailing user node & auto-aborts active stream with generation fence", async () => {

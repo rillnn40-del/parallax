@@ -244,9 +244,11 @@ function createEmptyUsage() {
  * `postHistoryTail`) are provided, emits strictly ONE leading `SystemMessage`
  * carrying only `staticSystemPrefix` (byte-stable across turns and immune to
  * `pi-ai`'s `collapseSystemMessages` across OpenAI, Anthropic, and Google),
- * preserves prior history messages verbatim for prefix caching, and brackets the
- * final user trigger message with `dynamicContext` before and `postHistoryTail`
- * strictly after the conversation history.
+ * preserves prior history messages verbatim for prefix caching, and appends
+ * `dynamicContext` (`<context_reference>`) and `postHistoryTail`
+ * (`<post_history_directives>`) after the final user message text so the
+ * cross-turn shared prefix extends through the previous turn's verbatim user
+ * prose instead of diverging at offset 0.
  */
 export function buildAgentInput(
   compiled: CompiledTurnPrompt,
@@ -309,11 +311,10 @@ export function buildAgentInput(
   if (usesCacheStableSplit) {
     const dynamicText = (compiled.dynamicContext ?? "").trim();
     const tailText = (compiled.postHistoryTail ?? "").trim();
-    const parts: string[] = [];
+    const parts: string[] = [lastEntry.content];
     if (dynamicText.length > 0) {
       parts.push(`<context_reference>\n${dynamicText}\n</context_reference>`);
     }
-    parts.push(lastEntry.content);
     if (tailText.length > 0) {
       parts.push(
         `<post_history_directives>\n${tailText}\n</post_history_directives>`,
