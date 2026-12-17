@@ -18,6 +18,8 @@ import {
   UpdateMcpPreferencesInputSchema,
   UpdateMcpServerInputSchema,
 } from "@parallax/shared";
+import { ApiHttpError } from "../../../lib/api.ts";
+import { formatMcpError } from "../mcp/mcpPresentation.ts";
 import { queryKeys } from "../../../lib/queryKeys.ts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -155,6 +157,8 @@ function toDto(entry: StoredServer): McpServerDto {
 
 class StatefulMcpBackend {
   servers = new Map<string, StoredServer>();
+  connectionError: number | null = null;
+  testPending?: Promise<void>;
   connections = new Map<string, McpConnection>();
   discoveredToolsByServerId = new Map<string, Array<{ name: string }>>();
   characters: CharacterDto[] = [TEST_CHARACTER];
@@ -570,6 +574,8 @@ class StatefulMcpBackend {
         const op = connMatch[2];
         const existing = this.servers.get(id);
         if (op === "connection" && method === "GET") {
+          if (this.connectionError === 0) throw new TypeError("network failure");
+          if (this.connectionError) return errorResponse(this.connectionError, "UNAVAILABLE", "private");
           const snap = this.getConnectionSnapshot(id);
           if (!snap) {
             return errorResponse(404, "MCP_SERVER_NOT_FOUND", "Service not found.");
@@ -620,6 +626,7 @@ class StatefulMcpBackend {
           }
           if (op === "test") {
             this.testCount += 1;
+            await this.testPending;
             return new Response(null, { status: 204 });
           }
           if (op === "connect") {
@@ -892,6 +899,41 @@ afterEach(() => {
 });
 
 describe("P4 MCP Services UI — local stdio, remote http, write-only secrets & trust lifecycle", () => {
+  it.each([500, 503, 404, 0])("distinguishes connection GET %i from a disconnected service in list and editor", async status => {
+    const backend = new StatefulMcpBackend();
+    const server = backend.seedServer({ transport: "http", name: "服务一",
+      url: "https://a.example.com/mcp", useOutboundProxy: false, bearerToken: null }, { trusted: true, version: 1 });
+    backend.connectionError = status;
+    for (const suffix of ["", "&id=" + server.id]) {
+      const { queryClient, unmount } = await renderApp("/app?view=tools&tab=servers" + suffix, backend);
+      const badge = await screen.findByTestId(suffix ? "mcp-edit-conn-badge" : "mcp-conn-badge-" + server.id);
+      await waitFor(() => expect(queryClient.getQueryState(queryKeys.mcpConnection(server.id))?.status)
+        .toBe(status === 404 ? "success" : "error"));
+      await waitFor(() => expect(badge.textContent).toContain(status === 404 ? "未连接" : "状态获取失败"));
+      unmount();
+    }
+  });
+
+  it("labels a pending connection test without replacing the controls", async () => {
+    const backend = new StatefulMcpBackend();
+    const server = backend.seedServer({ transport: "http", name: "服务一",
+      url: "https://a.example.com/mcp", useOutboundProxy: false, bearerToken: null }, { trusted: true, version: 1 });
+    let finish!: () => void;
+    backend.testPending = new Promise(resolve => { finish = resolve; });
+    await renderApp("/app?view=tools&tab=servers&id=" + server.id, backend);
+    fireEvent.click(await screen.findByTestId("mcp-edit-test-btn"));
+    try {
+      await waitFor(() => expect(backend.testCount).toBe(1));
+      expect(screen.getByTestId("mcp-edit-conn-badge").textContent).toBe("测试中…");
+      expect(screen.getByTestId("mcp-edit-test-btn")).toBeTruthy();
+    } finally { finish(); }
+  });
+
+  it("explains how to replace protected headers", () => {
+    const error = new ApiHttpError("private", 400, "MCP_HEADERS_REQUIRED");
+    expect(formatMcpError(error, "失败").message).toContain("请求头");
+  });
+
   it.each(["name", "url"])("keeps the original version for a dirty MCP %s after refetch", async (field) => {
     const backend = new StatefulMcpBackend();
     const server = backend.seedServer({ transport: "http", name: "服务一",

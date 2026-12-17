@@ -174,9 +174,121 @@ afterEach(() => {
   cleanup();
   window.localStorage.clear();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe("ChatStage hero view contracts", () => {
+  it("retries a dropped image without losing a text draft or sending failed uploads", async () => {
+    const api = vi.fn().mockResolvedValueOnce(Response.json({ error: { code: "IMAGE_INVALID", message: "bad" } }, { status: 400 }))
+      .mockResolvedValueOnce(Response.json({ id: "img_" + "1".repeat(32), kind: "image", mime: "image/jpeg",
+        width: 12, height: 10, bytes: 120 }));
+    vi.stubGlobal("fetch", api);
+    const { props } = renderChatStage({ chatSupportsImages: true });
+    fireEvent.change(screen.getByTestId("composer-textarea"), { target: { value: "看看这张图" } });
+    fireEvent.drop(screen.getByTestId("composer-dock"), { dataTransfer: {
+      files: [new File(["x"], "1.jpg", { type: "image/jpeg" })],
+    } });
+    const retry = await screen.findByText("重试");
+    fireEvent.click(screen.getByTestId("composer-send-btn"));
+    expect(props.onSendTurn).not.toHaveBeenCalled();
+    fireEvent.click(retry);
+    await screen.findByAltText("待发送图片 1");
+    fireEvent.click(screen.getByTestId("composer-send-btn"));
+    await waitFor(() => expect(props.onSendTurn).toHaveBeenCalledWith("看看这张图", "", undefined, ["img_" + "1".repeat(32)]));
+  });
+
+  it("keeps a pending image on its original branch and displays a text-only model warning", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ id: "img_" + "e".repeat(32),
+      kind: "image", mime: "image/png", bytes: 90, width: 8, height: 8 })));
+    const { props, rerender } = renderChatStage({ chatSupportsImages: true });
+    fireEvent.change(screen.getByLabelText("选择本地图片"), { target: {
+      files: [new File(["x"], "a.png", { type: "image/png" })],
+    } });
+    await screen.findByAltText("待发送图片 1");
+    const switchLeaf = (leaf: string) => rerender(
+      <AppToastProvider><ActionTooltipProvider><ChatStage {...props} sessionDetail={{
+        ...props.sessionDetail!, session: { ...props.sessionDetail!.session, activeLeafId: leaf },
+      }} /></ActionTooltipProvider></AppToastProvider>);
+    switchLeaf("other");
+    expect(screen.queryByAltText("待发送图片 1")).toBeNull();
+    switchLeaf("n_1");
+    await screen.findByAltText("待发送图片 1");
+    fireEvent.click(screen.getByLabelText("移除图片 1"));
+  });
+
+  it("orders image-only messages and restores rolled-back attachments in their own session", async () => {
+    let seq = 0;
+    const fetchImage = vi.fn(async () => Response.json({ id: "img_" + String(++seq).padStart(32, "0"),
+      kind: "image", width: 32, height: 24, mime: "image/png", bytes: 60 }, { status: 201 }));
+    vi.stubGlobal("fetch", fetchImage);
+    const send = vi.fn(async () => ({ ok: true, aborted: true, rolledBack: true }));
+    const { props, rerender } = renderChatStage({ sessionId: "image-test", chatSupportsImages: true, onSendTurn: send });
+    const file = new File(["content"], "sample.png", { type: "image/png" });
+    fireEvent.change(screen.getByLabelText("选择本地图片"), { target: { files: [file] } });
+    fireEvent.paste(screen.getByTestId("composer-textarea"), { clipboardData: { files: [file] } });
+    await waitFor(() => expect(screen.getAllByRole("img", { name: /待发送图片/ })).toHaveLength(2));
+    fireEvent.click(screen.getByLabelText("前移图片 2"));
+    fireEvent.click(screen.getByTestId("composer-send-btn"));
+    await waitFor(() => expect(send).toHaveBeenCalledWith("", "", undefined,
+      [2, 1].map(n => "img_" + String(n).padStart(32, "0"))));
+    const switchTo = (sessionId: string, vision: boolean) => rerender(
+      <AppToastProvider><ActionTooltipProvider><ChatStage {...props} sessionId={sessionId}
+        chatSupportsImages={vision} /></ActionTooltipProvider></AppToastProvider>);
+    switchTo("different", true);
+    expect(screen.queryByAltText(/待发送图片/)).toBeNull();
+    switchTo("image-test", false);
+    expect(await screen.findByText(/切换.*视觉模型/)).toBeTruthy();
+    fireEvent.click(screen.getByTestId("composer-send-btn"));
+    expect(send).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByLabelText("移除图片 1"));
+    fireEvent.click(screen.getByLabelText("移除图片 1"));
+  });
+
+  it("opens only the image actually bound to an assistant reference", async () => {
+    const { props, unmount } = renderChatStage();
+    unmount();
+    const id = "img_" + "a".repeat(32);
+    renderChatStage({ sessionDetail: { ...props.sessionDetail!, ancestry: [
+      makeNode({ id: "photo", role: "user", content: "", attachments: [
+        { id, mime: "image/png", kind: "image", width: 32, height: 24, bytes: 60 },
+      ] }),
+      makeNode({ parentId: "photo", content: "左边 [[image:1]] 和 [[image:2]]", metadata: { imageSources: [{ id, nodeId: "photo" }] } }),
+    ] } });
+    expect(screen.getByAltText("消息图片 1").getAttribute("src")).toContain(id);
+    expect(screen.queryByLabelText("查看引用图片 2")).toBeNull();
+    fireEvent.click(await screen.findByLabelText("查看引用图片 1"));
+    expect((await screen.findByTestId("doc-image-zoom-overlay")).querySelector("img")?.src).toContain(id);
+  });
+
+  it("keeps stale rows visible but blocks actions during a session switch", () => {
+    const { props } = renderChatStage({ sessionId: "s_2" });
+    const row = screen.getByTestId("turn-row-n_1");
+    expect(row.textContent).toContain("海风真冷");
+    fireEvent.click(screen.getByRole("button", { name: "星标" }));
+    fireEvent.click(screen.getByRole("button", { name: "重掷" }));
+    expect(props.onToggleStar).not.toHaveBeenCalled();
+    expect(props.onSwipeNode).not.toHaveBeenCalled();
+    expect(row.closest("[inert]")).toBeTruthy();
+  });
+
+  it.each([
+    ["从此轮轮回", "loop-fork-dialog"],
+    ["删除此轮及后续", "delete-subtree-dialog"],
+  ] as const)("clears %s when the active session changes", async (action, id) => {
+    const { props, rerender } = renderChatStage();
+    fireEvent.click(screen.getByRole("button", { name: "更多消息操作" }));
+    fireEvent.click(await screen.findByText(action));
+    await screen.findByTestId(id);
+    const changeSession = (sessionId: string) => rerender(
+      <AppToastProvider><ActionTooltipProvider>
+        <ChatStage {...props} sessionId={sessionId} />
+      </ActionTooltipProvider></AppToastProvider>,
+    );
+    changeSession("s_2");
+    changeSession("s_1");
+    await waitFor(() => expect(screen.queryByTestId(id)).toBeNull());
+  });
+
   it("shows only the active reply's latest generation and identifies local estimates", async () => {
     const { props, unmount } = renderChatStage();
     unmount();
@@ -468,6 +580,7 @@ describe("ChatStage hero view contracts", () => {
 
   it("renders legacy metadata.sceneBrief read-only and uses [自动|深查] mode labels on new-chat stage", () => {
     renderChatStage({
+      sessionId: "s_legacy",
       sessionDetail: {
         session: {
           id: "s_legacy",
@@ -485,6 +598,7 @@ describe("ChatStage hero view contracts", () => {
         ancestry: [
           makeNode({
             id: "n_legacy",
+            sessionId: "s_legacy",
             content: "旧灯塔的钟声沉沉响起。",
             metadata: {
               sceneBrief: "历史只读简报：海雾刚漫上防波堤。",

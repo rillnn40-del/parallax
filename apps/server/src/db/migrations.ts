@@ -11,6 +11,7 @@ import { runImmediateTransaction } from "./database.ts";
 import { branchReferencesMigration } from "./branch-references-migration.ts";
 import { skillsMigration } from "./skills-migration.ts";
 import { workspaceWritesMigration } from "./workspace-writes-migration.ts";
+import { mediaMigration } from "./media-migration.ts";
 import { usageMigration } from "./usage-migration.ts";
 import { programsMigration } from "./programs-migration.ts";
 
@@ -1044,6 +1045,7 @@ export const MIGRATIONS: readonly Migration[] = [
       db.exec("ALTER TABLE lorebook_entries ADD COLUMN ignored_phrases_json TEXT NOT NULL DEFAULT '[]'");
     },
   },
+  mediaMigration,
 ];
 
 export function runMigrations(

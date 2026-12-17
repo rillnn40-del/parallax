@@ -335,11 +335,11 @@ export function ToolsView({
 
   const counts = useMemo(() => {
     let knowledge = 0;
-    let action = 0;
+    let action = offlineMcpTools.length;
     let builtin = 0;
-    let mcp = 0;
+    let mcp = offlineMcpTools.length;
     let enabled = 0;
-    let disabled = 0;
+    let disabled = offlineMcpTools.length;
     for (const row of rows) {
       if (row.definition.category === "knowledge") {
         knowledge += 1;
@@ -358,7 +358,7 @@ export function ToolsView({
       }
     }
     return {
-      total: rows.length,
+      total: rows.length + offlineMcpTools.length,
       knowledge,
       action,
       builtin,
@@ -366,7 +366,7 @@ export function ToolsView({
       enabled,
       disabled,
     };
-  }, [rows]);
+  }, [offlineMcpTools.length, rows]);
 
   const trimmedQuery = search.debouncedValue.trim();
   const normalizedQuery = trimmedQuery.toLowerCase();
@@ -492,7 +492,7 @@ export function ToolsView({
             </h1>
             {activeTab === "catalog" ? (
               <span className="oa-tnum shrink-0 font-mono text-oa-ctl text-[var(--oa-ink-3)]">
-                {String(rows.length)}
+                {String(counts.total)}
               </span>
             ) : activeTab === "workspaces" && workspacesQuery.data ? (
               <span
@@ -783,7 +783,7 @@ export function ToolsView({
             <div className="mb-3">
               <ActiveFilterStrip
                 chips={activeFilterChips}
-                summary={`显示 ${String(filteredRows.length)} / ${String(rows.length)} 项`}
+                summary={`显示 ${String(filteredRows.length + filteredOfflineTools.length)} / ${String(counts.total)} 项`}
                 onClear={resetFilters}
                 clearTestId="tools-filter-clear"
               />
@@ -972,7 +972,7 @@ export function ToolsView({
                               本机标记只读
                               <OaSwitch testId={`tool-read-only-${definition.toolId}`}
                                 ariaLabel={`标记「${row.cleanDisplayName}」为只读，自动批准时免确认`}
-                                checked={draft.readOnlyMarks[definition.fingerprint] ?? !!policy?.tools.find(t => t.toolId === definition.toolId)?.readOnly}
+                                checked={draft.readOnlyMarks[definition.fingerprint] ?? !!policyById.get(definition.toolId)?.readOnly}
                                 disabled={draft.isSaving || !policy}
                                 onCheckedChange={checked => draft.setReadOnlyMarks(prev => ({ ...prev, [definition.fingerprint]: checked }))} />
                             </span>

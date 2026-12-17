@@ -498,6 +498,8 @@ describe("WorkspaceShell dual-tab rail, Option C footer, Ctrl+K & dirty guard", 
 
     const dialog = await screen.findByTestId("dirty-leave-dialog");
     expect(dialog.textContent).toContain("林暮零");
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    expect(screen.queryByTestId("command-palette")).toBeNull();
     expect(screen.getByRole("button", { name: "继续编辑" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "放弃改动" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "保存并离开" })).toBeTruthy();

@@ -1,4 +1,4 @@
-import { expandNameMacros } from "@parallax/shared";
+import { IMAGE_LIMITS, expandNameMacros } from "@parallax/shared";
 import type {
   CharacterDto,
   MessageNodeDto,
@@ -16,12 +16,12 @@ import {
   resolvePresetTopology,
 } from "./compiler-core-tail.ts";
 import {
-  type DynamicLoreAssembly,
   allocateHistoryAndExamples,
-  buildPromptInspectorPayload,
-  enforceBudgetWithShedding,
   extractAncestryDialogAndSummaries,
 } from "./compiler-history.ts";
+import type { DynamicLoreAssembly } from "./compiler-assembly.ts";
+import { buildPromptInspectorPayload } from "./compiler-inspector.ts";
+import { enforceBudgetWithShedding } from "./compiler-budget.ts";
 import type { LoreHistoryReuseOverride } from "./lore-history-reuse.ts";
 import {
   type InjectedLoreSnippet,
@@ -75,6 +75,7 @@ export interface PromptCompilerInput {
 
 export interface CompilePromptOutput {
   readonly compiled: {
+    readonly imageBudget?: number;
     readonly systemPrompt: string;
     readonly staticSystemPrefix: string;
     readonly dynamicContext: string;
@@ -127,12 +128,16 @@ export function compilePrompt(input: PromptCompilerInput): CompilePromptOutput {
     });
 
   // 1. Compute effective prompt input budget (default soft budget: 65,536, clamped by known model window)
-  const { effectiveBudget } = computePromptBudget({
+  const { effectiveBudget: totalBudget } = computePromptBudget({
     budgetTokens: input.budgetTokens,
     maxResponseReserveTokens: input.maxResponseReserveTokens,
     modelContextWindow: input.modelContextWindow,
     samplingParams: input.session.samplingParams,
   });
+
+  const imageCount = input.ancestry.reduce((count, node) => count + (node.attachments?.length ?? 0), 0);
+  const imageBudget = Math.min(imageCount, IMAGE_LIMITS.context, Math.floor(totalBudget / 2048));
+  const effectiveBudget = totalBudget - imageBudget * 1024;
 
   // 2. Resolve active preset block topology (`prompt_blocks`) & collect Tier 1 candidates
   const topology = profile === "rp" ? resolvePresetTopology(input.presetBlocks) : {
@@ -305,6 +310,7 @@ export function compilePrompt(input: PromptCompilerInput): CompilePromptOutput {
     sessionId: input.session.id,
     activeLeafId,
     effectiveBudget,
+    imageReserveTokens: imageBudget * 1024,
     usedTokens: finalState.usedTokens,
     calibrationFactor,
     antiGodmoddingEnabled: tier1Candidates.antiGodmoddingEnabled,
@@ -345,6 +351,7 @@ export function compilePrompt(input: PromptCompilerInput): CompilePromptOutput {
 
   return {
     compiled: {
+      ...(imageCount ? { imageBudget } : {}),
       systemPrompt: compiledSystemPrompt,
       staticSystemPrefix,
       dynamicContext,

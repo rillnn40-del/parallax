@@ -26,6 +26,7 @@ const MESSAGE_OVERHEAD_TOKENS = 4;
 export type TurnMode = "turn" | "swipe" | "continue" | "impersonate";
 
 export interface CompiledTurnPrompt {
+  readonly imageBudget?: number;
   /** In-process only. The declaration set must match the pre-await prompt snapshot. */
   readonly retrievalContext?: StaticRetrievalContext | null;
   readonly systemPrompt: string;

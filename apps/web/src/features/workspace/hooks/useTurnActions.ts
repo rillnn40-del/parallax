@@ -26,9 +26,10 @@ export function useTurnActions({
       readonly content: string;
       readonly directorsNote?: string;
       readonly skillIds?: readonly string[];
+      readonly attachmentIds?: readonly string[];
     }) => {
       const trimmed = args.content.trim();
-      if (trimmed.length === 0) {
+      if (trimmed.length === 0 && !args.attachmentIds?.length) {
         return { ok: false as const };
       }
       const note = args.directorsNote?.trim();
@@ -40,10 +41,11 @@ export function useTurnActions({
         url: `/api/sessions/${encodeURIComponent(args.sessionId)}/turns`,
         body: {
           content: trimmed,
+          ...(args.attachmentIds?.length ? { attachmentIds: [...args.attachmentIds] } : {}),
           ...(note && note.length > 0 ? { directorsNote: note } : {}),
           ...(skillIds && skillIds.length > 0 ? { skillIds } : {}),
         },
-        optimisticUserText: trimmed,
+        optimisticUserText: trimmed || "图片消息",
         onExecutionUpdate: (execution) => {
           if (
             execution.status === "pending_approval" ||

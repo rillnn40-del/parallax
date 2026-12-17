@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import {
+  type RetrievalDegradedReason,
   type MemoryGraphEdge,
   type MemoryGraphNode,
   type MemoryGraphPayload,
@@ -98,7 +99,7 @@ export interface RetrieveMemoriesResult {
   readonly memories: MemoryItemDto[];
   readonly items: RetrievedMemoryEntry[];
   readonly vectorBackend: "sqlite-vec" | "fts5-fallback";
-  readonly degradedReason: string | null;
+  readonly degradedReason: RetrievalDegradedReason | "aborted" | null;
 }
 
 const MAX_GRAPH_NODES = 300;
@@ -761,11 +762,13 @@ export async function retrieveAncestryMemories(
   let embeddingTimedOut =
     options.precomputedQueryEmbedding === null &&
     options.precomputedEmbeddingTimedOut === true;
+  const slot = options.precomputedQueryEmbedding === undefined && embeddingQueryText.length > 0
+    ? resolveEmbeddingSlot(deps) : undefined;
   const queryEmbedding =
     options.precomputedQueryEmbedding !== undefined
       ? options.precomputedQueryEmbedding
-      : embeddingQueryText.length > 0
-        ? await requestEmbedding(embeddingQueryText, resolveEmbeddingSlot(deps), {
+      : slot
+        ? await requestEmbedding(embeddingQueryText, slot, {
             fetchImpl: deps.fetchImpl,
             lookupFn: deps.lookupFn,
             signal: options.signal,
@@ -787,8 +790,9 @@ export async function retrieveAncestryMemories(
   }
 
   let vectorBackend: "sqlite-vec" | "fts5-fallback" = "fts5-fallback";
-  let degradedReason: string | null =
-    queryEmbedding === null && embeddingTimedOut ? "embedding_timeout" : null;
+  let degradedReason: RetrievalDegradedReason | null =
+    queryEmbedding === null && embeddingTimedOut ? "embedding_timeout"
+      : slot === null ? "no_embedding_slot" : null;
   const vecRanks = new Map<string, number>();
   const cosineRanks = new Map<string, number>();
   const cachedReadOnlyVecById = new Map<string, Float32Array>();

@@ -3,6 +3,7 @@ import {
   type MessageNodeDto,
   type ToolResultSummary,
 } from "@parallax/shared";
+import { ImagePreview } from "./ChatImages.tsx";
 import type { ReactNode } from "react";
 import type { Components } from "react-markdown";
 import { ActionTooltip } from "../shared/ActionTooltip.tsx";
@@ -24,7 +25,7 @@ export interface ReplySources {
   readonly node: MessageNodeDto;
   readonly results: readonly ToolResultSummary[];
   readonly bindings?: readonly ToolResultBinding[];
-  readonly open: (summary: ToolResultSummary) => void;
+  readonly open?: (summary: ToolResultSummary) => void;
   readonly characterName: string;
   readonly personaName: string;
   readonly disableNameMacros: boolean;
@@ -69,7 +70,7 @@ export function ReplyFooter({
           key={result.executionId}
           type="button"
           data-testid={`turn-tool-result-ref-${result.executionId}`}
-          onClick={() => onOpenToolResult(result)}
+          onClick={() => onOpenToolResult?.(result)}
           className="group/ref -mx-1.5 inline-flex max-w-full items-center gap-1.5 rounded-[var(--oa-r-in)] px-1.5 py-0.5 text-left text-oa-meta text-[var(--oa-gold)] transition-[background-color,color] duration-[120ms] hover:bg-[var(--oa-gold-soft)]"
         >
           <ResultKindIcon kind={result.kind} />
@@ -254,7 +255,7 @@ function inlineSource(
       tooltip={tooltipText}
       aria-label={`查看来源 ${String(source.refNumber)}：${tooltipText}`}
       data-testid={`reply-inline-ref-${String(source.refNumber)}`}
-      onClick={() => open(source)}
+      onClick={() => open?.(source)}
       className="inline rounded-[2px] px-0.5 text-[var(--oa-gold)] underline decoration-[var(--oa-gold-line)] underline-offset-4 transition-[background-color,color,text-decoration-color] duration-[120ms] hover:bg-[var(--oa-gold-soft)] hover:decoration-[var(--oa-gold)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--oa-gold)]"
     >
       {shortLabel}
@@ -293,6 +294,8 @@ export function replyReferences(
     decorate: Decorate,
   ) => ReactNode,
 ) {
+  const images = sources.node.role === "assistant" ? sources.node.metadata.imageSources : undefined;
+  const markers = new RegExp(INLINE_REF_MARKER_RE.source + String.raw`|\[\[image:([1-9]\d?)\]\]`, "g");
   const expandedOffsets = eligibleExpandedOffsets(sources);
   const plugin = () => (tree: MarkdownNode) => {
     const used = new Set<string>();
@@ -305,7 +308,7 @@ export function replyReferences(
         if (child.type !== "text") return visit(child);
         const text = child.value;
         const start = child.position?.start.offset;
-        if (!text?.includes("[[ref:") || start === undefined) return;
+        if (!text?.includes("[[") || start === undefined) return;
         const end = child.position?.end.offset;
         if (end === undefined) return;
         const hits = textBindings(
@@ -314,12 +317,20 @@ export function replyReferences(
           start,
           expandedOffsets,
         );
-        if (!hits.size) return;
+        if (!hits.size && !(images?.length && text.includes("[[image:"))) return;
         const decorate: Decorate = (part, offset) => {
           const nodes: ReactNode[] = [];
           let cursor = 0;
-          for (const match of part.matchAll(INLINE_REF_MARKER_RE)) {
+          for (const match of part.matchAll(markers)) {
             const position = offset + match.index;
+            if (match[3] && images) {
+              const source = images[Number(match[3]) - 1];
+              if (!source || !sources.node.content.includes(match[0]) || isEscapedAt(text, position)) continue;
+              nodes.push(part.slice(cursor, match.index), <ImagePreview key={position} inline
+                sessionId={sources.node.sessionId} id={source.id} label={"引用图片 " + match[3]} />);
+              cursor = match.index + match[0].length;
+              continue;
+            }
             const hit = hits.get(position);
             if (!hit) continue;
             const rawAnchor = match[2];
@@ -349,7 +360,7 @@ export function replyReferences(
         rendered.set(element, formatText(text, parent.tagName, decorate));
       });
     }
-    if (expandedOffsets.bound.size || expandedOffsets.literal.size) {
+    if (images?.length || expandedOffsets.bound.size || expandedOffsets.literal.size) {
       visit(tree);
     }
     const footer = {

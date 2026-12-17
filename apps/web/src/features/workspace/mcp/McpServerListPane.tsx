@@ -443,6 +443,8 @@ export function McpServerListPane({
               ? resolveMcpConnectionBadge(
                   effectiveState,
                   discoveredTools.length,
+                  inFlightOp === "test",
+                  !inFlightOp && connections.failedConnectionIds.has(server.id),
                 )
               : null;
             const feedback = connActions.feedbackById.get(server.id);

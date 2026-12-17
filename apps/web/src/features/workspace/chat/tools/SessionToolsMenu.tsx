@@ -338,6 +338,7 @@ export function SessionToolsMenu({
           className="z-[var(--oa-z-popover)] w-[min(24rem,calc(100vw-2rem))]"
         >
           <Popover.Popup
+            aria-modal={false}
             data-testid="session-tools-popover"
             className="oa-menu-popup max-h-[min(70vh,28rem)] overflow-y-auto rounded-[var(--oa-r-panel)] border border-[var(--oa-line)] bg-[var(--oa-lift)] p-3.5 text-[var(--oa-ink-1)] shadow-[var(--oa-shadow-float)] focus:outline-none"
           >

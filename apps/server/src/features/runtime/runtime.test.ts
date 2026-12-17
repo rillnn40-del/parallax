@@ -371,6 +371,53 @@ function createZeroUsage() {
 }
 
 describe("Slice 3 — Runtime: ThinkStreamSplitter, pi-agent-core TurnRunner & SSE routes", () => {
+  it.each(["continue", "impersonate"] as const)("releases %s before done and reports compilation cancellation", async mode => {
+    const { store, session } = createInMemoryStoreFixture();
+    const provider = () => ({ provider: FAUX_PROVIDER_RECORD, modelId: FAUX_CHAT_MODEL });
+    const prepare = (runner: TurnRunner) => mode === "continue"
+      ? runner.prepareContinue(session.id, {}) : runner.prepareImpersonate(session.id, { draftHint: "" });
+    const runner = new TurnRunner({ store, resolveChatProvider: provider });
+    const locks: boolean[] = [];
+    await prepare(runner).execute(f => {
+      if (f.type === "done") locks.push(runner.isSessionActive(session.id));
+    });
+    expect.soft(locks).toEqual([false]);
+
+    const before = store.getSessionDetail(session.id).ancestry;
+    const stop = new AbortController();
+    const cancelled = new TurnRunner({
+      store, resolveChatProvider: provider,
+      promptCompiler: () => { stop.abort(); throw new Error("cancelled"); },
+    });
+    const frames: SseFrame[] = [];
+    await prepare(cancelled).execute(f => frames.push(f), stop.signal);
+    expect(frames.at(-1)).toMatchObject({ type: "done", finishReason: "aborted" });
+    expect(store.getSessionDetail(session.id).ancestry).toEqual(before);
+  });
+
+  it("refuses to compile a stale ancestry after append", async () => {
+    const { store, session, nodes } = createInMemoryStoreFixture();
+    const stale = store.getSessionDetail(session.id);
+    const compile = vi.fn(() => { throw new Error("unexpected compilation"); });
+    const runner = new TurnRunner({
+      store: {
+        ...store,
+        getSessionDetail: () => stale,
+        deleteMessageNode: (_sid, id, options) => {
+          nodes.delete(id);
+          session.activeLeafId = options?.restoreActiveLeafId ?? null;
+        },
+      },
+      promptCompiler: compile,
+      resolveChatProvider: () => ({ provider: FAUX_PROVIDER_RECORD, modelId: FAUX_CHAT_MODEL }),
+    });
+    const frames: SseFrame[] = [];
+    await runner.runTurn(session.id, { content: "stale" }, f => frames.push(f));
+    expect(compile).not.toHaveBeenCalled();
+    expect(store.getSessionDetail(session.id).ancestry).toEqual(stale.ancestry);
+    expect(frames.at(-1)).toMatchObject({ type: "error", userNodeRolledBack: true });
+  });
+
   it("preserves reported usage when a provider stalls before the final event", async () => {
     const { store } = createInMemoryStoreFixture();
     const writeUsage = vi.fn();
@@ -2141,6 +2188,15 @@ describe("Slice 3 — Runtime: ThinkStreamSplitter, pi-agent-core TurnRunner & S
     expect(leafAfterErr?.metadata.finishReason).toBe("error");
     expect(writeUsage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       nodeId: leafAfterErr?.id, status: "failed", source: "reported", totalTokens: 42,
+    }));
+
+    failFirstCall = true;
+    writeUsage.mockClear();
+    await partialErrRunner.runContinue("sess_001", {}, f => partialErrFrames.push(f));
+    expect(partialErrFrames.at(-1)?.type).toBe("error");
+    expect(partialErrFixture.store.getSessionDetail("sess_001").ancestry.at(-1)?.content).toBe("半截剧情内容半截剧情内容");
+    expect(writeUsage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      nodeId: leafAfterErr?.id, status: "failed", totalTokens: 42,
     }));
 
     // Subsequent swipe & continue on the session MUST succeed (no 400 dangling user leaf)

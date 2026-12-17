@@ -1388,7 +1388,8 @@ describe("TurnRunner native tool persistence, muted replay, Fail-Open retry, and
       calibrationFactor: 1,
     });
     const noEmbedSearch = noEmbedTools.find((tool) => tool.name === "search_archive")!;
-    await noEmbedSearch.execute("tc_3", { query: "灯塔", scope: "lorebook", limit: 4 });
+    const unavailable = await noEmbedSearch.execute("tc_3", { query: "灯塔守夜人的线索", scope: "lorebook", limit: 4 });
+    expect(unavailable.details.degradation).toEqual({ lorebook: "no_embedding_slot" });
     expect(nullVecLoads).toBe(0);
   });
 });

@@ -80,9 +80,9 @@ function makeEntryInput(name: string, keys: string[], content: string) {
 
 describe("archive tools & session memory extraction toggle", () => {
   it("enforces actor firewall, strips forged args, oversamples past already-injected memories, and slices out-of-window turns", async () => {
-    const db = openDatabase(":memory:");
-    openDbs.push(db);
-    runMigrations(db);
+    const runtime = createServerRuntime({ devMode: false, forceDisableVec: true });
+    runtimes.push(runtime);
+    const { db, app } = runtime;
 
     const character = createCharacter(
       { db },
@@ -164,6 +164,24 @@ describe("archive tools & session memory extraction toggle", () => {
     });
     const readEntry = tools.find((t) => t.name === "read_entry")!;
     const searchArchive = tools.find((t) => t.name === "search_archive")!;
+
+    const inspect = async () => {
+      const res = await app.request(`/api/sessions/${session.id}/prompt-inspector`);
+      expect(res.status).toBe(200);
+      return res.json();
+    };
+    expect(await inspect()).toMatchObject({ memoryDegradedReason: "no_embedding_slot" });
+    const search = await searchArchive.execute("long", { query: "温室里的迷迭香", scope: "lorebook" });
+    expect(search.details.degradation).toEqual({ lorebook: "no_embedding_slot" });
+    const short = await searchArchive.execute("short", { query: "温室", scope: "lorebook" });
+    expect(short.details.degradation).toBeUndefined();
+    appendAssistantNode(db, session.id, u1.id, "查档", {
+      retrievedTrace: [{ toolName: "search_archive", query: "温室", hitCount: 0, round: 1, refs: [],
+        degradation: { lorebook: "no_indexed_entries" } }],
+    });
+    expect(await inspect()).toMatchObject({ lastSearchDegradation: { lorebook: "no_indexed_entries" } });
+    appendAssistantNode(db, session.id, u1.id, "另一条分支");
+    expect(await inspect()).not.toHaveProperty("lastSearchDegradation");
 
     // Forged forActorFirewall=false is stripped and limit=1 still surfaces uninjectedMem via oversampling.
     const prepared = searchArchive.prepareArguments!({

@@ -772,6 +772,7 @@ describe("Step R3 narrative asset drill-down views", () => {
     const ignored = screen.getByLabelText(/忽略词组/);
     fireEvent.change(ignored, { target: { value: "黑" } });
     expect(ignored.getAttribute("aria-invalid")).toBe("true");
+    expect((await screen.findByTestId("dirty-save-bar")).textContent).toContain("忽略词组");
     fireEvent.change(ignored, { target: { value: "黑色，漆黑, 黑色" } });
 
     // Modify content -> click `下一条 ›` -> triggers 3-way dirty-leave-dialog -> save & advance

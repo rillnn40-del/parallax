@@ -20,7 +20,6 @@ import {
   useState,
 } from "react";
 import {
-  ApiHttpError,
   apiClient,
   isConflictError,
   readApiJson,
@@ -508,13 +507,6 @@ export function ContextSamplingForm({
       toast.success("已保存当前会话采样参数");
       return true;
     } catch (err) {
-      if (
-        err instanceof ApiHttpError &&
-        (err.status === 409 || err.code === "SESSION_STREAM_ACTIVE")
-      ) {
-        toast.error("当前对话正在生成回复，请等待完成后再保存参数。");
-        return false;
-      }
       if (isConflictError(err)) {
         setConflictMessage(
           "该会话已在别处更新，请刷新最新内容或保留本地草稿后重新保存。",
@@ -729,7 +721,7 @@ export function ContextSamplingForm({
               单会话采样参数覆盖
             </h2>
             {isStreaming ? (
-              <OaBadge tone="cyan">正在生成 · 结束后可保存</OaBadge>
+              <OaBadge tone="cyan">正在生成 · 改动保存后从下次生成起生效</OaBadge>
             ) : null}
           </div>
           <p className="text-oa-meta text-[var(--oa-ink-3)]">

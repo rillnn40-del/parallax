@@ -14,7 +14,7 @@ import { listLorebooks } from "../lorebooks/service.ts";
 import { stripThinkTags } from "../runtime/think-splitter.ts";
 import type { TurnMode } from "../runtime/turn-input.ts";
 import { MESSAGE_OVERHEAD_TOKENS } from "./compiler-core-tail.ts";
-import type { DynamicLoreAssembly, DynamicLoreAssemblyItem } from "./compiler-history.ts";
+import type { DynamicLoreAssembly, DynamicLoreAssemblyItem } from "./compiler-assembly.ts";
 import { formatLoreSnippet } from "./tier2-allocator.ts";
 import { estimateTokens } from "./token-budget.ts";
 

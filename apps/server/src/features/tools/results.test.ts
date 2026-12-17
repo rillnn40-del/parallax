@@ -441,7 +441,14 @@ it("reports a failed local write only in done without replaying the completed tu
   const h = await setup();
   await h.allow();
   h.db.exec(`CREATE TRIGGER reject_preview BEFORE INSERT ON tool_results BEGIN SELECT RAISE(ABORT, 'private-result'); END`);
-  const sse = await h.send();
+  const log = vi.spyOn(process.stderr, "write");
+  let outputLog = "";
+  const sse = await h.send().finally(() => {
+    outputLog = log.mock.calls.map(([line]) => String(line)).join("");
+    log.mockRestore();
+  });
+  expect(outputLog).toContain("SQLITE_CONSTRAINT_TRIGGER");
+  expect(outputLog).not.toContain("private-result");
   const frames = parseSseTranscript(sse).frames;
   expect(frames.at(-1)).toMatchObject({ type: "done", toolResultWarning: "TOOL_RESULT_WRITE_FAILED" });
   expect(frames.filter(f => f.type === "done" || f.type === "error")).toHaveLength(1);

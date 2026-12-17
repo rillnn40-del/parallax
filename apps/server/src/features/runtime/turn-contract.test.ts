@@ -220,7 +220,7 @@ it.each(routes)("%s: a targeted stop during compilation releases the lock withou
     const tail = parseSseTranscript(remaining);
     expect(tail.frames).toEqual([{
       type: "done", assistantNodeId: "", promptTokens: null, completionTokens: null, serverNowMs: now,
-      ...(route === "turns" || route === "swipe" ? { finishReason: "aborted" } : {}),
+      finishReason: "aborted",
       ...(route === "turns" ? { userNodeRolledBack: true } : {}),
     }]);
     const after = getSessionDetail(db, session.id);

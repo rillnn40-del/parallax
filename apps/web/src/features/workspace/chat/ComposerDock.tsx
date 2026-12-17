@@ -4,6 +4,8 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { ActionTooltip } from "../shared/ActionTooltip.tsx";
 import { OaKbd } from "../shared/Primitives.tsx";
 import { workspaceStorage } from "../shared/storage.ts";
+import { useImageDrafts } from "./imageDrafts.ts";
+import { ImagePicker, AttachmentStrip } from "./ChatImages.tsx";
 import { useImeGuard } from "../shared/useImeGuard.ts";
 
 export interface VoiceWrapResult {
@@ -52,15 +54,18 @@ const VOICE_CHIPS = [
 
 export interface ComposerDockProps {
   readonly sessionId: string | null;
+  readonly activeLeafId?: string | null;
   readonly assistantProfile?: AssistantProfile;
   readonly characterName: string;
   readonly isStreaming: boolean;
   readonly isAssistStreaming: boolean;
   readonly canSend: boolean;
+  readonly chatSupportsImages?: boolean;
   readonly disabledReason?: string;
   readonly onSend: (
     content: string,
     directorsNote: string,
+    attachmentIds?: readonly string[],
   ) => Promise<{
     readonly ok: boolean;
     readonly aborted?: boolean;
@@ -90,11 +95,13 @@ export interface ComposerDockProps {
  */
 export function ComposerDock({
   sessionId,
+  activeLeafId = null,
   assistantProfile = "rp",
   characterName,
   isStreaming,
   isAssistStreaming,
   canSend,
+  chatSupportsImages = false,
   disabledReason,
   onSend,
   onStop,
@@ -112,6 +119,10 @@ export function ComposerDock({
 }: ComposerDockProps) {
   const isRp = assistantProfile === "rp";
   const isGeneral = assistantProfile === "general";
+  const images = useImageDrafts(sessionId, activeLeafId, chatSupportsImages, isStreaming);
+  const [imageError, setImageError] = useState<string>();
+  useEffect(() => setImageError(undefined), [sessionId, activeLeafId]);
+  const addImages = (files: FileList) => setImageError(images.add(files));
   const [draft, setDraft] = useState(() =>
     sessionId ? workspaceStorage.readSessionDraft(sessionId) : "",
   );
@@ -229,15 +240,18 @@ export function ComposerDock({
       return;
     }
     const trimmed = draft.trim();
-    if (trimmed.length === 0) {
-      return;
-    }
+    if (images.reason || (!trimmed && !images.ids.length)) return;
     const originSessionId = sessionId;
     const snapshotDraft = draft;
     const snapshotDirector = isRp ? directorNote : "";
     writeDraftForSession(originSessionId, "");
-    const result = await onSend(trimmed, snapshotDirector);
-    if (result.rolledBack === true) {
+    const restoreImages = images.take();
+    setImageError(undefined);
+    const result = images.ids.length
+      ? await onSend(trimmed, snapshotDirector, images.ids)
+      : await onSend(trimmed, snapshotDirector);
+    if (result.rolledBack === true || (!result.ok && result.rolledBack === undefined)) {
+      restoreImages();
       const originCurrent =
         activeSessionIdRef.current === originSessionId
           ? draftRef.current
@@ -265,6 +279,7 @@ export function ComposerDock({
     }
   }, [
     canSend,
+    images,
     directorNote,
     draft,
     isRp,
@@ -319,15 +334,16 @@ export function ComposerDock({
       : [];
   const showSlashPicker = slashQuery !== null && slashMatches.length > 0;
   const hasDirectorNote = isRp && directorNote.trim().length > 0;
-  const effectiveSendDisabled = !canSend || draft.trim().length === 0;
+  const empty = !draft.trim() && !images.items.length;
+  const effectiveSendDisabled = !canSend || !!images.reason || empty;
   const effectiveSendReason = !canSend
     ? (disabledReason ??
       (isGeneral ? "请先连接模型端点" : "请先连接模型端点并选择角色"))
-    : draft.trim().length === 0
+    : images.reason ?? (empty
       ? isRp
         ? "请输入台词或行动后再发送"
         : "请输入消息后再发送"
-      : undefined;
+      : undefined);
 
   return (
     <div
@@ -343,6 +359,13 @@ export function ComposerDock({
       <div className="oa-optical-col oa-col">
         <div
           data-testid="composer-dock"
+          onDragOver={e => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); }}
+          onDrop={e => {
+            if (e.dataTransfer.files.length) {
+              e.preventDefault();
+              addImages(e.dataTransfer.files);
+            }
+          }}
           className="rounded-[var(--oa-r-dock)] border border-[var(--oa-line-whisper)] bg-[var(--oa-lift)] px-4 pt-3 pb-2.5 shadow-[var(--oa-shadow-dock)] transition-[border-color] duration-[140ms] ease-[var(--motion-ease-default)] focus-within:border-[var(--oa-line-hover)]"
         >
           {isRp && directorOpen ? (
@@ -449,7 +472,14 @@ export function ComposerDock({
             </div>
           ) : null}
 
+          <AttachmentStrip session={sessionId ?? ""} drafts={images} error={imageError} />
           <textarea
+            onPaste={e => {
+              if (e.clipboardData.files.length) {
+                e.preventDefault();
+                addImages(e.clipboardData.files);
+              }
+            }}
             ref={textareaRef}
             rows={1}
             data-testid="composer-textarea"
@@ -507,6 +537,7 @@ export function ComposerDock({
           <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
             {/* Left chips: RP voice wrappers & director note (RP only) + assist + tools */}
             <div className="flex flex-wrap items-center gap-1">
+              <ImagePicker disabled={!sessionId || isStreaming} add={addImages} />
               {isRp ? (
                 <>
                   {VOICE_CHIPS.map((chip) => (

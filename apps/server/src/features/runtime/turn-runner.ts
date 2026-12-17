@@ -71,6 +71,9 @@ import {
   buildAttemptInput,
   defaultPromptCompiler,
 } from "./turn-input.ts";
+import type { ImageStore } from "../media/store.ts";
+import { addImageInput, supportsImages, unsupportedImages } from "./image-input.ts";
+import { compileOrAbort } from "./turn-compile.ts";
 import { type TurnTimeouts, createTurnWatchdog } from "./turn-watchdog.ts";
 import { type PreparedStreamHandle, TurnStreams } from "./turn-streams.ts";
 
@@ -105,10 +108,12 @@ export interface RuntimeSessionStore {
   getSessionDetail(sessionId: string): SessionDetailDto;
   getCharacterById(characterId: string, profile?: AssistantProfile): CharacterDto | null;
   getPersonaById(personaId: string | null): UserPersonaDto | null;
+  checkImages?(sessionId: string, parentId: string | null, ids: readonly string[]): void;
   appendUserNode(
     sessionId: string,
     parentId: string | null,
     content: string,
+    ids?: readonly string[],
   ): MessageNodeDto;
   appendAssistantNode(
     sessionId: string,
@@ -137,6 +142,7 @@ export interface ResolvedChatProvider {
 }
 
 export interface TurnRunnerDeps extends TurnTimeouts {
+  readonly images?: ImageStore;
   readonly writeUsage?: UsageWriter;
   readonly store: RuntimeSessionStore;
   readonly resolveChatProvider: () => ResolvedChatProvider | null;
@@ -283,6 +289,10 @@ export class TurnRunner {
 
     let lastHttpStatus: number | null = null;
     let activeCompiled = compiled;
+    let imageSources: LoopExecutionSummary["imageSources"];
+    // Provider errors sometimes echo the entire multimodal request.
+    const safeFailure = (message: string | null) => imageSources?.length && message
+      ? "模型处理图片失败，请检查视觉能力、图片大小和模型连接。" : message;
     let flattenTools = false;
     const retryPolicy = createTurnRetryPolicy(mode);
     const mutedLoreIds = new Set(samplingParams.mutedLoreEntryIds ?? []);
@@ -426,6 +436,12 @@ export class TurnRunner {
           activeTools,
           ancestry,
         );
+        if (this.deps.images && ancestry?.some(node => node.attachments?.length)) {
+          imageSources = await addImageInput({
+            store: this.deps.images, sessionId, ancestry, mode, compiled: activeCompiled,
+            messages: context.messages, prompts, vision: model.input.includes("image"), signal: watchdog.signal,
+          });
+        }
         if (attempt === 0) {
           wirePrefixHash = recordTurnPrefix(
             this.deps.prefixDiagnostics,
@@ -475,7 +491,7 @@ export class TurnRunner {
           logToolsDowngrade(
             { sessionId, mode, provider, modelId },
             lastHttpStatus,
-            snapshot.errorMessage,
+            safeFailure(snapshot.errorMessage),
           );
           activeCompiled = retrievalRuntime
             ? await retrievalRuntime.compileFallbackPrompt(watchdog.signal)
@@ -498,7 +514,7 @@ export class TurnRunner {
           requestedBudgetTokens: retryDecision.requestedBudget,
           appliedField: retryDecision.appliedField,
           fallbackEffort: liveReasoningEffort ?? "auto",
-          message: snapshot.errorMessage,
+          message: safeFailure(snapshot.errorMessage),
         });
 
         liveThinkingBudgetTokens = undefined;
@@ -508,11 +524,14 @@ export class TurnRunner {
     } catch (err) {
       if (watchdog.timeoutKind === null || signal.aborted) {
         if (turnTools.externalAttempted()) throw new PostMcpFailure(err, lastHttpStatus);
+        if (imageSources?.length && !(err instanceof AppError)) {
+          throw new AppError(502, "IMAGE_PROVIDER_ERROR", "模型处理图片失败，请检查视觉能力和模型连接。");
+        }
         throw err;
       }
     }
 
-    return retryPolicy.finalizeStreamOutcome({
+    const outcome = retryPolicy.finalizeStreamOutcome({
       result: output.snapshot(),
       wirePrefixHash,
       timeoutKind: watchdog.timeoutKind,
@@ -526,6 +545,11 @@ export class TurnRunner {
       skillTrace: args.turnSkills ? args.turnSkills.getSkillTrace() : null,
       toolPolicyChanged: turnTools.policyChanged(),
     });
+    if (!imageSources?.length) return outcome;
+    return {
+      ...outcome, imageSources,
+      errorMessage: outcome.diagnostic || outcome.timeoutKind ? outcome.errorMessage : safeFailure(outcome.errorMessage),
+    };
   }
 
   prepareTurn(sessionId: string, input: SendTurnInput): PreparedStreamHandle {
@@ -536,6 +560,12 @@ export class TurnRunner {
         ? input.parentNodeId
         : previousActiveLeafId;
 
+    if (input.attachmentIds?.length) {
+      if (!this.deps.images || !this.deps.store.checkImages || !supportsImages(resources.resolvedProvider)) {
+        throw unsupportedImages();
+      }
+      this.deps.store.checkImages(sessionId, parentId, input.attachmentIds);
+    }
     const parentIndex =
       parentId !== null
         ? resources.detail.ancestry.findIndex((node) => node.id === parentId)
@@ -555,16 +585,11 @@ export class TurnRunner {
     }
     const confirmedAssistantNodeId =
       parentNode?.role === "assistant" ? parentNode.id : null;
-    const baseAncestry =
-      parentId === null
-        ? []
-        : parentIndex >= 0
-          ? resources.detail.ancestry.slice(0, parentIndex + 1)
-          : resources.detail.ancestry;
     const shouldRollbackOnPreChunkFailure =
       input.rollbackOnPreChunkFailure !== false;
 
-    return this.streams.prepare(sessionId, "turn", async ({ meter, turnId, emit, signal, canProceed, isCurrent, release }) => {
+    return this.streams.prepare(sessionId, "turn", async (stream) => {
+      const { meter, turnId, emit, signal, canProceed, isCurrent } = stream;
       if (!canProceed()) {
         emit({
           type: "done",
@@ -581,6 +606,7 @@ export class TurnRunner {
         sessionId,
         parentId,
         input.content,
+        input.attachmentIds,
       );
 
       let confirmedEmitted = false;
@@ -619,12 +645,6 @@ export class TurnRunner {
         }
       };
 
-      const refreshed = this.deps.store.getSessionDetail(sessionId);
-      const ancestryForPrompt =
-        refreshed.ancestry.at(-1)?.id === userNode.id
-          ? refreshed.ancestry
-          : [...baseAncestry, userNode];
-
       emit({
         type: "meta",
         turnId,
@@ -642,28 +662,33 @@ export class TurnRunner {
         startedAtMs: Date.now(),
       });
       const isSingularity =
-        refreshed.session.samplingParams.executionMode === "singularity";
-
-      let compiled: CompiledTurnPrompt;
-      let actions: ReturnType<typeof captureActions>;
+        resources.detail.session.samplingParams.executionMode === "singularity";
+      // Settings come from the prepared session, but seed retrieval with the new leaf.
+      const session = { ...resources.detail.session, activeLeafId: userNode.id };
+      const ancestryForPrompt = this.deps.store.getSessionDetail(sessionId).ancestry;
+      let actions: ReturnType<typeof captureActions> | undefined;
       let turnSkills: TurnSkillsRuntime | null = null;
-      try {
+      const compiled = await compileOrAbort(stream, logOutcome, () => {
+        // An explicit parent may have been off the old branch. Never synthesize its path.
+        if (ancestryForPrompt.at(-1)?.id !== userNode.id) {
+          throw new AppError(500, "STREAM_EXECUTION_ERROR", "Active branch changed after append.");
+        }
         if (!isSingularity && this.deps.actions) {
           actions = captureActions(this.deps.actions, sessionId, userNode.id, turnId,
             resources.resolvedProvider, this.deps.resolveChatProvider, canProceed);
         }
         if (
           !isSingularity &&
-          (refreshed.session.assistantProfile ?? "rp") !== "rp" &&
+          (resources.detail.session.assistantProfile ?? "rp") !== "rp" &&
           this.deps.resolveTurnSkills
         ) {
           turnSkills = this.deps.resolveTurnSkills({
-            session: refreshed.session,
+            session,
             explicitSkillIds: input.skillIds,
           });
         }
-        compiled = await this.compilePrompt({
-          session: refreshed.session,
+        return this.compilePrompt({
+          session,
           character: resources.character,
           persona: resources.persona,
           ancestry: ancestryForPrompt,
@@ -679,64 +704,8 @@ export class TurnRunner {
           emit,
           signal,
         });
-      } catch (err) {
-        if (!canProceed()) {
-          const rolledBack = tryRollbackOrphanUserNode();
-          logOutcome({
-            outcome: isCurrent() ? "compile_aborted" : "superseded",
-            abortedByClient: signal.aborted,
-            userNodeRolledBack: rolledBack,
-          });
-          emit({
-            type: "done",
-            assistantNodeId: "",
-            promptTokens: null,
-            completionTokens: null,
-            finishReason: "aborted",
-            ...(rolledBack ? { userNodeRolledBack: true } : {}),
-            serverNowMs: Date.now(),
-          });
-          return;
-        }
-        const rolledBack = tryRollbackOrphanUserNode();
-        const code =
-          err instanceof AppError ? err.code : "STREAM_EXECUTION_ERROR";
-        const message =
-          err instanceof Error ? err.message : "Prompt compilation failed.";
-        logOutcome({
-          outcome: "compile_error",
-          errorCode: code,
-          httpStatus: err instanceof AppError ? err.status : null,
-          userNodeRolledBack: rolledBack,
-          message,
-        });
-        emit({
-          type: "error",
-          code,
-          message,
-          requestId: turnId,
-          ...(rolledBack ? { userNodeRolledBack: true } : {}),
-        });
-        return;
-      }
-      if (!canProceed()) {
-        const rolledBack = tryRollbackOrphanUserNode();
-        logOutcome({
-          outcome: isCurrent() ? "compile_aborted" : "superseded",
-          abortedByClient: signal.aborted,
-          userNodeRolledBack: rolledBack,
-        });
-        emit({
-          type: "done",
-          assistantNodeId: "",
-          promptTokens: null,
-          completionTokens: null,
-          finishReason: "aborted",
-          ...(rolledBack ? { userNodeRolledBack: true } : {}),
-          serverNowMs: Date.now(),
-        });
-        return;
-      }
+      }, tryRollbackOrphanUserNode);
+      if (!compiled) return;
 
       let streamedAnyChunk = false;
       let streamedVisibleChunk = false;
@@ -758,7 +727,7 @@ export class TurnRunner {
       try {
         const retrievalRuntime =
           this.deps.resolveRetrievalRuntime?.({
-            session: refreshed.session,
+            session,
             character: resources.character,
             persona: resources.persona,
             ancestry: ancestryForPrompt,
@@ -780,8 +749,8 @@ export class TurnRunner {
           ancestry: ancestryForPrompt,
           retrievalRuntime,
           resolvedProvider: resources.resolvedProvider,
-          assistantProfile: refreshed.session.assistantProfile,
-          samplingParams: refreshed.session.samplingParams,
+          assistantProfile: resources.detail.session.assistantProfile,
+          samplingParams: resources.detail.session.samplingParams,
           disableTools: isSingularity,
           actions,
           turnSkills,
@@ -965,7 +934,6 @@ export class TurnRunner {
         });
       }
       const toolResultWarning = actions?.publish(assistantNode.id, assistantNode.content.length);
-      release();
 
       emit({
         type: "done",
@@ -1009,6 +977,9 @@ export class TurnRunner {
     const ancestryForPrompt = isUserTarget
       ? resources.detail.ancestry.slice(0, targetIndex + 1)
       : resources.detail.ancestry.slice(0, targetIndex);
+    if (ancestryForPrompt.at(-1)?.attachments?.length && !supportsImages(resources.resolvedProvider)) {
+      throw unsupportedImages();
+    }
     const metaUserNodeId = isUserTarget
       ? targetNode.id
       : (() => {
@@ -1017,7 +988,8 @@ export class TurnRunner {
         })();
 
     // Auto-abort any prior active stream on this session and advance the generation fence.
-    return this.streams.prepare(sessionId, "swipe", async ({ meter, turnId, emit, signal, canProceed, isCurrent, release }) => {
+    return this.streams.prepare(sessionId, "swipe", async (stream) => {
+      const { meter, turnId, emit, signal, isCurrent } = stream;
       emit({
         type: "meta",
         turnId,
@@ -1037,9 +1009,8 @@ export class TurnRunner {
       const isSingularity =
         resources.detail.session.samplingParams.executionMode === "singularity";
 
-      let compiled: CompiledTurnPrompt;
-      try {
-        compiled = await this.compilePrompt({
+      const compiled = await compileOrAbort(stream, logOutcome, () =>
+        this.compilePrompt({
           session: resources.detail.session,
           character: resources.character,
           persona: resources.persona,
@@ -1053,46 +1024,9 @@ export class TurnRunner {
           ),
           emit,
           signal,
-        });
-      } catch (err) {
-        if (!canProceed()) {
-          logOutcome({
-            outcome: isCurrent() ? "compile_aborted" : "superseded",
-            abortedByClient: signal.aborted,
-          });
-          emit({
-            type: "done",
-            assistantNodeId: "",
-            promptTokens: null,
-            completionTokens: null,
-            finishReason: "aborted",
-            serverNowMs: Date.now(),
-          });
-          return;
-        }
-        logOutcome({
-          outcome: "compile_error",
-          errorCode: err instanceof AppError ? err.code : "STREAM_EXECUTION_ERROR",
-          httpStatus: err instanceof AppError ? err.status : null,
-          message: err instanceof Error ? err.message : "Prompt compilation failed.",
-        });
-        throw err;
-      }
-      if (!canProceed()) {
-        logOutcome({
-          outcome: isCurrent() ? "compile_aborted" : "superseded",
-          abortedByClient: signal.aborted,
-        });
-        emit({
-          type: "done",
-          assistantNodeId: "",
-          promptTokens: null,
-          completionTokens: null,
-          finishReason: "aborted",
-          serverNowMs: Date.now(),
-        });
-        return;
-      }
+        }),
+      );
+      if (!compiled) return;
 
       const retrievalRuntime =
         this.deps.resolveRetrievalRuntime?.({
@@ -1235,7 +1169,6 @@ export class TurnRunner {
         summary.visibleText,
         metadata,
       );
-      release();
 
       emit({
         type: "done",
@@ -1280,7 +1213,8 @@ export class TurnRunner {
       resources.detail.activeLeafHasChildren === true,
     );
     const ancestryForPrompt = resources.detail.ancestry;
-    return this.streams.prepare(sessionId, "continue", async ({ meter, turnId, emit, signal, canProceed, isCurrent }) => {
+    return this.streams.prepare(sessionId, "continue", async (stream) => {
+      const { meter, turnId, emit, signal, isCurrent } = stream;
       emit({
         type: "meta",
         turnId,
@@ -1297,9 +1231,8 @@ export class TurnRunner {
         modelId: resources.resolvedProvider.modelId,
         startedAtMs: Date.now(),
       });
-      let compiled: CompiledTurnPrompt;
-      try {
-        compiled = await this.compilePrompt({
+      const compiled = await compileOrAbort(stream, logOutcome, () =>
+        this.compilePrompt({
           session: resources.detail.session,
           character: resources.character,
           persona: resources.persona,
@@ -1312,48 +1245,9 @@ export class TurnRunner {
             resources.resolvedProvider.modelId,
           ),
           signal,
-        });
-      } catch (err) {
-        if (!canProceed()) {
-          logOutcome({
-            outcome: isCurrent()
-              ? "compile_aborted"
-              : "superseded",
-            abortedByClient: signal.aborted,
-          });
-          emit({
-            type: "done",
-            assistantNodeId: "",
-            promptTokens: null,
-            completionTokens: null,
-            serverNowMs: Date.now(),
-          });
-          return;
-        }
-        logOutcome({
-          outcome: "compile_error",
-          errorCode: err instanceof AppError ? err.code : "STREAM_EXECUTION_ERROR",
-          httpStatus: err instanceof AppError ? err.status : null,
-          message: err instanceof Error ? err.message : "Prompt compilation failed.",
-        });
-        throw err;
-      }
-      if (!canProceed()) {
-        logOutcome({
-          outcome: isCurrent()
-            ? "compile_aborted"
-            : "superseded",
-          abortedByClient: signal.aborted,
-        });
-        emit({
-          type: "done",
-          assistantNodeId: "",
-          promptTokens: null,
-          completionTokens: null,
-          serverNowMs: Date.now(),
-        });
-        return;
-      }
+        }),
+      );
+      if (!compiled) return;
 
       let summary: LoopExecutionSummary;
       try {
@@ -1361,6 +1255,7 @@ export class TurnRunner {
           sessionId,
           mode: "continue",
           meter, branchNodeId: targetNode.id,
+          ancestry: ancestryForPrompt,
           compiled,
           resolvedProvider: resources.resolvedProvider,
           assistantProfile: resources.detail.session.assistantProfile,
@@ -1477,7 +1372,8 @@ export class TurnRunner {
     input: ImpersonateInput,
   ): PreparedStreamHandle {
     const resources = this.resolveTurnResources(sessionId);
-    return this.streams.prepare(sessionId, "impersonate", async ({ meter, turnId, emit, signal, canProceed, isCurrent }) => {
+    return this.streams.prepare(sessionId, "impersonate", async (stream) => {
+      const { meter, turnId, emit, signal, isCurrent } = stream;
       // Strictly read-only: NEVER mutates message_nodes or sessions.
       emit({
         type: "meta",
@@ -1495,9 +1391,8 @@ export class TurnRunner {
         modelId: resources.resolvedProvider.modelId,
         startedAtMs: Date.now(),
       });
-      let compiled: CompiledTurnPrompt;
-      try {
-        compiled = await this.compilePrompt({
+      const compiled = await compileOrAbort(stream, logOutcome, () =>
+        this.compilePrompt({
           session: resources.detail.session,
           character: resources.character,
           persona: resources.persona,
@@ -1510,48 +1405,9 @@ export class TurnRunner {
             resources.resolvedProvider.modelId,
           ),
           signal,
-        });
-      } catch (err) {
-        if (!canProceed()) {
-          logOutcome({
-            outcome: isCurrent()
-              ? "compile_aborted"
-              : "superseded",
-            abortedByClient: signal.aborted,
-          });
-          emit({
-            type: "done",
-            assistantNodeId: "",
-            promptTokens: null,
-            completionTokens: null,
-            serverNowMs: Date.now(),
-          });
-          return;
-        }
-        logOutcome({
-          outcome: "compile_error",
-          errorCode: err instanceof AppError ? err.code : "STREAM_EXECUTION_ERROR",
-          httpStatus: err instanceof AppError ? err.status : null,
-          message: err instanceof Error ? err.message : "Prompt compilation failed.",
-        });
-        throw err;
-      }
-      if (!canProceed()) {
-        logOutcome({
-          outcome: isCurrent()
-            ? "compile_aborted"
-            : "superseded",
-          abortedByClient: signal.aborted,
-        });
-        emit({
-          type: "done",
-          assistantNodeId: "",
-          promptTokens: null,
-          completionTokens: null,
-          serverNowMs: Date.now(),
-        });
-        return;
-      }
+        }),
+      );
+      if (!compiled) return;
 
       let summary: LoopExecutionSummary;
       try {
@@ -1559,6 +1415,7 @@ export class TurnRunner {
           sessionId,
           mode: "impersonate",
           meter, branchNodeId: resources.detail.session.activeLeafId,
+          ancestry: resources.detail.ancestry,
           compiled,
           resolvedProvider: resources.resolvedProvider,
           assistantProfile: resources.detail.session.assistantProfile,

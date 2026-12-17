@@ -148,6 +148,7 @@ interface McpServerEditFormBodyProps {
   readonly justSavedUntrusted: boolean;
   readonly trustBusy: boolean;
   readonly connection: McpConnection | null;
+  readonly connectionFailed: boolean;
   readonly connectionOp: McpConnectionOp | undefined;
   readonly connectionFeedback: McpConnectionFeedback | undefined;
   readonly onTestConnection: () => void;
@@ -194,6 +195,7 @@ function McpServerEditFormBody({
   justSavedUntrusted,
   trustBusy,
   connection,
+  connectionFailed,
   connectionOp,
   connectionFeedback,
   onTestConnection,
@@ -782,6 +784,8 @@ function McpServerEditFormBody({
   const connBadge = resolveMcpConnectionBadge(
     effectiveConnState,
     discoveredTools.length,
+    connectionOp === "test",
+    !connectionOp && connectionFailed,
   );
   const connActionBlockedReason = !initialServer?.trusted
     ? "请先确认信任当前配置，再测试或连接服务"
@@ -1810,6 +1814,7 @@ export function McpServerEditView({
         justSavedUntrusted={justSavedUntrusted}
         trustBusy={server ? mutations.busyServerIds.has(server.id) : false}
         connection={liveConnection}
+        connectionFailed={connectionQuery.isError}
         connectionOp={
           server ? connActions.inFlightOpById.get(server.id) : undefined
         }

@@ -4,6 +4,7 @@ import {
   type LorebookDto,
   type MemoryCategory,
   type RetrievedTraceRef,
+  type SearchDegradation,
   expandNameMacros,
 } from "@parallax/shared";
 import * as v from "valibot";
@@ -193,6 +194,7 @@ export type ArchivistToolStructuredContent =
 
 export interface ArchivistToolDetails {
   readonly query: string;
+  readonly degradation?: SearchDegradation;
   readonly hitCount: number;
   readonly refs: readonly RetrievedTraceRef[];
 }
@@ -679,6 +681,7 @@ export function createArchivistTools(
         }
       }
 
+      const degradation: SearchDegradation = {};
       const lorebookHits: StructuredLoreEntryPayload[] = [];
       let rerankDegradedNotice: string | null = null;
       let mustIncludeTerms: string[] | undefined;
@@ -721,6 +724,8 @@ export function createArchivistTools(
             signal,
           },
         );
+        const reason = hybrid.degradedReason;
+        if (reason && reason !== "short_query" && reason !== "aborted") degradation.lorebook = reason;
         mustIncludeTerms = hybrid.mustIncludeTerms
           ? [...hybrid.mustIncludeTerms]
           : undefined;
@@ -813,6 +818,9 @@ export function createArchivistTools(
             : {}),
           signal,
         });
+        if (retrieval.degradedReason && retrieval.degradedReason !== "aborted") {
+          degradation.memory = retrieval.degradedReason;
+        }
         for (const mem of retrieval.memories) {
           if (
             !isMemoryVisibleToActor(mem.holders) ||
@@ -922,6 +930,7 @@ export function createArchivistTools(
         ],
         details: {
           query,
+          ...(degradation.lorebook || degradation.memory ? { degradation } : {}),
           hitCount: lorebookHits.length + memoryHits.length + pastTurnHits.length,
           refs,
         },

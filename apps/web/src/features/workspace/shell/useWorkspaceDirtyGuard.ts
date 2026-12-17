@@ -269,24 +269,30 @@ export function useWorkspaceShortcuts({
       const mod = event.ctrlKey || event.metaKey;
       const keyLower = event.key.toLowerCase();
 
+      // Non-modal tool popovers also have role="dialog". Keep navigation
+      // available there, while leaving editing and arrow keys to the popover.
+      const navigating = mod && (keyLower === "k" || keyLower === "b");
+      const dialogSelector = navigating
+        ? '[role="alertdialog"], [role="dialog"]:not([aria-modal="false"])'
+        : '[role="alertdialog"], [role="dialog"]';
+      if (
+        commandPaletteOpen ||
+        pendingDeleteSession !== null ||
+        pendingLeaveTarget !== null ||
+        document.querySelector(dialogSelector) !== null
+      ) {
+        return;
+      }
+
       if (mod && keyLower === "k") {
         event.preventDefault();
-        setCommandPaletteOpen((prev) => !prev);
+        setCommandPaletteOpen(true);
         return;
       }
 
       if (mod && keyLower === "b") {
         event.preventDefault();
         toggleRailCollapsed();
-        return;
-      }
-
-      if (
-        commandPaletteOpen ||
-        pendingDeleteSession !== null ||
-        pendingLeaveTarget !== null ||
-        document.querySelector('[role="alertdialog"], [role="dialog"]') !== null
-      ) {
         return;
       }
 

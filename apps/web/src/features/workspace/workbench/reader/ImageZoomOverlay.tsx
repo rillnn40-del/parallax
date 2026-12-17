@@ -9,6 +9,7 @@ export function ImageZoomOverlay({
   readonly image: { readonly src: string; readonly alt: string };
   readonly onClose: () => void;
 }) {
+  const [failed, setFailed] = useState(false);
   const [scale, setScale] = useState(1);
 
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -82,12 +83,13 @@ export function ImageZoomOverlay({
           <div
             className="flex min-h-0 flex-1 items-center justify-center overflow-auto p-6"
           >
-            <img
+            {failed ? <p role="status">图片已失效或当前分支不可访问</p> : <img
+              onError={() => setFailed(true)}
               src={image.src}
               alt={image.alt}
               style={{ transform: `scale(${String(scale)})` }}
               className="max-h-full max-w-full rounded-[var(--oa-r-card)] object-contain transition-transform duration-[140ms]"
-            />
+            />}
           </div>
         </Dialog.Popup>
       </Dialog.Portal>

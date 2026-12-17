@@ -19,7 +19,7 @@ interface ActiveSessionStream {
   readonly controller: AbortController;
 }
 
-interface TurnStream {
+export interface TurnStream {
   readonly meter: GenerationMeter;
   readonly turnId: string;
   readonly signal: AbortSignal;
@@ -27,7 +27,6 @@ interface TurnStream {
   /** Ownership permits rollback; starting more work additionally requires a live signal. */
   readonly isCurrent: () => boolean;
   readonly canProceed: () => boolean;
-  readonly release: () => void;
 }
 
 /** One generation per session. Replacement aborts the old work without transferring ownership. */
@@ -128,11 +127,12 @@ export class TurnStreams {
               } else if (frame.type === "error") {
                 meter.finish(active.controller.signal.aborted ? "aborted" : "failed");
               }
+              // A terminal listener may immediately start another turn.
+              if (frame.type === "done" || frame.type === "error") release();
               emitWithRequestId(frame);
             },
             isCurrent,
             canProceed: () => !active.controller.signal.aborted && isCurrent(),
-            release,
           });
         } finally {
           clientSignal?.removeEventListener("abort", onClientAbort);

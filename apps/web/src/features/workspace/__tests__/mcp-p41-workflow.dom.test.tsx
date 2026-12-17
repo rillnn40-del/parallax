@@ -734,6 +734,13 @@ describe("P4.1 Workflow & UI Issue #4 — Offline MCP tools, in-chat reconnect/b
     expect(offlineRow.textContent).toContain("get_document");
     expect(offlineRow.textContent).toContain("文档服务");
     expect(offlineRow.textContent).toContain("服务离线");
+    fireEvent.click(screen.getByTestId("tools-filter-btn"));
+    expect((await screen.findByTestId("tools-filter-cat-all")).textContent).toContain("2");
+    expect(screen.getByTestId("tools-filter-cat-action").textContent).toContain("2");
+    expect(screen.getByTestId("tools-filter-status-disabled").textContent).toContain("2");
+    fireEvent.click(screen.getByTestId("tools-filter-src-mcp"));
+    expect(await screen.findByText("显示 1 / 2 项")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("tools-filter-btn"));
 
     fireEvent.click(
       screen.getByTestId(`global-tools-offline-revoke-${TOOL_ID}`),

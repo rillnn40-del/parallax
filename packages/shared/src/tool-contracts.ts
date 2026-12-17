@@ -37,7 +37,20 @@ export const RetrievedNestedToolSchema = v.object({
   hitCount: v.pipe(v.number(), v.integer(), v.minValue(0)),
 });
 
+export const RetrievalDegradedReasonSchema = v.picklist([
+  "no_embedding_slot", "embedding_timeout", "no_indexed_entries",
+  "vector_dim_mismatch", "sqlite_vec_unavailable", "sqlite_vec_query_error",
+]);
+export type RetrievalDegradedReason = v.InferOutput<typeof RetrievalDegradedReasonSchema>;
+
+export const SearchDegradationSchema = v.object({
+  memory: v.optional(RetrievalDegradedReasonSchema),
+  lorebook: v.optional(RetrievalDegradedReasonSchema),
+});
+export type SearchDegradation = v.InferOutput<typeof SearchDegradationSchema>;
+
 export const RetrievedTraceItemSchema = v.object({
+  degradation: v.optional(SearchDegradationSchema),
   toolName: v.pipe(v.string(), v.minLength(1), v.maxLength(64)),
   query: v.pipe(v.string(), v.maxLength(240)),
   hitCount: v.pipe(v.number(), v.integer(), v.minValue(0)),

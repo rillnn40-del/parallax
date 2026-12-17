@@ -166,12 +166,13 @@ export const TurnRow = memo(function TurnRow({
   );
 
   const hasInlineMarker = isAssistant && node.content.includes("[[ref:");
+  const hasImages = Boolean(node.metadata.imageSources?.length);
   const sources: ReplySources | undefined =
     isAssistant &&
-    onOpenToolResult &&
+    (hasImages || (onOpenToolResult &&
     (Boolean(nodeToolResults?.length) ||
       Boolean(nodeToolBindings?.length) ||
-      hasInlineMarker)
+      hasInlineMarker)))
       ? {
           node,
           results: nodeToolResults ?? EMPTY_NODE_TOOL_RESULTS,

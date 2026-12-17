@@ -62,7 +62,11 @@ export interface McpConnectionBadgeInfo {
 export function resolveMcpConnectionBadge(
   state: McpConnectionState,
   toolCount: number,
+  testing: boolean,
+  failed: boolean,
 ): McpConnectionBadgeInfo {
+  if (testing) return { state, label: "测试中…", tone: "gold" };
+  if (failed) return { state, label: "状态获取失败", tone: "neutral" };
   switch (state) {
     case "connected":
       return {
@@ -531,6 +535,15 @@ export function formatMcpError(
           code: err.code,
           message:
             "远程服务仅支持 HTTPS，或关闭出站代理时的直连本机回环地址（127.0.0.1 / [::1]），不能包含凭据或锚点",
+        };
+      case "MCP_HEADERS_REQUIRED":
+        return {
+          isConflict: false,
+          isConnectionConflict: false,
+          isNotFound: false,
+          isLimit: false,
+          code: err.code,
+          message: "修改服务地址或代理设置后，请重新填写或清除已有请求头",
         };
       case "MCP_TOKEN_REQUIRED":
         return {

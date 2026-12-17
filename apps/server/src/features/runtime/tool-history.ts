@@ -14,6 +14,7 @@ import type {
   PersistedToolExchange,
   PersistedToolResult,
   RetrievedTraceItem,
+  SearchDegradation,
   RetrievedTraceRef,
 } from "@parallax/shared";
 
@@ -26,6 +27,7 @@ export const DEFAULT_TOOL_FRESHNESS_TURNS = 12;
 export const DEFAULT_TOOL_FOLD_BLOCK_TURNS = 4;
 
 export interface RecordedToolCallMeta {
+  readonly degradation?: SearchDegradation;
   readonly toolCallId: string;
   readonly toolName: string;
   readonly query: string;
@@ -540,6 +542,7 @@ export function buildPersistedToolArtifacts(args: {
         retrievedTrace.push({
           toolName: meta.toolName,
           query: meta.query,
+          ...(meta.degradation ? { degradation: meta.degradation } : {}),
           hitCount: meta.refs.length,
           round: i + 1,
           refs: [...meta.refs],

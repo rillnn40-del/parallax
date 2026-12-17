@@ -1,13 +1,11 @@
 import {
   CreatePromptPresetInputSchema,
   type PromptInspectorPayload,
-  PromptInspectorPayloadSchema,
   ReplacePromptBlocksInputSchema,
   UpdatePromptPresetInputSchema,
   type WirePrefixDiagnostics,
 } from "@parallax/shared";
 import { Hono } from "hono";
-import * as v from "valibot";
 import type { SqliteDb } from "../../db/database.ts";
 import { AppError } from "../../lib/errors.ts";
 import { jsonValidator } from "../../lib/validate.ts";
@@ -102,7 +100,6 @@ export function createPromptRoutes(deps: PromptRoutesDeps) {
         prefixDiagnostics !== null
           ? { ...payload, prefixDiagnostics }
           : payload;
-      const validated = v.parse(PromptInspectorPayloadSchema, enrichedPayload);
-      return c.json(validated, 200);
+      return c.json(enrichedPayload, 200);
     });
 }

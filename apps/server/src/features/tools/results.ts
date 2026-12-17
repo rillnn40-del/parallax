@@ -48,6 +48,11 @@ function writeChecked<T>(db: SqliteDb, validate: () => T, write: (conn: SqliteDb
     });
   } catch (error) {
     if (error instanceof AppError) throw error;
+    // Never serialize SQLite messages (trigger text, paths or result bodies).
+    const code = error instanceof Error && "code" in error && typeof error.code === "string"
+      && /^SQLITE_[A-Z_]{1,48}$/.test(error.code) ? error.code : "UNKNOWN";
+    const type = error instanceof TypeError ? "TypeError" : error instanceof Error ? "Error" : "Unknown";
+    process.stderr.write(`[parallax-server] warning: ${JSON.stringify({ component: "tool-results", code, type })}\n`);
     throw new AppError(500, "TOOL_RESULT_WRITE_FAILED", "Could not update this local result.");
   }
 }

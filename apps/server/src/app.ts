@@ -3,6 +3,10 @@ import { BootstrapResponseSchema, HealthResponseSchema } from "@parallax/shared"
 import { Hono } from "hono";
 import * as v from "valibot";
 import { type SqliteDb, closeDatabase, openDatabase } from "./db/database.ts";
+import { supportsImages } from "./features/runtime/image-input.ts";
+import { createImageStore } from "./features/media/store.ts";
+import { mediaRoutes } from "./features/media/routes.ts";
+import { checkDrafts } from "./features/sessions/attachments.ts";
 import { runMigrations } from "./db/migrations.ts";
 import {
   createCharacterRoutes,
@@ -173,6 +177,7 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
       : undefined);
 
   runMigrations(db);
+  const images = createImageStore(db);
   if (legacyEnrichedIndexPath) {
     importLegacyEnrichedLoreIndexIfPresent(db, legacyEnrichedIndexPath);
   }
@@ -212,6 +217,10 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
   );
 
   base.use("/api/*", createApiBodyLimitMiddleware());
+  base.use("/api/*", async (c, next) => {
+    await next();
+    if (c.req.method === "DELETE" && c.res.ok) images.sweep();
+  });
 
   base.notFound((c) => createNotFoundResponse(c));
   base.onError((err, c) => createAppErrorResponse(err, c, devMode));
@@ -564,8 +573,9 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
       }
       return listPersonas(db).find((p) => p.id === personaId) ?? null;
     },
-    appendUserNode: (sessionId, parentId, content) =>
-      appendUserNode(db, sessionId, parentId, content),
+    checkImages: (sessionId, parentId, ids) => checkDrafts(db, sessionId, parentId, ids),
+    appendUserNode: (sessionId, parentId, content, ids) =>
+      appendUserNode(db, sessionId, parentId, content, ids),
     appendAssistantNode: (
       sessionId,
       parentId,
@@ -655,6 +665,7 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
   const turnRunner = new TurnRunner({
     writeUsage: row => recordUsage(db, row),
     store: runtimeStore,
+    images,
     resolveTurnSkills: ({ session, explicitSkillIds }) =>
       prepareTurnSkills({
         config: skillStoreConfig,
@@ -770,6 +781,7 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
         outboundProxyConfigured: isOutboundProxyConfigured(),
         providers: listProviders(db),
         slots: listSlots(db),
+        chatSupportsImages: supportsImages(resolveSlotProvider(db, "chat")),
         effectiveArchivistSlot: getEffectiveArchivistSlot(db),
         characters: listCharacters(db),
         personas: listPersonas(db),
@@ -875,6 +887,7 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
         getIndexStatus: () => lorebookIndexWarmer.getIndexStatus(),
       }),
     )
+    .route("/api/media", mediaRoutes(images, taskTracker))
     .route("/api/sessions", createSessionRoutes(sessionDeps))
     .route("/api/sessions", createRuntimeRoutes(turnRunner, { taskTracker }))
     .route(
@@ -969,6 +982,7 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
       const abortBudgetMs = Math.max(50, drainTimeoutMs - naturalBudgetMs);
       drained = await taskTracker.drain(abortBudgetMs);
     }
+    if (drained.remaining === 0) images.close();
     if (ownsDb) {
       if (drained.remaining === 0) {
         closeDatabase(db);

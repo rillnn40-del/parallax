@@ -2,6 +2,7 @@ import type {
   LorebookDto,
   PromptInspectorPayload,
   RetrievedTraceItem,
+  RetrievalDegradedReason,
   SessionSummaryDto,
 } from "@parallax/shared";
 import { BookOpen, Pin, VolumeX, X } from "lucide-react";
@@ -16,6 +17,15 @@ import {
   SESSION_LORE_PREF_CAP,
   formatNumber,
 } from "./contextHelpers.ts";
+
+const retrievalNotices: Record<RetrievalDegradedReason, string> = {
+  no_embedding_slot: "未配置语义向量模型，仅按关键词检索",
+  embedding_timeout: "向量请求超时，已改用关键词检索",
+  no_indexed_entries: "没有可用的向量索引，可在世界书中重建索引",
+  vector_dim_mismatch: "向量维度与当前模型不匹配，请检查模型设置",
+  sqlite_vec_unavailable: "本地向量扩展不可用，已使用备用检索方式",
+  sqlite_vec_query_error: "本地向量查询失败，已使用备用检索方式",
+};
 
 export interface ContextBudgetPaneProps {
   readonly session: SessionSummaryDto | null;
@@ -286,6 +296,22 @@ export function ContextBudgetPane({
                 ) : null}
               </p>
             </div>
+
+            {inspector.memoryDegradedReason && (
+              <p className="text-oa-meta text-[var(--oa-ink-2)]">
+                记忆召回 · {retrievalNotices[inspector.memoryDegradedReason]}
+              </p>
+            )}
+            {inspector.lastSearchDegradation?.memory && (
+              <p className="text-oa-meta text-[var(--oa-ink-2)]">
+                上次查档 · 记忆 · {retrievalNotices[inspector.lastSearchDegradation.memory]}
+              </p>
+            )}
+            {inspector.lastSearchDegradation?.lorebook && (
+              <p className="text-oa-meta text-[var(--oa-ink-2)]">
+                上次查档 · 世界书 · {retrievalNotices[inspector.lastSearchDegradation.lorebook]}
+              </p>
+            )}
 
             {isGeneral ? (
               <div

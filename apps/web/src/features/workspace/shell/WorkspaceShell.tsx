@@ -803,6 +803,8 @@ export function WorkspaceShell({
                 sessionId={resolvedSessionId}
                 sessionProfile={currentSessionProfile}
                 sessionDetail={data.displaySessionDetail}
+                chatSupportsImages={data.bootstrap?.chatSupportsImages}
+                isSwitchingSession={data.isSwitchingSession}
                 sessionArchiveLabel={activeSessionArchiveLabel}
                 isInitialLoading={
                   (data.bootstrapQuery.isPending && !data.bootstrap) ||
@@ -973,7 +975,7 @@ export function WorkspaceShell({
                       )
                     : false
                 }
-                onSendTurn={(content, directorsNote, skillIds) => {
+                onSendTurn={(content, directorsNote, skillIds, attachmentIds) => {
                   if (!resolvedSessionId) {
                     return Promise.resolve({ ok: false as const });
                   }
@@ -982,6 +984,7 @@ export function WorkspaceShell({
                     content,
                     directorsNote,
                     skillIds,
+                    attachmentIds,
                   });
                 }}
                 onStopTurn={() => {

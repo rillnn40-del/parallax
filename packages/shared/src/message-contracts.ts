@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import { ImageAttachmentSchema, ImageSourcesSchema } from "./media-contracts.ts";
 import { EmptyCompletionReasonSchema, ExecutionModeSchema } from "./runtime-contracts.ts";
 import { SKILL_LIMITS, SkillTraceItemSchema } from "./skill-contracts.ts";
 import {
@@ -12,6 +13,7 @@ export const MessageRoleSchema = v.picklist(["system", "user", "assistant"]);
 export const Sha256HexSchema = v.pipe(v.string(), v.regex(/^[0-9a-f]{64}$/));
 
 export const MessageNodeMetadataSchema = v.object({
+  imageSources: v.optional(ImageSourcesSchema),
   thinking: v.optional(v.string()),
   modelId: v.optional(v.string()),
   providerId: v.optional(v.string()),
@@ -47,6 +49,7 @@ export const MessageNodeDtoSchema = v.object({
   parentId: v.nullable(v.string()),
   role: MessageRoleSchema,
   content: v.string(),
+  attachments: v.optional(v.array(ImageAttachmentSchema)),
   siblingIndex: v.pipe(v.number(), v.integer(), v.minValue(0)),
   siblingCount: v.pipe(v.number(), v.integer(), v.minValue(1)),
   siblingIds: v.array(v.string()),

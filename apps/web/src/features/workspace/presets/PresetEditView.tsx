@@ -250,11 +250,14 @@ function PresetEditFormBody({
 
   const hasTabSwitched = useHasTabSwitched(activeTab);
 
-  const canSave =
-    name.trim().length > 0 &&
-    (isCreate ||
-      (blocks.length >= 1 && blocks.every((b) => b.name.trim().length > 0))) &&
-    !isSaving;
+  const saveDisabledReason = !name.trim()
+    ? "请填写预设名称"
+    : !isCreate && !blocks.length
+      ? "请至少保留一个段落"
+      : !isCreate && blocks.some(block => !block.name.trim())
+        ? "请填写所有段落标题"
+        : undefined;
+  const canSave = !isSaving && !saveDisabledReason;
 
   const { expectedVersion, keepDraft, discard: handleDiscard } = useDraftRefresh(
     baseline,
@@ -279,13 +282,10 @@ function PresetEditFormBody({
     async (options?: {
       readonly navigateOnCreate?: boolean;
     }): Promise<boolean> => {
-      if (isSavingRef.current) {
+      if (isSavingRef.current || !canSave) {
         return false;
       }
       const trimmedName = name.trim();
-      if (trimmedName.length === 0) {
-        return false;
-      }
       isSavingRef.current = true;
       setIsSaving(true);
       setConflictMessage(null);
@@ -359,6 +359,7 @@ function PresetEditFormBody({
       baseName,
       blocks,
       blocksDirty,
+      canSave,
       expectedVersion,
       initialPreset,
       isCreate,
@@ -1044,6 +1045,7 @@ function PresetEditFormBody({
         isDirty={isDirty}
         isSaving={isSaving}
         canSave={canSave}
+        saveDisabledReason={saveDisabledReason}
         saveLabel={isCreate ? "创建预设" : "保存改动"}
         onDiscard={handleDiscard}
         onSave={() => {

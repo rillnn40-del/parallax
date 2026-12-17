@@ -60,6 +60,7 @@ function summarizeToolResult(result: unknown): string {
 }
 
 export interface LoopExecutionSummary {
+  readonly imageSources?: MessageNodeMetadata["imageSources"];
   readonly visibleText: string;
   readonly thinkingText: string;
   readonly promptTokens: number | null;
@@ -253,6 +254,8 @@ export function buildTurnMetadata(
     : summary.thinkingText;
   const failed = summary.errorMessage && !summary.aborted;
   const metadata: MessageNodeMetadata = {
+    ...(summary.imageSources && (target.mode !== "continue" || !target.previous.imageSources)
+      ? { imageSources: summary.imageSources } : {}),
     ...(thinking.length > 0 ? { thinking } : {}),
     modelId: source.modelId,
     providerId: source.provider.id,

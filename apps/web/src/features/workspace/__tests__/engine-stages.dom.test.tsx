@@ -33,6 +33,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseWorkspaceRouteSearch } from "../navigation.ts";
 import { ActionTooltipProvider } from "../shared/ActionTooltip.tsx";
 import { AppToastProvider } from "../shared/AppToastProvider.tsx";
+import { ContextSamplingForm } from "../context/ContextSamplingForm.tsx";
 import { WorkspaceShell } from "../shell/WorkspaceShell.tsx";
 
 const NOW = 1_760_000_000_000;
@@ -258,6 +259,8 @@ function makeInspector(
     directorsNote: "保持微醺夜市的克制节奏",
     triggeredLorebookIds: ["entry_porridge"],
     injectedMemoryIds: ["mem_notebook"],
+    memoryDegradedReason: "embedding_timeout",
+    lastSearchDegradation: { lorebook: "no_indexed_entries" },
     includedEpisodeSummaries: 1,
     includedVerbatimTurns: 6,
     droppedVerbatimTurns: 2,
@@ -838,6 +841,31 @@ describe("Step R4 engine stages (presets, providers, context & params)", () => {
     });
   });
 
+  it("blocks Ctrl+S before any preset writes when a block title is blank", async () => {
+    const state = makeBaseState();
+    installFetchMock(state);
+    renderWorkspaceAt("/app?view=preset-edit&id=preset_1&session=sess_1");
+    fireEvent.click(await screen.findByTestId("preset-block-expand-main_system"));
+    fireEvent.change(await screen.findByLabelText(/段落标题/), { target: { value: "  " } });
+    const bar = await screen.findByTestId("dirty-save-bar");
+    fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+    expect(state.calls.filter(c => c.path.startsWith("/api/presets/") && c.method !== "GET")).toEqual([]);
+    expect(bar.textContent).toContain("段落标题");
+  });
+
+  it("allows saving sampling settings for the next generation during streaming", async () => {
+    const state = makeBaseState();
+    installFetchMock(state);
+    render(<AppToastProvider><ActionTooltipProvider>
+      <ContextSamplingForm initialSession={state.session} isStreaming onReloadLatest={vi.fn()}
+        onRequestHardReload={vi.fn()} onSavedSession={vi.fn()} onRegisterDirtyGuard={vi.fn()} />
+    </ActionTooltipProvider></AppToastProvider>);
+    expect(screen.queryByText(/结束后可保存/)).toBeNull();
+    fireEvent.change(screen.getByTestId("param-input-maxTokens"), { target: { value: "4096" } });
+    fireEvent.click(within(await screen.findByTestId("dirty-save-bar")).getByRole("button", { name: /保存改动/ }));
+    await waitFor(() => expect(state.calls.some(c => c.method === "PATCH")).toBe(true));
+  });
+
   it("keeps 3-slot PresetEditView header right slot mounted (invisible) on preview tab, protects core anchors, chains meta+blocks versions, and surfaces 412 conflicts", async () => {
     const state = makeBaseState();
     installFetchMock(state);
@@ -1058,6 +1086,8 @@ describe("Step R4 engine stages (presets, providers, context & params)", () => {
 
     // scaleX compositor fills on total & dual-pool tracks (memory=1250 > 30% of 3500=1050 -> spill badge)
     const totalFill = await screen.findByTestId("total-budget-fill");
+    expect(screen.getByText(/记忆召回.*向量请求超时/)).toBeTruthy();
+    expect(screen.getByText(/上次查档.*世界书.*没有可用的向量索引/)).toBeTruthy();
     expect(totalFill.style.transform).toContain("scaleX(0.42)");
     const memFill = screen.getByTestId("dual-pool-memory-fill");
     expect(memFill.style.transform).toContain("scaleX(");

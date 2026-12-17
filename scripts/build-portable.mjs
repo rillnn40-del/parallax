@@ -22,7 +22,11 @@ import { fileURLToPath } from "node:url";
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(SCRIPT_DIR, "..");
-const DIST_PORTABLE_REL = "dist-portable";
+// Local verification must not replace an existing unpacked installation or its data.
+const verifyOnly = process.argv.includes("--verify-only");
+const DIST_PORTABLE_REL = verifyOnly
+  ? relative(REPO_ROOT, mkdtempSync(join(REPO_ROOT, ".portable-check-")))
+  : "dist-portable";
 const DIST_PORTABLE_DIR = join(REPO_ROOT, DIST_PORTABLE_REL);
 const WEB_DIST_DIR = join(REPO_ROOT, "apps", "web", "dist");
 
@@ -336,6 +340,7 @@ function writePortableReadme(bundleDir, version) {
     "",
     "【数据与安全升级】",
     "- 对话、角色卡、世界书与记忆全部保存在本目录的 data/parallax.db（或你指定的 PARALLAX_DATA_DIR）。",
+    "- 图片附件保存在 data/media/。备份时先停止应用，再一并复制数据库与图片目录。",
     "- 升级新版本时，只需保留 data/ 目录与 .env，替换其余程序文件即可。",
     "",
   ].join(isWinBundle ? "\r\n" : "\n");
@@ -592,6 +597,30 @@ async function cleanRoomSmokeTest(archivePath, bundleDirName) {
         );
       }
 
+      const sessionRes = await fetch(baseUrl + "/api/sessions", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ assistantProfile: "general" }),
+      });
+      if (sessionRes.status !== 201) throw new Error("Portable session creation failed");
+      const { session } = await sessionRes.json();
+      const query = "?sessionId=" + encodeURIComponent(session.id);
+      const upload = await fetch(baseUrl + "/api/media" + query, {
+        method: "POST", headers: { "Content-Type": "image/png" },
+        body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEUlEQVQImWP4z8AARwgWOgcA9TEL9UV+YsgAAAAASUVORK5CYII=", "base64"),
+      });
+      if (upload.status !== 201) throw new Error("Portable image upload failed: " + upload.status);
+      const image = await upload.json();
+      const mediaDir = join(extractedBundle, "data", "media");
+      const url = baseUrl + "/api/media/" + encodeURIComponent(image.id) + query;
+      const preview = await fetch(url);
+      if (preview.status !== 200 || (await preview.arrayBuffer()).byteLength !== image.bytes ||
+          image.width !== 4 || image.height !== 3 || readdirSync(mediaDir).length !== 1) {
+        throw new Error("Portable image read or placement failed");
+      }
+      if ((await fetch(url, { method: "DELETE" })).status !== 204 || readdirSync(mediaDir).length) {
+        throw new Error("Portable image cleanup failed");
+      }
+
       if (!existsSync(join(extractedBundle, "data", "parallax.db"))) {
         throw new Error(
           "Expected portable bundle to create data/parallax.db inside bundle root.",
@@ -695,12 +724,14 @@ async function main() {
     );
     await cleanRoomSmokeTest(archivePath, bundleDirName);
     process.stdout.write(
-      "[build:portable] Clean-room smoke test PASSED (.env + /api/healthz + /api/bootstrap + /app CSP + data/parallax.db).\n",
+      "[build:portable] Clean-room smoke test PASSED (.env + /api/healthz + /api/bootstrap + /app CSP + data/parallax.db + image upload/read/cleanup).\n",
     );
   }
 }
 
-main().catch((err) => {
+main().finally(() => {
+  if (verifyOnly) rmSync(DIST_PORTABLE_DIR, { recursive: true, force: true, maxRetries: 5 });
+}).catch((err) => {
   process.stderr.write(
     `${err instanceof Error ? (err.stack ?? err.message) : String(err)}\n`,
   );

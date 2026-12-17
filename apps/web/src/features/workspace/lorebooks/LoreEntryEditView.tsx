@@ -253,13 +253,14 @@ function LoreEntryFormBody({
     useRegex,
   ]);
 
-  const canSave =
-    ignoredValid &&
-    content.trim().length > 0 &&
-    parsedOrder.valid &&
-    parsedSticky.valid &&
-    parsedDepth.valid &&
-    !isSaving;
+  const saveDisabledReason = !content.trim()
+    ? "请填写词条正文"
+    : !ignoredValid
+      ? "请检查忽略词组"
+      : !parsedOrder.valid || !parsedSticky.valid || !parsedDepth.valid
+        ? "请检查排序优先级、粘滞保留轮数和插入深度"
+        : undefined;
+  const canSave = !isSaving && !saveDisabledReason;
 
   const advancedSummary = useMemo(() => {
     const tags: string[] = [];
@@ -349,16 +350,7 @@ function LoreEntryFormBody({
   const isSavingRef = useRef(false);
   const handleSave = useCallback(
     async (options?: { readonly navigateBack?: boolean }): Promise<boolean> => {
-      if (isSavingRef.current) {
-        return false;
-      }
-      if (
-        content.trim().length === 0 ||
-        !ignoredValid ||
-        !parsedOrder.valid ||
-        !parsedSticky.valid ||
-        !parsedDepth.valid
-      ) {
+      if (isSavingRef.current || !canSave) {
         return false;
       }
       isSavingRef.current = true;
@@ -462,6 +454,7 @@ function LoreEntryFormBody({
       baseSelectiveLogic,
       baseSticky,
       baseUseRegex,
+      canSave,
       caseSensitive,
       constant,
       content,
@@ -469,7 +462,6 @@ function LoreEntryFormBody({
       excludeRecursion,
       ignoredChanged,
       ignoredPhrases,
-      ignoredValid,
       initialEntry,
       isCreate,
       lorebookId,
@@ -479,13 +471,10 @@ function LoreEntryFormBody({
       onCreateEntry,
       onRegisterDirtyGuard,
       onUpdateEntry,
-      parsedDepth.valid,
       parsedDepth.value,
       parsedKeys,
-      parsedOrder.valid,
       parsedOrder.value,
       parsedSecondaryKeys,
-      parsedSticky.valid,
       parsedSticky.value,
       position,
       preventRecursion,
@@ -948,6 +937,7 @@ function LoreEntryFormBody({
         isDirty={isDirty}
         isSaving={isSaving}
         canSave={canSave}
+        saveDisabledReason={saveDisabledReason}
         saveLabel={isCreate ? "新增词条" : "保存改动"}
         onDiscard={handleDiscard}
         onSave={() => {

@@ -2,6 +2,7 @@ import type { McpConnection, McpServerDto } from "@parallax/shared";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useMemo, useRef, useState } from "react";
 import {
+  ApiHttpError,
   connectMcpServer,
   disconnectMcpServer,
   fetchMcpServerConnection,
@@ -59,12 +60,21 @@ export function createDisconnectedSnapshot(server: McpServerDto): McpConnection 
   };
 }
 
+async function readConnection(server: McpServerDto): Promise<McpConnection> {
+  try {
+    const data = await fetchMcpServerConnection(server.id);
+    return normalizeConnection(data, server.id, server.version);
+  } catch (err) {
+    if (err instanceof ApiHttpError && err.status === 404) return createDisconnectedSnapshot(server);
+    throw err;
+  }
+}
+
 export function useMcpServerConnection(
   server: McpServerDto | null,
   options?: { readonly enabled?: boolean },
 ) {
   const serverId = server?.id ?? null;
-  const serverVersion = server?.version ?? 1;
   const enabled = Boolean(server && server.trusted) && (options?.enabled ?? true);
 
   return useQuery<McpConnection>({
@@ -72,21 +82,9 @@ export function useMcpServerConnection(
     enabled,
     retry: false,
     staleTime: 10_000,
-    queryFn: async () => {
-      if (!serverId) {
-        throw new Error("Missing server ID");
-      }
-      try {
-        const data = await fetchMcpServerConnection(serverId);
-        return normalizeConnection(data, serverId, serverVersion);
-      } catch {
-        return {
-          serverId,
-          version: serverVersion,
-          state: "disconnected",
-          tools: [],
-        };
-      }
+    queryFn: () => {
+      if (!server) throw new Error("Missing server ID");
+      return readConnection(server);
     },
   });
 }
@@ -107,18 +105,12 @@ export function useMcpServerConnections(
       enabled: true,
       retry: false,
       staleTime: 10_000,
-      queryFn: async (): Promise<McpConnection> => {
-        try {
-          const data = await fetchMcpServerConnection(server.id);
-          return normalizeConnection(data, server.id, server.version);
-        } catch {
-          return createDisconnectedSnapshot(server);
-        }
-      },
+      queryFn: () => readConnection(server),
     })),
   });
 
-  const connectionById = useMemo(() => {
+  const { connectionById, failedConnectionIds } = useMemo(() => {
+    const failed = new Set<string>();
     const map = new Map<string, McpConnection>();
     for (let i = 0; i < trustedServers.length; i += 1) {
       const server = trustedServers[i];
@@ -126,14 +118,15 @@ export function useMcpServerConnections(
       if (!server) {
         continue;
       }
+      if (query?.isError) failed.add(server.id);
       const data = query?.data;
       if (data && data.version === server.version) {
         map.set(server.id, data);
-      } else {
+      } else if (!query?.isError) {
         map.set(server.id, createDisconnectedSnapshot(server));
       }
     }
-    return map;
+    return { connectionById: map, failedConnectionIds: failed };
   }, [results, trustedServers]);
 
   const activeConnectionCount = useMemo(() => {
@@ -152,6 +145,7 @@ export function useMcpServerConnections(
 
   return {
     connectionById,
+    failedConnectionIds,
     activeConnectionCount,
     refetchAll,
   } as const;

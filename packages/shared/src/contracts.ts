@@ -1,4 +1,6 @@
 import * as v from "valibot";
+import { ImageDescriptionSchema } from "./media-contracts.ts";
+export * from "./media-contracts.ts";
 import { GenerationUsageSchema } from "./usage-contracts.ts";
 import {
   MessageNodeDtoSchema,
@@ -7,7 +9,7 @@ import {
   Sha256HexSchema,
 } from "./message-contracts.ts";
 import { SessionSamplingParamsPatchSchema, SessionSamplingParamsSchema } from "./runtime-contracts.ts";
-import { ArchivistSourceSlotSchema, EpistemicTypeSchema, RetrievedTraceRefSchema } from "./tool-contracts.ts";
+import { ArchivistSourceSlotSchema, EpistemicTypeSchema, RetrievedTraceRefSchema, RetrievalDegradedReasonSchema, SearchDegradationSchema } from "./tool-contracts.ts";
 
 export * from "./runtime-contracts.ts";
 export * from "./tool-contracts.ts";
@@ -955,7 +957,7 @@ export const SessionExportJsonSchema = v.object({
     }),
   ),
   activeAncestryIds: v.array(v.string()),
-  nodes: v.array(MessageNodeDtoSchema),
+  nodes: v.array(v.object({ ...MessageNodeDtoSchema.entries, attachments: v.optional(v.array(ImageDescriptionSchema)) })),
 });
 
 export const SessionExportJsonlMetaSchema = v.object({
@@ -972,6 +974,7 @@ export const SessionExportJsonlMetaSchema = v.object({
 });
 
 export const SessionExportJsonlMessageSchema = v.object({
+  attachments: v.optional(v.array(ImageDescriptionSchema)),
   type: v.literal("message"),
   id: v.string(),
   parentId: v.nullable(v.string()),
@@ -1021,9 +1024,12 @@ export const WirePrefixDiagnosticsSchema = v.object({
 });
 
 export const PromptInspectorPayloadSchema = v.object({
+  memoryDegradedReason: v.optional(RetrievalDegradedReasonSchema),
+  lastSearchDegradation: v.optional(SearchDegradationSchema),
   sessionId: v.string(),
   activeLeafId: v.nullable(v.string()),
   budgetTokens: v.pipe(v.number(), v.integer(), v.minValue(1)),
+  imageReserveTokens: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0))),
   usedTokens: v.pipe(v.number(), v.integer(), v.minValue(0)),
   remainingTokens: v.pipe(v.number(), v.integer(), v.minValue(0)),
   calibrationFactor: v.pipe(v.number(), v.finite(), v.minValue(0.1)),
@@ -1056,6 +1062,7 @@ export const PromptInspectorPayloadSchema = v.object({
 });
 
 export const BootstrapResponseSchema = v.object({
+  chatSupportsImages: v.optional(v.boolean()),
   version: v.string(),
   devMode: v.boolean(),
   outboundProxyConfigured: v.boolean(),
@@ -1068,7 +1075,7 @@ export const BootstrapResponseSchema = v.object({
   serverNowMs: v.number(),
 });
 
-export const MediaKindSchema = v.picklist(["image", "video", "audio"]);
+
 
 export const MemoryGraphNodeSchema = v.object({
   id: v.string(),
@@ -1255,7 +1262,7 @@ export type PromptInspectorPayload = v.InferOutput<
   typeof PromptInspectorPayloadSchema
 >;
 export type BootstrapResponse = v.InferOutput<typeof BootstrapResponseSchema>;
-export type MediaKind = v.InferOutput<typeof MediaKindSchema>;
+
 export type MemoryCategory = v.InferOutput<typeof MemoryCategorySchema>;
 export type MemoryGraphNode = v.InferOutput<typeof MemoryGraphNodeSchema>;
 export type MemoryGraphEdge = v.InferOutput<typeof MemoryGraphEdgeSchema>;

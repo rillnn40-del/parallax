@@ -4,6 +4,7 @@ import type {
   LorebookDto,
   MessageNodeDto,
   RetrievedTraceRef,
+  SearchDegradation,
   SessionSamplingParams,
   SessionSummaryDto,
   ToolRetrievalArm,
@@ -376,6 +377,7 @@ export function createMainActorRetrievalTools(
           toolCallId,
           toolName: "search_archive",
           query: res.details.query,
+          degradation: res.details.degradation,
           refs: res.details.refs,
           entryIds,
         });
@@ -620,6 +622,11 @@ export function createMainActorRetrievalTools(
             )) as ArchivistToolResultWithStructured)
           : null;
 
+      const degradation: SearchDegradation = { ...restMemory?.details.degradation };
+      if (!embedSlot) degradation.lorebook = "no_embedding_slot";
+      else if (queryVecTimedOut) degradation.lorebook = "embedding_timeout";
+      else if (queryVec && vectorMap?.size === 0) degradation.lorebook = "no_indexed_entries";
+      const diagnostics = degradation.memory || degradation.lorebook ? { degradation } : {};
       const combinedRefs: RetrievedTraceRef[] = [
         ...loreRefs,
         ...(restMemory?.details.refs ?? []),
@@ -634,6 +641,7 @@ export function createMainActorRetrievalTools(
         toolCallId,
         toolName: "search_archive",
         query,
+        ...diagnostics,
         refs: combinedRefs,
         entryIds: loreRefs.map((r) => r.id),
       });
@@ -642,6 +650,7 @@ export function createMainActorRetrievalTools(
         content: [{ type: "text", text: mergedText }],
         details: {
           query,
+          ...diagnostics,
           hitCount: combinedRefs.length,
           refs: combinedRefs,
         },

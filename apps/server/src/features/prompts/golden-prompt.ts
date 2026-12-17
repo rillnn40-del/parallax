@@ -309,8 +309,11 @@ export async function buildGoldenPrompt(
           }
         : {}),
     }));
-    if (!memorySnippets.length) return windowProbe;
-    return compilePrompt({ ...baseInput, memorySnippets });
+    const result = memorySnippets.length ? compilePrompt({ ...baseInput, memorySnippets }) : windowProbe;
+    const reason = retrieval.degradedReason;
+    return reason && reason !== "aborted"
+      ? { ...result, inspector: { ...result.inspector, memoryDegradedReason: reason } }
+      : result;
   }
 
   const pass1 = await compileWithMemory(!hasWindowOverflow);
@@ -371,5 +374,13 @@ export async function inspectSessionPrompt(
     extraStaticBookIds: options?.extraStaticBookIds,
     loreReuse: options?.loreReuse,
   });
-  return out.inspector;
+  // Tool searches run after compilation. Read only the current reply's trace,
+  // never issue another search or reuse a previous branch's diagnostics.
+  const leaf = detail.ancestry.at(-1);
+  const lastSearch = leaf?.role === "assistant"
+    ? leaf.metadata.retrievedTrace?.findLast(item => item.toolName === "search_archive")
+    : undefined;
+  return lastSearch?.degradation
+    ? { ...out.inspector, lastSearchDegradation: lastSearch.degradation }
+    : out.inspector;
 }

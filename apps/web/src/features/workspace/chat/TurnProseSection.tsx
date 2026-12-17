@@ -2,6 +2,7 @@ import type { MessageNodeDto } from "@parallax/shared";
 import { ArrowRightCircle, X } from "lucide-react";
 import { OaButton, OaKbd } from "../shared/Primitives.tsx";
 import { useImeGuard } from "../shared/useImeGuard.ts";
+import { MessageImages } from "./ChatImages.tsx";
 import { DiagnosticEmptyCard } from "./DiagnosticEmptyCard.tsx";
 import type { ReplySources } from "./ReplyReferences.tsx";
 import { SafeRpMarkdown } from "./SafeRpMarkdown.tsx";
@@ -123,6 +124,7 @@ export function TurnProseSection({
 
   return (
     <>
+      {node.attachments?.length ? <MessageImages sessionId={node.sessionId} images={node.attachments} /> : null}
       <SafeRpMarkdown
         content={expandedContent}
         sources={sources}

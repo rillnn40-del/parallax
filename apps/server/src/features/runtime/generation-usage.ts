@@ -19,6 +19,7 @@ function estimateContent(content: Message["content"]) {
   if (typeof content === "string") return estimateTokens(content);
   let tokens = 0;
   for (const part of content) {
+    if (part.type === "image") tokens += 1024;
     if (part.type === "text") tokens += estimateTokens(part.text);
     if (part.type === "thinking") tokens += estimateTokens(part.thinking);
     if (part.type === "toolCall") tokens += estimateTokens(part.name + JSON.stringify(part.arguments));
