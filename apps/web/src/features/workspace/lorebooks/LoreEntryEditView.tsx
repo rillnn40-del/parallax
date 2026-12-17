@@ -1,4 +1,5 @@
 import { Collapsible } from "@base-ui/react/collapsible";
+import { isValidIgnoredPhrases } from "@parallax/shared";
 import type {
   CreateLorebookEntryInput,
   LorebookDto,
@@ -117,6 +118,7 @@ function LoreEntryFormBody({
     [initialEntry],
   );
   const baseSecondaryKeysText = baseSecondaryKeys.join(", ");
+  const baseIgnored = useMemo(() => initialEntry?.ignoredPhrases ?? [], [initialEntry]);
   const baseContent = initialEntry?.content ?? "";
   const baseEnabled = initialEntry?.enabled ?? true;
   const baseConstant = initialEntry?.constant ?? false;
@@ -134,6 +136,7 @@ function LoreEntryFormBody({
 
   const [name, setName] = useState(baseName);
   const [keysText, setKeysText] = useState(baseKeysText);
+  const [ignoredText, setIgnoredText] = useState(baseIgnored.join(", "));
   const [secondaryKeysText, setSecondaryKeysText] = useState(
     baseSecondaryKeysText,
   );
@@ -158,6 +161,9 @@ function LoreEntryFormBody({
   const [isSaving, setIsSaving] = useState(false);
 
   const parsedKeys = useMemo(() => parseCommaList(keysText), [keysText]);
+  const ignoredPhrases = useMemo(() => parseCommaList(ignoredText), [ignoredText]);
+  const ignoredValid = isValidIgnoredPhrases(ignoredPhrases);
+  const ignoredChanged = !stringArraysEqual(ignoredPhrases, baseIgnored);
   const parsedSecondaryKeys = useMemo(
     () => parseCommaList(secondaryKeysText),
     [secondaryKeysText],
@@ -176,6 +182,7 @@ function LoreEntryFormBody({
   });
 
   const isDirty = useMemo(() => {
+    if (ignoredChanged) return true;
     if (isCreate) {
       return (
         name.trim().length > 0 ||
@@ -212,6 +219,7 @@ function LoreEntryFormBody({
     baseEnabled,
     baseExcludeRecursion,
     baseInsertionOrder,
+    ignoredChanged,
     baseKeys,
     baseMatchWholeWords,
     baseName,
@@ -246,6 +254,7 @@ function LoreEntryFormBody({
   ]);
 
   const canSave =
+    ignoredValid &&
     content.trim().length > 0 &&
     parsedOrder.valid &&
     parsedSticky.valid &&
@@ -254,6 +263,7 @@ function LoreEntryFormBody({
 
   const advancedSummary = useMemo(() => {
     const tags: string[] = [];
+    if (ignoredPhrases.length) tags.push(`忽略 ${ignoredPhrases.length} 个词组`);
     if (selective) {
       tags.push("次关键词");
     }
@@ -283,6 +293,7 @@ function LoreEntryFormBody({
     }
     return tags;
   }, [
+    ignoredPhrases.length,
     caseSensitive,
     excludeRecursion,
     matchWholeWords,
@@ -297,6 +308,7 @@ function LoreEntryFormBody({
 
   const handleDiscard = useCallback(() => {
     setName(baseName);
+    setIgnoredText(baseIgnored.join(", "));
     setKeysText(baseKeysText);
     setSecondaryKeysText(baseSecondaryKeysText);
     setContent(baseContent);
@@ -321,6 +333,7 @@ function LoreEntryFormBody({
     baseEnabled,
     baseExcludeRecursion,
     baseInsertionOrder,
+    baseIgnored,
     baseKeysText,
     baseMatchWholeWords,
     baseName,
@@ -341,6 +354,7 @@ function LoreEntryFormBody({
       }
       if (
         content.trim().length === 0 ||
+        !ignoredValid ||
         !parsedOrder.valid ||
         !parsedSticky.valid ||
         !parsedDepth.valid
@@ -354,6 +368,7 @@ function LoreEntryFormBody({
           const res = await onCreateEntry(lorebookId, {
             name,
             keys: parsedKeys,
+            ...(ignoredChanged ? { ignoredPhrases } : {}),
             secondaryKeys: parsedSecondaryKeys,
             content,
             enabled,
@@ -381,6 +396,7 @@ function LoreEntryFormBody({
         }
 
         const patch: UpdateLorebookEntryInput = {
+          ...(ignoredChanged ? { ignoredPhrases } : {}),
           ...(name !== baseName ? { name } : {}),
           ...(!stringArraysEqual(parsedKeys, baseKeys)
             ? { keys: parsedKeys }
@@ -451,6 +467,9 @@ function LoreEntryFormBody({
       content,
       enabled,
       excludeRecursion,
+      ignoredChanged,
+      ignoredPhrases,
+      ignoredValid,
       initialEntry,
       isCreate,
       lorebookId,
@@ -640,6 +659,28 @@ function LoreEntryFormBody({
               data-testid="lore-advanced-panel"
               className="oa-collapsible-panel mt-4 space-y-5 border-l-2 border-[var(--oa-line)] py-1 pl-4"
             >
+              <div>
+                <label
+                  htmlFor="lore-ignored-phrases"
+                  className="mb-1.5 block text-oa-meta text-[var(--oa-ink-3)]"
+                >
+                  忽略词组（逗号分隔）
+                </label>
+                <OaInput
+                  id="lore-ignored-phrases"
+                  value={ignoredText}
+                  onChange={(e) => setIgnoredText(e.target.value)}
+                  placeholder="黑色，漆黑"
+                  aria-invalid={!ignoredValid}
+                  aria-describedby="lore-ignored-hint"
+                />
+                <p id="lore-ignored-hint" className="mt-1.5 text-oa-meta text-[var(--oa-ink-3)]">
+                  {ignoredValid
+                    ? "只忽略词组里的单字主关键词。填入“黑色”后，“黑色雨衣”不会触发“黑”，“黑穿着黑色雨衣”仍会触发。正则、常驻和固定条目不受影响。"
+                    : "请用逗号分隔，每组填 2 至 16 个汉字，最多 64 组。"}
+                </p>
+              </div>
+
               {/* Secondary keys + selective logic */}
               <div className="space-y-3">
                 <div className="flex items-center gap-3">

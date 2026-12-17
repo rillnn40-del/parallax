@@ -769,6 +769,11 @@ describe("Step R3 narrative asset drill-down views", () => {
     fireEvent.click(screen.getByTestId("lore-advanced-toggle"));
     expect(await screen.findByTestId("lore-entry-edit-sticky")).toBeTruthy();
 
+    const ignored = screen.getByLabelText(/忽略词组/);
+    fireEvent.change(ignored, { target: { value: "黑" } });
+    expect(ignored.getAttribute("aria-invalid")).toBe("true");
+    fireEvent.change(ignored, { target: { value: "黑色，漆黑, 黑色" } });
+
     // Modify content -> click `下一条 ›` -> triggers 3-way dirty-leave-dialog -> save & advance
     const contentBox = screen.getByTestId("lore-entry-edit-content");
     fireEvent.change(contentBox, { target: { value: "灯塔顶层藏着新版海图。" } });
@@ -780,7 +785,7 @@ describe("Step R3 narrative asset drill-down views", () => {
     await waitFor(() => {
       expect(entryPatches).toContainEqual({
         id: "entry_1",
-        body: { content: "灯塔顶层藏着新版海图。" },
+        body: { content: "灯塔顶层藏着新版海图。", ignoredPhrases: ["黑色", "漆黑"] },
       });
       expect(router.state.location.search).toMatchObject({
         view: "lore-entry-edit",

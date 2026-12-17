@@ -64,6 +64,7 @@ interface LorebookEntryRow {
   name: string;
   keys_json: string;
   secondary_keys_json: string;
+  ignored_phrases_json: string;
   content: string;
   enabled: number;
   constant: number;
@@ -151,6 +152,9 @@ function entryRowToDto(row: LorebookEntryRow): LorebookEntryDto {
     name: row.name,
     keys: parseStringArrayJson(row.keys_json),
     secondaryKeys: parseStringArrayJson(row.secondary_keys_json),
+    ...(row.ignored_phrases_json !== "[]"
+      ? { ignoredPhrases: parseStringArrayJson(row.ignored_phrases_json) }
+      : {}),
     content: row.content,
     enabled: row.enabled === 1,
     constant: row.constant === 1,
@@ -507,11 +511,11 @@ export function createLorebookEntry(
     conn
       .prepare(
         `INSERT INTO lorebook_entries (
-          id, lorebook_id, uid, name, keys_json, secondary_keys_json, content,
+          id, lorebook_id, uid, name, keys_json, secondary_keys_json, ignored_phrases_json, content,
           enabled, constant, selective, selective_logic, use_regex, case_sensitive,
           match_whole_words, prevent_recursion, exclude_recursion,
           insertion_order, position, depth, sticky, created_at_ms, updated_at_ms
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -520,6 +524,7 @@ export function createLorebookEntry(
         input.name,
         JSON.stringify(input.keys),
         JSON.stringify(input.secondaryKeys),
+        JSON.stringify(input.ignoredPhrases ?? []),
         input.content,
         input.enabled ? 1 : 0,
         input.constant ? 1 : 0,
@@ -577,6 +582,10 @@ export function updateLorebookEntry(
       input.secondaryKeys !== undefined
         ? JSON.stringify(input.secondaryKeys)
         : existing.secondary_keys_json;
+    const nextIgnoredPhrasesJson =
+      input.ignoredPhrases === undefined
+        ? existing.ignored_phrases_json
+        : JSON.stringify(input.ignoredPhrases);
     const nextContent = input.content ?? existing.content;
     const nextEnabled =
       input.enabled !== undefined ? (input.enabled ? 1 : 0) : existing.enabled;
@@ -638,7 +647,7 @@ export function updateLorebookEntry(
     conn
       .prepare(
         `UPDATE lorebook_entries
-         SET name = ?, keys_json = ?, secondary_keys_json = ?, content = ?,
+         SET name = ?, keys_json = ?, secondary_keys_json = ?, ignored_phrases_json = ?, content = ?,
              enabled = ?, constant = ?, selective = ?, selective_logic = ?,
              use_regex = ?, case_sensitive = ?, match_whole_words = ?,
              prevent_recursion = ?, exclude_recursion = ?,
@@ -650,6 +659,7 @@ export function updateLorebookEntry(
         nextName,
         nextKeysJson,
         nextSecondaryKeysJson,
+        nextIgnoredPhrasesJson,
         nextContent,
         nextEnabled,
         nextConstant,
@@ -828,16 +838,16 @@ export function syncEmbeddedCharacterBookInTx(
 
     const insertEntryStmt = conn.prepare(
       `INSERT INTO lorebook_entries (
-        id, lorebook_id, uid, name, keys_json, secondary_keys_json, content,
+        id, lorebook_id, uid, name, keys_json, secondary_keys_json, ignored_phrases_json, content,
         enabled, constant, selective, selective_logic, use_regex, case_sensitive,
         match_whole_words, prevent_recursion, exclude_recursion,
         insertion_order, position, depth, sticky, created_at_ms, updated_at_ms
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
 
     const updateEntryStmt = conn.prepare(
       `UPDATE lorebook_entries
-       SET name = ?, keys_json = ?, secondary_keys_json = ?, content = ?,
+       SET name = ?, keys_json = ?, secondary_keys_json = ?, ignored_phrases_json = ?, content = ?,
            enabled = ?, constant = ?, selective = ?, selective_logic = ?,
            use_regex = ?, case_sensitive = ?, match_whole_words = ?,
            prevent_recursion = ?, exclude_recursion = ?,
@@ -865,6 +875,7 @@ export function syncEmbeddedCharacterBookInTx(
 
       const keysJson = JSON.stringify(incoming.keys);
       const secondaryKeysJson = JSON.stringify(incoming.secondaryKeys);
+      const ignoredPhrasesJson = JSON.stringify(incoming.ignoredPhrases ?? []);
       const enabledInt = incoming.enabled ? 1 : 0;
       const constantInt = incoming.constant ? 1 : 0;
       const selectiveInt = incoming.selective ? 1 : 0;
@@ -889,6 +900,7 @@ export function syncEmbeddedCharacterBookInTx(
           existingEntry.name !== incoming.name ||
           existingEntry.keys_json !== keysJson ||
           existingEntry.secondary_keys_json !== secondaryKeysJson ||
+          existingEntry.ignored_phrases_json !== ignoredPhrasesJson ||
           existingEntry.content !== incoming.content ||
           existingEntry.enabled !== enabledInt ||
           existingEntry.constant !== constantInt ||
@@ -909,6 +921,7 @@ export function syncEmbeddedCharacterBookInTx(
             incoming.name,
             keysJson,
             secondaryKeysJson,
+            ignoredPhrasesJson,
             incoming.content,
             enabledInt,
             constantInt,
@@ -948,6 +961,7 @@ export function syncEmbeddedCharacterBookInTx(
           incoming.name,
           keysJson,
           secondaryKeysJson,
+          ignoredPhrasesJson,
           incoming.content,
           enabledInt,
           constantInt,
@@ -1136,11 +1150,11 @@ export function importLorebookBuffer(
 
     const insertEntryStmt = conn.prepare(
       `INSERT INTO lorebook_entries (
-        id, lorebook_id, uid, name, keys_json, secondary_keys_json, content,
+        id, lorebook_id, uid, name, keys_json, secondary_keys_json, ignored_phrases_json, content,
         enabled, constant, selective, selective_logic, use_regex, case_sensitive,
         match_whole_words, prevent_recursion, exclude_recursion,
         insertion_order, position, depth, sticky, created_at_ms, updated_at_ms
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
 
     const seenUids = new Set<string>();
@@ -1168,6 +1182,7 @@ export function importLorebookBuffer(
         incoming.name.slice(0, 200),
         JSON.stringify(incoming.keys),
         JSON.stringify(incoming.secondaryKeys),
+        JSON.stringify(incoming.ignoredPhrases ?? []),
         incoming.content,
         incoming.enabled ? 1 : 0,
         incoming.constant ? 1 : 0,

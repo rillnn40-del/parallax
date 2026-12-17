@@ -24,6 +24,7 @@
   - **零闪烁主界面与 3D 隔离**：`/app` 主工作台静态直引零加载闪烁；`/` 3D 展示页与记忆 3D 星图完全隔离在惰性分包内，不影响首屏加载。
 - **SillyTavern 兼容、大世界书混合检索与认知隔离记忆**
   - **无损资产兼容**：支持 SillyTavern V1/V2/V3 角色卡（PNG / JSON）、世界书 JSON、用户人设（Persona）与带版本乐观锁（`412`）的 Prompt 预设编排；完整保留 `constant`、主次关键词、正则（`re2js`）、`sticky`、一跳递归与 `at_depth` 规则。
+  - **减少单字误触发**：在世界书词条的「高级触发规则 → 忽略词组」填入容易误触发的词组。主关键词为“黑”时，填入“黑色，漆黑”可跳过颜色描写，同句单独提到“黑”仍能触发。仅对按字面匹配的单个汉字主关键词生效，清空即可恢复。小书若需严格按关键词触发，可将整本书设为「仅按需触发」。导出时使用 Parallax 扩展字段，其他客户端可能忽略此设置。
   - **超大世界书混合检索**：内置无外部词典依赖的多字段 BM25F（支持 ICU 中文分词与双字词面兜底）+ 精确余弦向量 + 统计尾部门控与连续融合排序，可选接 `/v1/rerank` 重排模型与保守拒答降噪；支持短码目录直读、必含词过滤、分段续读与增量向量重建。
   - **认知隔离记忆与图联想**：追加式祖先链记忆支持 `fact` / `belief` / `lie`、`holders` 防“读心”隔离、分支内覆写与受控图联想召回；回合确认后在后台异步抽取持久记忆与阶段剧情摘要。
 - **MCP 服务接入与三档审批**
@@ -54,7 +55,7 @@ flowchart LR
 ### 仓库结构
 
 - `packages/shared`（`@parallax/shared`）：Valibot 共享契约、SSE 帧定义、工具与工作区 DTO。
-- `apps/server`（`@parallax/server`）：Hono 服务端、SQLite WAL 迁移（`0001–0030`）、Prompt 编译、世界书混合检索、记忆系统、MCP 运行时、本地工作区（只读与受控文本修改）、指定程序与 `pi-agent-core` / `pi-ai` 执行管道。
+- `apps/server`（`@parallax/server`）：Hono 服务端、SQLite WAL 迁移（`0001–0031`）、Prompt 编译、世界书混合检索、记忆系统、MCP 运行时、本地工作区（只读与受控文本修改）、指定程序与 `pi-agent-core` / `pi-ai` 执行管道。
 - `apps/web`（`@parallax/web`）：React 19 + Vite 8 + TanStack Router / Query + Tailwind CSS v4 暗色工作台，以及惰性隔离的 Three.js 3D 视图。
 
 ## 技术栈

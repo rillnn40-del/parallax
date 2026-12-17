@@ -400,6 +400,27 @@ function compileSingleKey(
       };
 }
 
+/** Ignore occurrences inside configured compounds, never veto the whole scan window. */
+function singleHanMatcher(key: string, phrases: readonly string[]): CompiledKeyMatcher {
+  const covers: Array<{ phrase: string; offset: number }> = [];
+  for (const phrase of phrases) {
+    for (let i = phrase.indexOf(key); i >= 0; i = phrase.indexOf(key, i + key.length)) {
+      covers.push({ phrase, offset: i });
+    }
+  }
+  return {
+    isRegex: false,
+    test(text) {
+      for (let i = text.indexOf(key); i >= 0; i = text.indexOf(key, i + key.length)) {
+        if (!covers.some(({ phrase, offset }) => i >= offset && text.startsWith(phrase, i - offset))) {
+          return true;
+        }
+      }
+      return false;
+    },
+  };
+}
+
 function compileEntryMatchers(
   entry: LorebookEntryDto,
   macros: KeyMacroContext,
@@ -453,6 +474,13 @@ function compileEntryMatchers(
 
   const primary: CompiledKeyMatcher[] = [];
   for (const item of expandedPrimary) {
+    if (
+      !entry.constant && entry.ignoredPhrases?.length &&
+      !item.keyIsRegex && /^\p{Script=Han}$/u.test(item.expanded)
+    ) {
+      primary.push(singleHanMatcher(item.expanded, entry.ignoredPhrases));
+      continue;
+    }
     const matcher = compilePrepared(item);
     if (matcher) {
       primary.push(matcher);

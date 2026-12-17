@@ -227,11 +227,23 @@ export const LorebookEntryDepthSchema = v.pipe(
   v.maxValue(999),
 );
 
+const MAX_IGNORED_PHRASES = 64;
+const IgnoredPhrasesSchema = v.pipe(
+  v.array(v.pipe(v.string(), v.regex(/^\p{Script=Han}{2,16}$/u))),
+  v.maxLength(MAX_IGNORED_PHRASES),
+);
+
+export function isValidIgnoredPhrases(value: unknown): value is string[] {
+  return Array.isArray(value) && value.length <= MAX_IGNORED_PHRASES &&
+    v.is(IgnoredPhrasesSchema, value);
+}
+
 export const EmbeddedBookEntrySchema = v.object({
   uid: v.string(),
   name: v.string(),
   keys: v.array(v.string()),
   secondaryKeys: v.array(v.string()),
+  ignoredPhrases: v.optional(IgnoredPhrasesSchema),
   content: v.string(),
   enabled: v.boolean(),
   constant: v.boolean(),
@@ -513,6 +525,7 @@ export const LorebookEntryDtoSchema = v.object({
   name: v.string(),
   keys: v.array(v.string()),
   secondaryKeys: v.array(v.string()),
+  ignoredPhrases: v.optional(IgnoredPhrasesSchema),
   content: v.string(),
   enabled: v.boolean(),
   constant: v.boolean(),
@@ -661,6 +674,7 @@ export const CreateLorebookEntryInputSchema = v.object({
     v.pipe(v.array(v.pipe(v.string(), v.maxLength(500))), v.maxLength(100)),
     [],
   ),
+  ignoredPhrases: v.optional(IgnoredPhrasesSchema),
   secondaryKeys: v.optional(
     v.pipe(v.array(v.pipe(v.string(), v.maxLength(500))), v.maxLength(100)),
     [],
@@ -690,6 +704,7 @@ export const UpdateLorebookEntryInputSchema = v.pipe(
     keys: v.optional(
       v.pipe(v.array(v.pipe(v.string(), v.maxLength(500))), v.maxLength(100)),
     ),
+    ignoredPhrases: v.optional(IgnoredPhrasesSchema),
     secondaryKeys: v.optional(
       v.pipe(v.array(v.pipe(v.string(), v.maxLength(500))), v.maxLength(100)),
     ),

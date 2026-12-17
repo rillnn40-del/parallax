@@ -128,13 +128,15 @@ describe("migration 0011 — unified SQLite lorebook enriched index", () => {
     );
 
     const book = createLorebook(db, makeBookInput("旧版世界书"));
-    const entry = createLorebookEntry(
-      db,
-      book.id,
-      makeEntryInput("青铜灯塔", ["灯塔"], "港口北侧的百年青铜灯塔。"),
-    );
-    const legacyVec = float32ToBuffer(new Float32Array([0.25, 0.5, -0.5, 0.75]));
+    // Seed the historical schema before running the current entry writer.
+    const entry = { id: "lbe_v10" };
     const now = 1_770_000_000_000;
+    db.prepare(
+      `INSERT INTO lorebook_entries (
+         id, lorebook_id, uid, name, keys_json, content, created_at_ms, updated_at_ms
+       ) VALUES (?, ?, '1', '青铜灯塔', '["灯塔"]', '港口北侧的百年青铜灯塔。', ?, ?)`,
+    ).run(entry.id, book.id, now, now);
+    const legacyVec = float32ToBuffer(new Float32Array([0.25, 0.5, -0.5, 0.75]));
     db.prepare(
       `INSERT INTO lorebook_entry_embeddings (
          entry_id, lorebook_id, content_hash, embedding_model, embedding_dim, embedding_blob, updated_at_ms

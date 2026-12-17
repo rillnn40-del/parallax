@@ -3,6 +3,7 @@ import {
   type EmbeddedBookEntry,
   type EmbeddedCharacterBook,
   EmbeddedCharacterBookSchema,
+  isValidIgnoredPhrases,
   type LorebookDto,
   type SelectiveLogic,
 } from "@parallax/shared";
@@ -176,6 +177,7 @@ function normalizeBookEntry(
     ? rawEntry["extensions"]
     : null;
 
+  const ignored = extensions?.["parallax_ignored_phrases"];
   const constant = readBoolean(rawEntry["constant"], false);
   const selective = readBoolean(rawEntry["selective"], false);
   const selectiveLogic = normalizeSelectiveLogic(
@@ -236,6 +238,9 @@ function normalizeBookEntry(
     name,
     keys,
     secondaryKeys,
+    ...(isValidIgnoredPhrases(ignored)
+      ? { ignoredPhrases: ignored }
+      : {}),
     content,
     enabled,
     constant,
@@ -424,6 +429,7 @@ export function serializeStWorldInfoJson(
       delay: 0,
       use_regex: entry.useRegex,
       extensions: {
+        ...(entry.ignoredPhrases?.length ? { parallax_ignored_phrases: entry.ignoredPhrases } : {}),
         position: positionCode,
         exclude_recursion: entry.excludeRecursion,
         prevent_recursion: entry.preventRecursion,
@@ -499,7 +505,8 @@ export function serializeCharacterBookV2(
 
   const entries = book.entries.map((entry, index) => {
     const positionCode = toStPositionCode(entry.position);
-    const prevExt = existingEntryExts.get(entry.uid) ?? {};
+    const prevExt = { ...existingEntryExts.get(entry.uid) };
+    delete prevExt["parallax_ignored_phrases"];
     return {
       id: toSerializedUid(entry.uid, index),
       keys: [...entry.keys],
@@ -516,6 +523,7 @@ export function serializeCharacterBookV2(
       case_sensitive: entry.caseSensitive,
       extensions: {
         ...prevExt,
+        ...(entry.ignoredPhrases?.length ? { parallax_ignored_phrases: entry.ignoredPhrases } : {}),
         position: positionCode,
         selectiveLogic: entry.selectiveLogic,
         match_whole_words: entry.matchWholeWords,

@@ -1037,6 +1037,13 @@ export const MIGRATIONS: readonly Migration[] = [
   workspaceWritesMigration,
   programsMigration,
   usageMigration,
+  {
+    version: 31,
+    name: "0031_lorebook_ignored_phrases",
+    up(db) {
+      db.exec("ALTER TABLE lorebook_entries ADD COLUMN ignored_phrases_json TEXT NOT NULL DEFAULT '[]'");
+    },
+  },
 ];
 
 export function runMigrations(
