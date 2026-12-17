@@ -20,6 +20,7 @@
 - **三模式统一工作台与树形叙事**
   - **三种会话预设**：沉浸式角色扮演、角色助手（保留角色设定与世界书，去除 RP 叙事尾缀）、通用对话（不绑定角色卡与 RP 世界书），共用同一套流式运行时。
   - **完整树形分支编辑**：支持 Swipe、Fork、Loop-Fork（跨轮回记忆继承）、编辑、续写、帮写与精确中断回滚。仅可续写当前分支末尾且没有后续消息的助手回复。自动分流原生推理字段与 `<think>` 标签并分别计量。
+  - **Token 用量**：在「工坊 → 模型连接 → 用量」查看今天、近 7 天或近 30 天的趋势及模型、会话明细。点击助手回复旁的用量可查看本次生成及续写记录。服务商未返回的用量以 `≈` 标注。统计从升级后开始，删除会话会一并清除其用量记录。
   - **零闪烁主界面与 3D 隔离**：`/app` 主工作台静态直引零加载闪烁；`/` 3D 展示页与记忆 3D 星图完全隔离在惰性分包内，不影响首屏加载。
 - **SillyTavern 兼容、大世界书混合检索与认知隔离记忆**
   - **无损资产兼容**：支持 SillyTavern V1/V2/V3 角色卡（PNG / JSON）、世界书 JSON、用户人设（Persona）与带版本乐观锁（`412`）的 Prompt 预设编排；完整保留 `constant`、主次关键词、正则（`re2js`）、`sticky`、一跳递归与 `at_depth` 规则。
@@ -53,7 +54,7 @@ flowchart LR
 ### 仓库结构
 
 - `packages/shared`（`@parallax/shared`）：Valibot 共享契约、SSE 帧定义、工具与工作区 DTO。
-- `apps/server`（`@parallax/server`）：Hono 服务端、SQLite WAL 迁移（`0001–0029`）、Prompt 编译、世界书混合检索、记忆系统、MCP 运行时、本地工作区（只读与受控文本修改）、指定程序与 `pi-agent-core` / `pi-ai` 执行管道。
+- `apps/server`（`@parallax/server`）：Hono 服务端、SQLite WAL 迁移（`0001–0030`）、Prompt 编译、世界书混合检索、记忆系统、MCP 运行时、本地工作区（只读与受控文本修改）、指定程序与 `pi-agent-core` / `pi-ai` 执行管道。
 - `apps/web`（`@parallax/web`）：React 19 + Vite 8 + TanStack Router / Query + Tailwind CSS v4 暗色工作台，以及惰性隔离的 Three.js 3D 视图。
 
 ## 技术栈
