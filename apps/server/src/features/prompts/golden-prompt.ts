@@ -21,12 +21,10 @@ import {
 } from "../sessions/service.ts";
 import {
   type CompilePromptOutput,
-  LORE_SEPARATOR_OVERHEAD_TOKENS,
   compilePrompt,
-  formatLoreSnippet,
 } from "./compiler.ts";
 import { computePromptBudget } from "./compiler-core-tail.ts";
-import { expandMacros } from "./macros.ts";
+import { estimateLoreTokens } from "./lore-tokens.ts";
 import { getDefaultPromptPreset } from "./service.ts";
 import { resolveStaticLoreSelection } from "./static-lore.ts";
 import { computeCalibrationFactor, estimateTokens } from "./token-budget.ts";
@@ -127,28 +125,9 @@ function collectRoleLore(deps: GoldenPromptDeps, args: BuildGoldenPromptArgs) {
     charName,
     userName,
     tokenEstimator: (text) => estimateTokens(text, calibrationFactor),
-    entryTokenEstimator: (entry) => {
-      const seedPrefix = entry.constant ? staticSeed : turnSeed;
-      const rawTitle = entry.name.trim() || entry.keys[0]?.trim() || entry.id;
-      const expandedTitle = expandMacros(rawTitle, {
-        charName,
-        userName,
-        seed: `${seedPrefix}:lore:${entry.id}:name`,
-      });
-      const expandedBody = expandMacros(entry.content.trim(), {
-        charName,
-        userName,
-        seed: `${seedPrefix}:lore:${entry.id}:body`,
-      });
-      const formatted = formatLoreSnippet(expandedTitle, expandedBody);
-      if (formatted.length === 0) {
-        return 0;
-      }
-      return (
-        estimateTokens(formatted, calibrationFactor) +
-        LORE_SEPARATOR_OVERHEAD_TOKENS
-      );
-    },
+    entryTokenEstimator: (entry) => estimateLoreTokens(
+      entry, charName, userName, entry.constant ? staticSeed : turnSeed, calibrationFactor,
+    ),
   });
 
   const effectiveTriggeredLore = args.skipDynamicStLore

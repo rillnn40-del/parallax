@@ -13,12 +13,7 @@ import {
   type MustIncludeStatus,
   retrieveLorebooksBm25f,
 } from "./bm25f-retriever.ts";
-import { expandMacros } from "../prompts/macros.ts";
-import {
-  LORE_SEPARATOR_OVERHEAD_TOKENS,
-  formatLoreSnippet,
-} from "../prompts/tier2-allocator.ts";
-import { estimateTokens } from "../prompts/token-budget.ts";
+import { estimateLoreTokens } from "../prompts/lore-tokens.ts";
 import {
   hasIndexedLorebookEntryEmbeddings,
   loadLorebookEmbeddingRows,
@@ -161,25 +156,7 @@ function estimateEntryTokens(
   const charName = options.charName?.trim() || "Assistant";
   const userName = options.userName?.trim() || "User";
   const seedPrefix = options.seedPrefix ?? "hybrid";
-  const rawTitle = entry.name.trim() || entry.keys[0]?.trim() || entry.id;
-  const expandedTitle = expandMacros(rawTitle, {
-    charName,
-    userName,
-    seed: `${seedPrefix}:lore:${entry.id}:name`,
-  });
-  const expandedBody = expandMacros(entry.content.trim(), {
-    charName,
-    userName,
-    seed: `${seedPrefix}:lore:${entry.id}:body`,
-  });
-  const formatted = formatLoreSnippet(expandedTitle, expandedBody);
-  if (formatted.length === 0) {
-    return 0;
-  }
-  return (
-    estimateTokens(formatted, options.calibrationFactor ?? 1.0) +
-    LORE_SEPARATOR_OVERHEAD_TOKENS
-  );
+  return estimateLoreTokens(entry, charName, userName, seedPrefix, options.calibrationFactor);
 }
 
 /**

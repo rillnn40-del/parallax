@@ -4,13 +4,8 @@ import type {
   LorebookEntryDto,
   StaticLoreLock,
 } from "@parallax/shared";
-import { expandMacros } from "./macros.ts";
-import {
-  LORE_SEPARATOR_OVERHEAD_TOKENS,
-  formatLoreSnippet,
-  normalizeLorePosition,
-} from "./tier2-allocator.ts";
-import { estimateTokens } from "./token-budget.ts";
+import { estimateLoreTokens } from "./lore-tokens.ts";
+import { normalizeLorePosition } from "./tier2-allocator.ts";
 
 /** Conservative `D-3` small-book auto static prefix threshold (uncalibrated raw tokens). */
 export const STATIC_LORE_AUTO_MAX_TOKENS = 8_000;
@@ -86,36 +81,6 @@ export function buildStaticLoreModeSignature(
   return createHash("sha256").update(canonical, "utf8").digest("hex");
 }
 
-function measureEntryRawStaticTokens(
-  entry: LorebookEntryDto,
-  charName: string,
-  userName: string,
-  staticSeed: string,
-): number {
-  const rawBody = entry.content.trim();
-  if (rawBody.length === 0) {
-    return 0;
-  }
-  const expandedBody = expandMacros(rawBody, {
-    charName,
-    userName,
-    seed: `${staticSeed}:lore:${entry.id}:body`,
-  }).trim();
-  if (expandedBody.length === 0) {
-    return 0;
-  }
-  const rawTitle = entry.name.trim() || entry.keys[0]?.trim() || entry.id;
-  const expandedTitle = expandMacros(rawTitle, {
-    charName,
-    userName,
-    seed: `${staticSeed}:lore:${entry.id}:name`,
-  });
-  const formatted = formatLoreSnippet(expandedTitle, expandedBody);
-  return formatted.length > 0
-    ? estimateTokens(formatted, 1.0) + LORE_SEPARATOR_OVERHEAD_TOKENS
-    : 0;
-}
-
 /**
  * Resolves whole-book promotion into `staticSystemPrefix`.
  * Measures enabled non-`at_depth` entries using uncalibrated raw tokens (`1.0`)
@@ -141,7 +106,7 @@ export function resolveStaticLoreSelection(
       if (!entry.enabled || isAtDepthLoreEntry(entry)) {
         continue;
       }
-      const rawTokens = measureEntryRawStaticTokens(
+      const rawTokens = estimateLoreTokens(
         entry,
         input.charName,
         input.userName,
