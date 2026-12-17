@@ -95,13 +95,16 @@ export function resolveStaticLoreSelection(
     .sort((a, b) => a.id.localeCompare(b.id));
   const modeSignature = buildStaticLoreModeSignature(enabledBooks);
   const measuredByBook = new Map<string, PromotedStaticLoreEntry[]>();
+  const rawTokensByBook = new Map<string, number>();
   let rawTotalTokens = 0;
+  let alwaysRawTokens = 0;
 
   for (const book of enabledBooks) {
     if (book.staticPrefixMode === "never") {
       continue;
     }
     const items: PromotedStaticLoreEntry[] = [];
+    let bookTokens = 0;
     for (const entry of book.entries) {
       if (!entry.enabled || isAtDepthLoreEntry(entry)) {
         continue;
@@ -116,9 +119,14 @@ export function resolveStaticLoreSelection(
         continue;
       }
       rawTotalTokens += rawTokens;
+      bookTokens += rawTokens;
       items.push({ bookId: book.id, entry, rawTokens });
     }
     measuredByBook.set(book.id, items);
+    rawTokensByBook.set(book.id, bookTokens);
+    if (book.staticPrefixMode === "always") {
+      alwaysRawTokens += bookTokens;
+    }
   }
 
   const thresholdTokens = computeStaticLoreAutoThreshold(input.effectiveBudget);
@@ -134,12 +142,35 @@ export function resolveStaticLoreSelection(
   ) {
     lock = input.existingLock;
   } else {
-    const autoEligible = rawTotalTokens > 0 && rawTotalTokens <= thresholdTokens;
-    const autoLockedBookIds = autoEligible
-      ? enabledBooks
-          .filter((book) => (book.staticPrefixMode ?? "auto") === "auto")
-          .map((book) => book.id)
-      : [];
+    // Evaluate `auto` static promotion per book so an oversized global lorebook does not
+    // prevent smaller character-bound lorebooks from locking into `staticSystemPrefix`.
+    const remainingAutoBudget = Math.max(0, thresholdTokens - alwaysRawTokens);
+    const autoCandidatesByBook = enabledBooks
+      .filter(
+        (book) =>
+          (book.staticPrefixMode ?? "auto") === "auto" &&
+          (rawTokensByBook.get(book.id) ?? 0) > 0,
+      )
+      .sort((a, b) => {
+        const aChar = a.characterId !== null ? 0 : 1;
+        const bChar = b.characterId !== null ? 0 : 1;
+        if (aChar !== bChar) return aChar - bChar;
+        const aTok = rawTokensByBook.get(a.id) ?? 0;
+        const bTok = rawTokensByBook.get(b.id) ?? 0;
+        if (aTok !== bTok) return aTok - bTok;
+        return a.id.localeCompare(b.id);
+      });
+    const autoLockedBookIds: string[] = [];
+    let autoBudgetUsed = 0;
+    for (const book of autoCandidatesByBook) {
+      const bookTokens = rawTokensByBook.get(book.id) ?? 0;
+      if (autoBudgetUsed + bookTokens <= remainingAutoBudget) {
+        autoLockedBookIds.push(book.id);
+        autoBudgetUsed += bookTokens;
+      }
+    }
+    autoLockedBookIds.sort((a, b) => a.localeCompare(b));
+    const autoEligible = autoLockedBookIds.length > 0;
     lock = {
       autoEligible,
       autoLockedBookIds,

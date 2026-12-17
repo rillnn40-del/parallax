@@ -97,15 +97,21 @@ export const HISTORY_HARD_CUT_STRIDE_MESSAGES =
   HISTORY_HARD_CUT_STRIDE_TURNS * 2;
 /** Minimum recent dialog messages retained whenever extra chunk-aligned shedding runs. */
 export const HISTORY_HARD_CUT_MIN_RETAINED_MESSAGES = 6;
+/** Half-chunk fallback stride (`2` turns × `2` messages) used under tight small-window budgets. */
+export const HISTORY_HARD_CUT_SMALL_WINDOW_STRIDE_MESSAGES = 4;
+/** Minimum retained messages when small-window adaptive chunking runs (`K >= 6`). */
+export const HISTORY_HARD_CUT_SMALL_WINDOW_MIN_RETAINED_MESSAGES = 4;
 
 /**
  * Pure root-anchored periodic hard-cut helper.
- * When verbatim history overflows (`minDropToFit > 0`), rounds the drop count UP
- * to a whole multiple of `strideMessages` (default `8`) so adjacent non-cut turns
- * keep a byte-identical `compiledMessages` prefix for implicit KV caching and swap
- * out in lockstep with `episode_summary` chunks. Falls back to exact `minDropToFit`
- * when rounding up would leave fewer than `minRetainedMessages` (default `6`), and
- * NEVER drops the trailing latest message (`dropCount <= totalMessages - 1`).
+ * When verbatim history overflows (`minDropToFit > 0`), first rounds the drop count UP
+ * to a whole multiple of `strideMessages` (default `8`) while retaining at least
+ * `minRetainedMessages` (default `6`), so normal/large windows swap out in lockstep
+ * with `episode_summary` chunks and keep byte-identical prefixes for KV caching.
+ * Under tight small windows (`K <= 12`, default args only), falls back to half-chunk
+ * alignment (`stride = 4`, keeping `>= 4` messages when `K >= 6` or `>= 2` otherwise;
+ * or full `stride = 8` with `>= 4` retained when `K >= 10`) before falling back to
+ * exact `minDropToFit`. NEVER drops the trailing latest message (`dropCount <= totalMessages - 1`).
  */
 export function computeChunkedHistoryDropCount(params: {
   readonly totalMessages: number;
@@ -126,6 +132,9 @@ export function computeChunkedHistoryDropCount(params: {
   if (requiredDrop === 0) {
     return 0;
   }
+  const hasCustomOverride =
+    params.strideMessages !== undefined ||
+    params.minRetainedMessages !== undefined;
   const stride =
     params.strideMessages !== undefined && Number.isFinite(params.strideMessages)
       ? Math.max(1, Math.floor(params.strideMessages))
@@ -139,6 +148,23 @@ export function computeChunkedHistoryDropCount(params: {
   const maxChunkedDrop = Math.max(0, total - minRetained);
   if (chunkedDrop <= maxChunkedDrop) {
     return Math.min(maxSafeDrop, chunkedDrop);
+  }
+  if (!hasCustomOverride) {
+    const capacityK = total - requiredDrop;
+    const smallMinRetained =
+      capacityK >= HISTORY_HARD_CUT_MIN_RETAINED_MESSAGES
+        ? HISTORY_HARD_CUT_SMALL_WINDOW_MIN_RETAINED_MESSAGES
+        : 2;
+    const maxSmallDrop = Math.max(0, total - smallMinRetained);
+    if (capacityK >= 10 && chunkedDrop <= maxSmallDrop) {
+      return Math.min(maxSafeDrop, chunkedDrop);
+    }
+    const halfChunkDrop =
+      Math.ceil(requiredDrop / HISTORY_HARD_CUT_SMALL_WINDOW_STRIDE_MESSAGES) *
+      HISTORY_HARD_CUT_SMALL_WINDOW_STRIDE_MESSAGES;
+    if (halfChunkDrop <= maxSmallDrop) {
+      return Math.min(maxSafeDrop, halfChunkDrop);
+    }
   }
   return requiredDrop;
 }

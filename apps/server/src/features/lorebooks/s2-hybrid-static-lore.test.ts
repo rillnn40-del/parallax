@@ -1089,6 +1089,108 @@ describe("S2 Review #1 regression guards (#1, #2, #4, #5, #7, #8, #9b)", () => {
     }
   });
 
+  it("promotes small character auto lorebook into staticSystemPrefix even when an oversized global auto lorebook exceeds 8k threshold", () => {
+    const now = Date.now();
+    const charBook = {
+      id: "lbk_char_small",
+      name: "渡潮港",
+      description: "",
+      characterId: "char_shenlan",
+      sourceKind: "manual" as const,
+      scanDepth: 4,
+      tokenBudget: 1536,
+      recursiveScanning: false,
+      enabled: true,
+      staticPrefixMode: "auto" as const,
+      entries: [
+        {
+          id: "e_char_1",
+          lorebookId: "lbk_char_small",
+          uid: "1",
+          name: "渡潮港公约",
+          keys: [],
+          secondaryKeys: [],
+          content: "渡潮港公约：发现三方验潮记录不一致时，任何两方签名都可要求暂缓交工。",
+          enabled: true,
+          constant: true,
+          selective: false,
+          selectiveLogic: 0 as const,
+          useRegex: false,
+          caseSensitive: false,
+          matchWholeWords: false,
+          preventRecursion: false,
+          excludeRecursion: false,
+          insertionOrder: 100,
+          position: "before_char" as const,
+          depth: null,
+          sticky: 0,
+          createdAtMs: now,
+          updatedAtMs: now,
+        },
+        {
+          id: "e_char_2",
+          lorebookId: "lbk_char_small",
+          uid: "2",
+          name: "北闸房",
+          keys: ["北闸房", "水尺"],
+          secondaryKeys: [],
+          content: "白底水尺零位比石砌旧尺低八厘米，下层黄灯常亮须等值班员到场。",
+          enabled: true,
+          constant: false,
+          selective: false,
+          selectiveLogic: 0 as const,
+          useRegex: false,
+          caseSensitive: false,
+          matchWholeWords: false,
+          preventRecursion: false,
+          excludeRecursion: false,
+          insertionOrder: 100,
+          position: "after_char" as const,
+          depth: null,
+          sticky: 0,
+          createdAtMs: now,
+          updatedAtMs: now,
+        },
+      ],
+      version: 1,
+      createdAtMs: now,
+      updatedAtMs: now,
+    };
+    const hugeGlobalBook = {
+      ...charBook,
+      id: "lbk_global_huge",
+      name: "全局大百科",
+      characterId: null,
+      entries: [
+        {
+          ...charBook.entries[1]!,
+          id: "e_global_huge",
+          lorebookId: "lbk_global_huge",
+          name: "超长全局总纲",
+          content: "内海港务总纲与跨署交接细则条文记录。".repeat(700),
+        },
+      ],
+    };
+
+    const res = resolveStaticLoreSelection({
+      books: [hugeGlobalBook, charBook],
+      effectiveBudget: 64_536,
+      existingLock: null,
+      mutedEntryIds: [],
+      charName: "沈澜",
+      userName: "林舟",
+      staticSeed: "sess:static",
+      nowMs: now,
+    });
+    expect(res.lock.autoEligible).toBe(true);
+    expect(res.lock.autoLockedBookIds).toEqual(["lbk_char_small"]);
+    expect(res.lockedBookIds.has("lbk_char_small")).toBe(true);
+    expect(res.lockedBookIds.has("lbk_global_huge")).toBe(false);
+    expect(res.promotedEntryIds.has("e_char_1")).toBe(true);
+    expect(res.promotedEntryIds.has("e_char_2")).toBe(true);
+    expect(res.promotedEntryIds.has("e_global_huge")).toBe(false);
+  });
+
   it("hashes modeSignature to a 64-char SHA-256 hex digest even with 80 enabled lorebooks (#2)", () => {
     const now = Date.now();
     const manyBooks = Array.from({ length: 80 }, (_, idx) => ({

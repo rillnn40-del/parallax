@@ -3392,10 +3392,44 @@ describe("angle-bracket macros & empty constant XML wrapper guard", () => {
       expect(
         computeChunkedHistoryDropCount({ totalMessages: 28, minDropToFit: 9 }),
       ).toBe(16);
-      // When rounding up to full stride would leave < 6 messages, fall back to exact minDropToFit
+      // Under tight small windows (K <= 12), adaptively fall back to half-chunk stride=4
+      // while preserving >= 4 retained messages (K >= 6) or >= 2 (K < 6)
       expect(
         computeChunkedHistoryDropCount({ totalMessages: 10, minDropToFit: 1 }),
+      ).toBe(4);
+      // Explicit stride/minRetained overrides keep strict fallback to exact minDropToFit
+      expect(
+        computeChunkedHistoryDropCount({
+          totalMessages: 10,
+          minDropToFit: 1,
+          strideMessages: 8,
+          minRetainedMessages: 6,
+        }),
       ).toBe(1);
+      // Small-window cadence stability: K=8 (total=41..45, req=33..37) holds steady at 36 -> 36 -> 40
+      expect(
+        computeChunkedHistoryDropCount({ totalMessages: 41, minDropToFit: 33 }),
+      ).toBe(36);
+      expect(
+        computeChunkedHistoryDropCount({ totalMessages: 43, minDropToFit: 35 }),
+      ).toBe(36);
+      expect(
+        computeChunkedHistoryDropCount({ totalMessages: 45, minDropToFit: 37 }),
+      ).toBe(40);
+      // K=10 (total=43, req=33) aligns to full stride=8 with >= 4 retained messages
+      expect(
+        computeChunkedHistoryDropCount({ totalMessages: 43, minDropToFit: 33 }),
+      ).toBe(36);
+      expect(
+        computeChunkedHistoryDropCount({ totalMessages: 44, minDropToFit: 34 }),
+      ).toBe(40);
+      // Extreme micro-window (K=3) falls back cleanly without dropping latest message
+      expect(
+        computeChunkedHistoryDropCount({ totalMessages: 6, minDropToFit: 3 }),
+      ).toBe(4);
+      expect(
+        computeChunkedHistoryDropCount({ totalMessages: 4, minDropToFit: 2 }),
+      ).toBe(2);
       expect(
         computeChunkedHistoryDropCount({ totalMessages: 14, minDropToFit: 1 }),
       ).toBe(8);
