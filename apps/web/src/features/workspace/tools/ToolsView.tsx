@@ -912,19 +912,23 @@ export function ToolsView({
                             >
                               {row.statusLabel}
                             </span>
-                            {row.isUnsupportedSchema ? (
-                              <span className="shrink-0 rounded-[var(--oa-r-in)] bg-[var(--oa-warn-soft)] px-1.5 py-0.5 text-oa-micro text-[var(--oa-warn)]">
-                                定义不兼容
-                              </span>
-                            ) : row.isBuiltinManualOnly ? (
+                            {row.isBuiltinManualOnly ? (
                               <span className="shrink-0 rounded-[var(--oa-r-in)] bg-[var(--oa-warn-soft)] px-1.5 py-0.5 text-oa-micro text-[var(--oa-warn)]">
                                 暂不向模型开放
                               </span>
                             ) : null}
                           </div>
 
-                          <p className="text-oa-meta leading-relaxed text-[var(--oa-ink-3)]">
-                            {definition.description}
+                          <p
+                            className={`text-oa-meta leading-relaxed ${
+                              row.isUnsupportedSchema
+                                ? "text-[var(--oa-warn)]"
+                                : "text-[var(--oa-ink-3)]"
+                            }`}
+                          >
+                            {row.isUnsupportedSchema
+                              ? (row.reasonLabel ?? definition.description)
+                              : definition.description}
                           </p>
 
                           <div className="oa-tnum flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-oa-micro text-[var(--oa-ink-3)]">
@@ -944,7 +948,8 @@ export function ToolsView({
                                 <span>{seg}</span>
                               </span>
                             ))}
-                            {row.reasonLabel &&
+                            {!row.isUnsupportedSchema &&
+                            row.reasonLabel &&
                             row.reason !== "global_disabled" &&
                             row.reason !== "manual_only" ? (
                               <span className="inline-flex items-center gap-1.5 text-[var(--oa-warn)]">

@@ -10,6 +10,7 @@ import { useMemo, useState } from "react";
 import { DelayedSkeleton, OaButton } from "../shared/Primitives.tsx";
 import {
   formatCleanToolTitle,
+  formatMcpUnsupportedReason,
   flattenCatalogTools,
   isMcpToolDefinition,
 } from "../tools/toolPresentation.ts";
@@ -317,14 +318,18 @@ export function McpQuickGrantPanel({
             {unsupportedTools.map((tool) => (
               <li
                 key={tool.toolId}
-                className="flex items-center justify-between gap-3 py-2 opacity-60"
+                className="flex items-center justify-between gap-3 py-2"
               >
                 <span className="min-w-0 flex-1 pl-6">
                   <span className="block truncate font-mono text-oa-meta text-[var(--oa-ink-2)]">
                     {formatCleanToolTitle(tool.displayName, tool.remoteName)}
                   </span>
                   <span className="block truncate text-oa-micro text-[var(--oa-warn)]">
-                    定义不兼容，无法启用
+                    {formatMcpUnsupportedReason(
+                      tool.status === "unsupported_schema"
+                        ? tool.unsupportedReason
+                        : undefined,
+                    )}
                   </span>
                 </span>
               </li>

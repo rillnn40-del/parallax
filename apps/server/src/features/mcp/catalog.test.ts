@@ -15,6 +15,7 @@ import { MIGRATIONS, runMigrations } from "../../db/migrations.ts";
 import { createCharacter } from "../characters/service.ts";
 import { createSession } from "../sessions/service.ts";
 import { snapshotAction, snapshotKnowledge } from "../tools/policy.ts";
+import { projectSchema, validatorFor } from "./schema.ts";
 
 const global = "/tools/policy";
 const secret = "fixture-catalog-secret";
@@ -142,27 +143,263 @@ it("isolates same-name tools and builtins, uses global and session scopes and cl
   expect(data.methods).not.toContain("tools/call");
 });
 
-it("denies unsupported constraints individually, never weakens schemas or exposes credentials, rolls back mixed batches", async () => {
+it("enforces core safety guardrails with explicit unsupported reasons, cleans compatible real-world schemas, and rolls back mixed batches", async () => {
   const { config, data } = await service();
   const { register, tools, patch, policy } = setup();
-  data.tools.push(...[{ $ref: "https://invalid.test/schema" }, { properties: { x: { type: "string", pattern: 42 } } },
-    { properties: { [secret]: { type: "number" } } }, { required: ["missing"] }, { oneOf: [] },
-    { properties: { ["__proto__"]: { type: "string" } } }, { properties: { constructor: { type: "string" } } },
-    { properties: { x: { type: "string", description: "x".repeat(34000) } } },
-    { properties: { x: { type: "array", items: { type: "object", properties: { [secret]: { type: "string" } } } } } },
-    { properties: { x: { type: "array", items: { $ref: "#" } } } },
-    { properties: { x: { type: "string", default: secret } } },
-    { properties: { x: { type: "array", items: { type: "array", items: { type: "array", items: { type: "array", items: { type: "object" } } } } } } },
-  ].map((extra, i) => ({ name: `bad${i}`, inputSchema: { type: "object", ...extra } })));
-  data.tools.push({ ...original, name: "outputs", outputSchema: { type: "object" } },
-    { ...original, name: "tasks", execution: { taskSupport: "required" } });
+
+  // Strictly rejected tools with structured, redacted unsupportedReason codes
+  const rejectedSpecs: ReadonlyArray<{
+    readonly name: string;
+    readonly tool: Record<string, unknown>;
+    readonly reason: string;
+  }> = [
+    {
+      name: "bad_external_ref",
+      tool: { inputSchema: { type: "object", $ref: "https://invalid.test/schema" } },
+      reason: "external_ref",
+    },
+    {
+      name: "bad_dynamic_ref",
+      tool: { inputSchema: { type: "object", properties: { x: { $dynamicRef: "#meta" } } } },
+      reason: "external_ref",
+    },
+    {
+      name: "bad_secret_field",
+      tool: { inputSchema: { type: "object", properties: { [secret]: { type: "number" } } } },
+      reason: "unsafe_schema",
+    },
+    {
+      name: "bad_nested_secret_field",
+      tool: {
+        inputSchema: {
+          type: "object",
+          properties: { x: { type: "array", items: { type: "object", properties: { [secret]: { type: "string" } } } } },
+        },
+      },
+      reason: "unsafe_schema",
+    },
+    {
+      name: "bad_proto",
+      tool: { inputSchema: { type: "object", properties: { ["__proto__"]: { type: "string" } } } },
+      reason: "unsafe_schema",
+    },
+    {
+      name: "bad_constructor",
+      tool: { inputSchema: { type: "object", properties: { constructor: { type: "string" } } } },
+      reason: "unsafe_schema",
+    },
+    {
+      name: "bad_oversized",
+      tool: { inputSchema: { type: "object", properties: { x: { type: "string", description: "x".repeat(34000) } } } },
+      reason: "definition_too_large",
+    },
+    {
+      name: "bad_self_cycle",
+      tool: { inputSchema: { type: "object", properties: { x: { type: "array", items: { $ref: "#" } } } } },
+      reason: "cyclic_ref",
+    },
+    {
+      name: "bad_mutual_cycle",
+      tool: {
+        inputSchema: {
+          type: "object",
+          $defs: {
+            A: { type: "object", properties: { b: { $ref: "#/$defs/B" } } },
+            B: { type: "object", properties: { a: { $ref: "#/$defs/A" } } },
+          },
+          properties: { start: { $ref: "#/$defs/A" } },
+        },
+      },
+      reason: "cyclic_ref",
+    },
+    {
+      name: "bad_too_deep_11",
+      tool: {
+        inputSchema: {
+          type: "object",
+          properties: {
+            l2: {
+              type: "array",
+              items: {
+                type: "array",
+                items: {
+                  type: "array",
+                  items: {
+                    type: "array",
+                    items: {
+                      type: "array",
+                      items: {
+                        type: "array",
+                        items: {
+                          type: "array",
+                          items: {
+                            type: "array",
+                            items: {
+                              type: "array",
+                              items: { type: "object", properties: { leaf: { type: "string" } } },
+                            },
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+      reason: "unsafe_schema",
+    },
+    {
+      name: "tasks",
+      tool: { ...original, execution: { taskSupport: "required" } },
+      reason: "task_required",
+    },
+  ];
+
+  // Real-world schemas that MUST be cleaned and become status: "ready"
+  const compatibleTools: ReadonlyArray<Record<string, unknown>> = [
+    { ...original, name: "outputs", outputSchema: { type: "object" } },
+    {
+      name: "microsoft_docs_search",
+      description: "Search Microsoft Learn docs",
+      inputSchema: {
+        type: "object",
+        properties: {
+          query: { type: "string", default: null, description: "Search query" },
+          language: { type: "string", default: null },
+        },
+        required: ["query"],
+      },
+    },
+    {
+      name: "fastmcp_defs_and_keywords",
+      description: "FastMCP / Pydantic style $defs + standard JSON Schema keywords",
+      inputSchema: {
+        type: "object",
+        $defs: {
+          Filter: {
+            type: "object",
+            properties: {
+              $filter: { type: "string", minLength: 1 },
+              tags: { type: "array", items: { type: "string" }, uniqueItems: true },
+              step: { type: "number", multipleOf: 0.5 },
+              tuple: { type: "array", prefixItems: [{ type: "string" }, { type: "integer" }] },
+            },
+            minProperties: 1,
+            maxProperties: 4,
+            dependentRequired: { $filter: ["tags"] },
+            additionalProperties: false,
+          },
+        },
+        definitions: {
+          Payload: { type: "string", contentMediaType: "text/markdown", contentEncoding: "utf-8" },
+        },
+        properties: {
+          primary: { $ref: "#/$defs/Filter", description: "Primary filter" },
+          secondary: { $ref: "#/$defs/Filter" },
+          body: { $ref: "#/definitions/Payload" },
+          combined: { allOf: [{ type: "string" }, { not: { const: "forbidden" } }] },
+        },
+        required: ["primary"],
+        "x-vendor-ext": { ignored: true },
+        discriminator: { propertyName: "kind" },
+      },
+    },
+    {
+      name: "cleaned_quirks",
+      description: "Mildly malformed local constraints + secret default stripped cleanly",
+      inputSchema: {
+        type: "object",
+        properties: {
+          x: { type: "string", pattern: 42, default: secret },
+          y: { type: "string", pattern: "(?<=foo)bar" },
+        },
+        required: ["x", "missing_field"],
+        oneOf: [],
+      },
+    },
+    {
+      name: "nested_depth_8",
+      inputSchema: {
+        type: "object",
+        properties: {
+          a: {
+            type: "array",
+            items: {
+              type: "array",
+              items: {
+                type: "array",
+                items: {
+                  type: "array",
+                  items: {
+                    type: "array",
+                    items: { type: "array", items: { type: "object", properties: { ok: { type: "boolean" } } } },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  ];
+
+  data.tools.push(
+    ...rejectedSpecs.map(({ name, tool }) => ({ ...tool, name })),
+    ...compatibleTools,
+  );
   await register(config);
   const defs = await tools();
   expect(defs).toHaveLength(data.tools.length);
-  expect(defs.find(t => t.remoteName === "outputs")).toMatchObject({ status: "ready", description: "remote-prose" });
-  const bad = defs.filter(t => t.remoteName !== original.name && t.remoteName !== "outputs");
-  for (const tool of bad) expect(tool).toMatchObject({ status: "unsupported_schema", parameters: null, modelAvailable: false });
-  const changes = [defs.find(t => t.remoteName === original.name)!, bad[0]!].map(({ toolId, fingerprint }) => ({ toolId, fingerprint, choice: "enabled" }));
+
+  for (const { name, reason } of rejectedSpecs) {
+    const def = defs.find(t => t.remoteName === name);
+    expect(def, name).toMatchObject({
+      status: "unsupported_schema",
+      parameters: null,
+      modelAvailable: false,
+      unsupportedReason: reason,
+    });
+  }
+
+  for (const item of compatibleTools) {
+    const def = defs.find(t => t.remoteName === item.name);
+    expect(def, String(item.name)).toMatchObject({ status: "ready", modelAvailable: true });
+  }
+
+  const msLearn = defs.find(t => t.remoteName === "microsoft_docs_search")!;
+  expect(msLearn.status).toBe("ready");
+  expect((msLearn.parameters as Record<string, Record<string, Record<string, unknown>>>).properties!.query).not.toHaveProperty("default");
+
+  const fastMcp = defs.find(t => t.remoteName === "fastmcp_defs_and_keywords")!;
+  expect(fastMcp.status).toBe("ready");
+  expect(fastMcp.parameters).not.toHaveProperty("$defs");
+  expect(fastMcp.parameters).not.toHaveProperty("definitions");
+
+  const quirks = defs.find(t => t.remoteName === "cleaned_quirks")!;
+  expect(quirks.status).toBe("ready");
+  expect(quirks.parameters).toMatchObject({ required: ["x"] });
+  expect(quirks.parameters).not.toHaveProperty("oneOf");
+  expect((quirks.parameters as Record<string, Record<string, Record<string, unknown>>>).properties!.x).not.toHaveProperty("default");
+
+  // Direct projectSchema verification for omitted top-level `type: "object"` & runtime validator
+  const omittedType = projectSchema({ properties: { $select: { type: "string", default: null } } }, () => false);
+  expect(omittedType.ok).toBe(true);
+  if (omittedType.ok) {
+    expect(omittedType.parameters).toMatchObject({ type: "object", properties: { $select: { type: "string" } } });
+    expect(validatorFor(omittedType.parameters).check({ $select: "title" })).toBe(true);
+  }
+  const emptyRoot = projectSchema({}, () => false);
+  expect(emptyRoot.ok).toBe(true);
+  if (emptyRoot.ok) {
+    expect(emptyRoot.parameters).toMatchObject({ type: "object", properties: {}, required: [], additionalProperties: false });
+  }
+
+  // Mixed batch with one ready + one unsupported tool rejects with 403 and rolls back atomically
+  const firstBad = defs.find(t => t.remoteName === "bad_external_ref")!;
+  const changes = [defs.find(t => t.remoteName === original.name)!, firstBad].map(({ toolId, fingerprint }) => ({ toolId, fingerprint, choice: "enabled" }));
   await patch(global, 0, changes, 403);
   expect((await policy()).version).toBe(0);
 });

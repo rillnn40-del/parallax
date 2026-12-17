@@ -556,14 +556,7 @@ export function SessionToolsMenu({
                                 {row.remoteName}
                               </span>
                             ) : null}
-                            {row.isUnsupportedSchema ? (
-                              <OaBadge
-                                tone="warn"
-                                className="px-2 py-0 text-oa-micro font-normal"
-                              >
-                                定义不兼容
-                              </OaBadge>
-                            ) : row.isMcp && row.effective && row.modelAvailable ? (
+                            {row.isMcp && row.effective && row.modelAvailable ? (
                               <OaBadge
                                 tone="ok"
                                 className="px-2 py-0 text-oa-micro font-normal"
@@ -655,7 +648,7 @@ export function SessionToolsMenu({
 
                       {row.isUnsupportedSchema ? (
                         <p className="text-oa-micro text-[var(--oa-warn)]">
-                          {definition.description}
+                          {row.reasonLabel ?? definition.description}
                         </p>
                       ) : row.reason === "retrieval_arm" ? (
                         <p className="text-oa-micro text-[var(--oa-ink-3)]">

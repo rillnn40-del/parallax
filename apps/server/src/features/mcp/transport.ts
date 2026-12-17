@@ -10,7 +10,12 @@ import { openFixedEndpoint } from "../../lib/fixed-endpoint.ts";
 import { raceWithAbort, type LookupFn } from "../../lib/outbound.ts";
 import { displayContent } from "../tools/result-content.ts";
 import { containsSecret, serviceSecrets } from "./privacy.ts";
-import { describeTool, digest, observeInputs } from "./definitions.ts";
+import {
+  type ObservedWireInput,
+  describeTool,
+  digest,
+  observeInputs,
+} from "./definitions.ts";
 
 /** Resolve a bare command name on PATH (and PATHEXT on Windows) before spawning, so a missing command is named on every platform. */
 async function commandOnPath(command: string, env: Readonly<Record<string, string>> | undefined): Promise<boolean> {
@@ -55,7 +60,7 @@ export class DiscoverySession {
   private readonly changed: () => void;
   private readonly chatKey: () => string | undefined;
   private tail: Buffer = Buffer.alloc(0);
-  private wireInputs?: Map<string, string | null>;
+  private wireInputs?: Map<string, ObservedWireInput>;
 
   constructor(config: CreateMcpServerInput, failed: () => void, changed: () => void, chatKey: () => string | undefined) {
     this.config = config;
@@ -145,7 +150,7 @@ export class DiscoverySession {
   }
 
   async discover(id: string, version: number, signal: AbortSignal) {
-    const inputs = new Map<string, string | null>();
+    const inputs = new Map<string, ObservedWireInput>();
     this.wireInputs = inputs;
     const result = await this.client.listTools(undefined, { signal, cacheMode: "bypass" })
       .finally(() => { this.wireInputs = undefined; });

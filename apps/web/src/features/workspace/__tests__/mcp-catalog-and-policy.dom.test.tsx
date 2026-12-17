@@ -635,8 +635,8 @@ describe("P4 Batch 3 — dynamic mcpTools catalog, source filtering & two-level 
     expect(rowA.textContent).toContain("外部通信");
     expect(rowA.textContent).not.toContain("手动测试");
 
-    // unsupported_schema disables enabling with clear badge & reason
-    expect(rowUnsupported.textContent).toContain("定义不兼容");
+    // unsupported_schema disables enabling with a SINGLE status badge (zero duplicate) & clear reason
+    expect(within(rowUnsupported).getAllByText("定义不兼容")).toHaveLength(1);
     expect(
       screen
         .getByTestId(`tool-unsupported-${TOOL_MCP_UNSUPPORTED}`)
@@ -807,5 +807,111 @@ describe("P4 Batch 3 — dynamic mcpTools catalog, source filtering & two-level 
     await waitFor(() => {
       expect(screen.queryByTestId(`session-tool-row-${TOOL_MCP_A}`)).toBeNull();
     });
+  });
+
+  it("renders a single status badge per unsupported MCP tool and shows specific Chinese reasons across ToolsView and SessionToolsMenu", async () => {
+    const backend = new StatefulMcpPolicyBackend();
+    const TOOL_TASK_REQ = `mcp.${"4".repeat(64)}`;
+    const TOOL_OVERSIZED = `mcp.${"5".repeat(64)}`;
+    const TOOL_EXT_REF = `mcp.${"6".repeat(64)}`;
+    backend.mcpTools = [
+      ...makeMcpTools(FP_MCP_A_V1, false),
+      {
+        toolId: TOOL_TASK_REQ,
+        source: "mcp",
+        serviceId: "mcp_srv_a11111",
+        remoteName: "simulate-research-query",
+        alias: `mcp_${"4".repeat(40)}`,
+        displayName: "外部工具 · simulate-research-query",
+        description: "该工具要求异步任务协议，暂不支持。",
+        category: "action",
+        resource: "mcp",
+        status: "unsupported_schema",
+        unsupportedReason: "task_required",
+        parameters: null,
+        fingerprint: "4".repeat(64),
+        effects: ["unknown", "external"],
+        trusted: true,
+        budget: { maxCalls: 3, maxRounds: 4 },
+        modelAvailable: false,
+      },
+      {
+        toolId: TOOL_OVERSIZED,
+        source: "mcp",
+        serviceId: "mcp_srv_a11111",
+        remoteName: "huge_schema",
+        alias: `mcp_${"5".repeat(40)}`,
+        displayName: "外部工具 · huge_schema",
+        description: "该工具定义体积超出 32 KB 上限，暂不支持。",
+        category: "action",
+        resource: "mcp",
+        status: "unsupported_schema",
+        unsupportedReason: "definition_too_large",
+        parameters: null,
+        fingerprint: "5".repeat(64),
+        effects: ["unknown"],
+        trusted: true,
+        budget: { maxCalls: 3, maxRounds: 4 },
+        modelAvailable: false,
+      },
+      {
+        toolId: TOOL_EXT_REF,
+        source: "mcp",
+        serviceId: "mcp_srv_a11111",
+        remoteName: "remote_ref_tool",
+        alias: `mcp_${"6".repeat(40)}`,
+        displayName: "外部工具 · remote_ref_tool",
+        description: "该工具定义包含外部引用，暂不支持。",
+        category: "action",
+        resource: "mcp",
+        status: "unsupported_schema",
+        unsupportedReason: "external_ref",
+        parameters: null,
+        fingerprint: "6".repeat(64),
+        effects: ["unknown"],
+        trusted: true,
+        budget: { maxCalls: 3, maxRounds: 4 },
+        modelAvailable: false,
+      },
+    ];
+
+    await renderApp("/app?view=tools", backend);
+    await waitFor(() => {
+      expect(screen.getByTestId(`tool-row-${TOOL_TASK_REQ}`)).toBeTruthy();
+      expect(screen.getByTestId(`tool-row-${TOOL_OVERSIZED}`)).toBeTruthy();
+      expect(screen.getByTestId(`tool-row-${TOOL_EXT_REF}`)).toBeTruthy();
+    });
+
+    const rowTask = screen.getByTestId(`tool-row-${TOOL_TASK_REQ}`);
+    const rowHuge = screen.getByTestId(`tool-row-${TOOL_OVERSIZED}`);
+    const rowExt = screen.getByTestId(`tool-row-${TOOL_EXT_REF}`);
+    const rowLegacy = screen.getByTestId(`tool-row-${TOOL_MCP_UNSUPPORTED}`);
+
+    // Zero duplicate badges on every unsupported row
+    expect(within(rowLegacy).getAllByText("定义不兼容")).toHaveLength(1);
+    expect(within(rowTask).getAllByText("需异步协议")).toHaveLength(1);
+    expect(within(rowTask).queryByText("定义不兼容")).toBeNull();
+    expect(rowTask.textContent).toContain("该工具要求异步任务协议，暂不支持");
+    expect(within(rowHuge).getAllByText("定义超限")).toHaveLength(1);
+    expect(rowHuge.textContent).toContain("定义体积超出 32 KB 上限，暂不支持");
+    expect(within(rowExt).getAllByText("含外部引用")).toHaveLength(1);
+    expect(rowExt.textContent).toContain("定义包含外部引用，暂不支持");
+
+    // Verify SessionToolsMenu also deduplicates badges and renders specific reasons
+    cleanup();
+    await renderApp("/app?view=chat&session=sess_1", backend);
+    await waitFor(() => {
+      expect(screen.getByTestId("composer-tools-btn")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("composer-tools-btn"));
+    await waitFor(() => {
+      expect(screen.getByTestId(`session-tool-row-${TOOL_TASK_REQ}`)).toBeTruthy();
+    });
+    const sessTaskRow = screen.getByTestId(`session-tool-row-${TOOL_TASK_REQ}`);
+    const sessLegacyRow = screen.getByTestId(`session-tool-row-${TOOL_MCP_UNSUPPORTED}`);
+    expect(within(sessLegacyRow).getAllByText("定义不兼容")).toHaveLength(1);
+    expect(within(sessTaskRow).getAllByText("需异步协议")).toHaveLength(1);
+    expect(within(sessTaskRow).queryByText("定义不兼容")).toBeNull();
+    expect(sessTaskRow.textContent).toContain("该工具要求异步任务协议，暂不支持");
   });
 });

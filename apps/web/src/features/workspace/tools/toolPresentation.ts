@@ -3,6 +3,7 @@ import type {
   CatalogTool,
   McpServerDto,
   McpToolDefinition,
+  McpUnsupportedReason,
   ToolCatalogResponse,
   ToolChoice,
   ToolEffect,
@@ -163,6 +164,44 @@ export const TOOL_REASON_LABELS: Readonly<Record<ToolPolicyReason, string>> = {
   definition_changed: "工具定义已更新，需重新确认",
   manual_only: "当前仅支持手动测试，暂不向模型开放",
 };
+
+export const MCP_UNSUPPORTED_REASON_LABELS: Readonly<
+  Record<McpUnsupportedReason, string>
+> = {
+  task_required: "该工具要求异步任务协议，暂不支持",
+  definition_too_large: "定义体积超出 32 KB 上限，暂不支持",
+  external_ref: "定义包含外部引用，暂不支持",
+  cyclic_ref: "定义包含循环引用，暂不支持",
+  unsafe_schema: "定义包含不受支持或不安全的结构，暂不支持",
+};
+
+export const MCP_UNSUPPORTED_STATUS_LABELS: Readonly<
+  Record<McpUnsupportedReason, string>
+> = {
+  task_required: "需异步协议",
+  definition_too_large: "定义超限",
+  external_ref: "含外部引用",
+  cyclic_ref: "含循环引用",
+  unsafe_schema: "定义不兼容",
+};
+
+export function formatMcpUnsupportedReason(
+  reason: McpUnsupportedReason | null | undefined,
+): string {
+  if (!reason) {
+    return "暂不支持此工具的定义，无法启用";
+  }
+  return MCP_UNSUPPORTED_REASON_LABELS[reason];
+}
+
+export function formatMcpUnsupportedStatusLabel(
+  reason: McpUnsupportedReason | null | undefined,
+): string {
+  if (!reason) {
+    return "定义不兼容";
+  }
+  return MCP_UNSUPPORTED_STATUS_LABELS[reason];
+}
 
 export const MANUAL_TEST_DATETIME_TOOL_ID = "builtin.datetime";
 
@@ -423,9 +462,16 @@ export function buildToolDisplayRow(
     definition.source === "builtin" &&
     definition.category === "action" &&
     !definition.modelAvailable;
+  const unsupportedReason =
+    isMcp && definition.status === "unsupported_schema"
+      ? definition.unsupportedReason
+      : undefined;
+  const unsupportedReasonLabel = isUnsupportedSchema
+    ? formatMcpUnsupportedReason(unsupportedReason)
+    : null;
   const reasonLabel =
     isUnsupportedSchema
-      ? "暂不支持此工具的定义格式，无法启用"
+      ? unsupportedReasonLabel
       : isGeneralSessionScope &&
           reason === "session_disabled" &&
           choice === "inherit"
@@ -435,7 +481,7 @@ export function buildToolDisplayRow(
   let statusLabel: string;
   let statusTone: ToolStatusTone;
   if (isUnsupportedSchema) {
-    statusLabel = "定义不兼容";
+    statusLabel = formatMcpUnsupportedStatusLabel(unsupportedReason);
     statusTone = "warn";
   } else if (reason === "definition_changed") {
     statusLabel = "需重新确认";
@@ -491,7 +537,7 @@ export function buildToolDisplayRow(
   let enableDisabledReason: string | undefined;
   if (isUnsupportedSchema) {
     canEnableInScope = false;
-    enableDisabledReason = "暂不支持此工具的定义格式，无法启用";
+    enableDisabledReason = unsupportedReasonLabel ?? "暂不支持此工具的定义，无法启用";
   } else if (isGlobalBlocked) {
     canEnableInScope = false;
     enableDisabledReason = "全局已关闭，请先在工坊「工具」中开启";

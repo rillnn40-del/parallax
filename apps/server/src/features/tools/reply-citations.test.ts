@@ -128,7 +128,7 @@ it("accepts plain Zod v4 propertyNames dictionaries and rejects unsafe propertyN
       },
       (text) => text.includes(token),
     ),
-  ).toBeNull();
+  ).toEqual({ ok: false, reason: "unsafe_schema" });
   expect(
     projectSchema(
       {
@@ -143,7 +143,7 @@ it("accepts plain Zod v4 propertyNames dictionaries and rejects unsafe propertyN
       },
       () => false,
     ),
-  ).toBeNull();
+  ).toEqual({ ok: false, reason: "unsafe_schema" });
 });
 
 it("isolates citations across swipe, fork and edit while keeping pure RP no-tool turns and passive reads side-effect free", async () => {

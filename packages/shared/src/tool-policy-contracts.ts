@@ -29,6 +29,15 @@ export const ToolDefinitionSchema = v.strictObject({
   budget: v.strictObject({ maxCalls: VersionSchema, maxRounds: VersionSchema }),
   modelAvailable: v.boolean(),
 });
+export const McpUnsupportedReasonSchema = v.picklist([
+  "task_required",
+  "definition_too_large",
+  "external_ref",
+  "cyclic_ref",
+  "unsafe_schema",
+]);
+export type McpUnsupportedReason = v.InferOutput<typeof McpUnsupportedReasonSchema>;
+
 // External tools carry their own compatibility state. A rejected schema is never an empty callable schema.
 const mcpDefinition = {
   ...ToolDefinitionSchema.entries,
@@ -38,7 +47,13 @@ const mcpDefinition = {
 };
 export const McpToolDefinitionSchema = v.variant("status", [
   v.strictObject({ ...mcpDefinition, status: v.literal("ready"), modelAvailable: v.literal(true) }),
-  v.strictObject({ ...mcpDefinition, status: v.literal("unsupported_schema"), modelAvailable: v.literal(false), parameters: v.null_() }),
+  v.strictObject({
+    ...mcpDefinition,
+    status: v.literal("unsupported_schema"),
+    modelAvailable: v.literal(false),
+    parameters: v.null_(),
+    unsupportedReason: v.optional(McpUnsupportedReasonSchema),
+  }),
 ]);
 export type McpToolDefinition = v.InferOutput<typeof McpToolDefinitionSchema>;
 export type CatalogTool = ToolDefinition | McpToolDefinition;
