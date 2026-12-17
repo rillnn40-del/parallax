@@ -159,6 +159,7 @@ export function createWorkspaceViewMemory(): WorkspaceViewMemory {
       scrollTopByTab: {
         slots: 0,
         endpoints: 0,
+        usage: 0,
       },
     },
     memory: {

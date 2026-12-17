@@ -1651,6 +1651,7 @@ export function ChatStage({
                   <TurnRow
                     key={node.id}
                     node={node}
+                    usage={hasMatchingSessionDetail ? sessionDetail?.latestUsage?.[node.id] : undefined}
                     turnNumber={idx + 1}
                     isFirst={idx === 0}
                     isLast={isLastNode}

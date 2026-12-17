@@ -22,7 +22,12 @@ export const WORKSPACE_VIEWS = [
 export type WorkspaceView = (typeof WORKSPACE_VIEWS)[number];
 export type MemorySubTab = "cosmos" | "ledger";
 export type ContextSubTab = "params" | "budget" | "preview";
-export type ProviderSubTab = "slots" | "endpoints";
+export const PROVIDER_TABS = ["slots", "endpoints", "usage"] as const;
+export type ProviderSubTab = (typeof PROVIDER_TABS)[number];
+
+export function parseProviderTab(tab: string | undefined) {
+  return PROVIDER_TABS.find(value => value === tab);
+}
 export type PresetSubTab = "blocks" | "preview";
 const TOOLS_TABS = ["catalog", "workspaces", "programs", "servers", "executions"] as const;
 export type ToolsSubTab = (typeof TOOLS_TABS)[number];
@@ -78,7 +83,6 @@ export interface WorkspaceRouteSearch {
 const VIEW_SET = new Set<string>(WORKSPACE_VIEWS);
 const MEMORY_TAB_SET = new Set<string>(["cosmos", "ledger"]);
 const CONTEXT_TAB_SET = new Set<string>(["params", "budget", "preview"]);
-const PROVIDER_TAB_SET = new Set<string>(["slots", "endpoints"]);
 const PRESET_TAB_SET = new Set<string>(["blocks", "preview"]);
 
 function readTrimmedParam(raw: unknown): string | undefined {
@@ -116,7 +120,7 @@ export function parseWorkspaceSearch(
   } else if (view === "context") {
     tab = rawTab && CONTEXT_TAB_SET.has(rawTab) ? rawTab : undefined;
   } else if (view === "providers") {
-    tab = rawTab && PROVIDER_TAB_SET.has(rawTab) ? rawTab : undefined;
+    tab = parseProviderTab(rawTab);
   } else if (view === "preset-edit") {
     tab = rawTab && PRESET_TAB_SET.has(rawTab) ? rawTab : undefined;
   } else if (view === "tools") {

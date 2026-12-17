@@ -177,6 +177,23 @@ afterEach(() => {
 });
 
 describe("ChatStage hero view contracts", () => {
+  it("shows only the active reply's latest generation and identifies local estimates", async () => {
+    const { props, unmount } = renderChatStage();
+    unmount();
+    const sessionDetail: SessionDetailDto = { ...props.sessionDetail!, latestUsage: { n_1: {
+      turnId: "t", providerId: "p", modelId: "atlas", status: "aborted", mode: "turn",
+      input: 120, output: 13, reasoning: 2, cacheRead: 0, cacheWrite: 0, totalTokens: 133,
+      estimatedTokens: 133, source: "estimated", steps: 1, createdAtMs: NOW,
+    } } };
+    renderChatStage({ sessionDetail });
+    fireEvent.click(screen.getByRole("button", { name: /↑ ≈120 · ↓ ≈13/ }));
+    expect((await screen.findByText(/本地估算：服务商未返回用量/)).textContent).toContain("已中止");
+    expect(screen.getByText("≈2")).toBeTruthy();
+    cleanup();
+    renderChatStage({ sessionDetail, sessionId: "s_2" });
+    expect(screen.queryByTitle("查看本次生成用量")).toBeNull();
+  });
+
   it("only offers continuation for the current session's active terminal assistant reply", () => {
     const { props, unmount } = renderChatStage();
     fireEvent.click(screen.getByRole("button", { name: "续写" }));

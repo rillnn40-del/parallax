@@ -20,6 +20,7 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { UsageView } from "../usage/UsageView.tsx";
 import type { ProviderSubTab } from "../navigation.ts";
 import { ActionTooltip } from "../shared/ActionTooltip.tsx";
 import { ModelCombobox } from "../shared/ModelCombobox.tsx";
@@ -41,6 +42,7 @@ import { MODEL_SLOT_META, PROVIDER_KIND_LABELS } from "./useProviders.ts";
 const PROVIDER_TAB_OPTIONS = [
   { value: "slots", label: "槽位绑定", testId: "providers-tab-slots" },
   { value: "endpoints", label: "端点清单", testId: "providers-tab-endpoints" },
+  { value: "usage", label: "用量", testId: "providers-tab-usage" },
 ] as const;
 
 type ProtocolFilter = "all" | ProviderKind;
@@ -373,7 +375,9 @@ export function ProviderOverviewView({
         className="min-h-0 flex-1 overflow-y-auto px-5 pt-2 pb-16 sm:px-8"
       >
         <div className="oa-optical-col oa-col space-y-10">
-          {isInitialLoading && providers.length === 0 ? (
+          {currentTab === "usage" ? (
+            <UsageView />
+          ) : isInitialLoading && providers.length === 0 ? (
             <div className="space-y-3 py-4" aria-label="正在加载模型连接">
               <DelayedSkeleton className="h-16 w-full" />
               <DelayedSkeleton className="h-16 w-full" />

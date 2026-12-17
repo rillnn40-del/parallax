@@ -56,6 +56,7 @@ export function useSessionCacheHelpers() {
   const invalidateSessionQueries = useCallback(
     async (sessionId: string) => {
       await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.usage() }),
         queryClient.invalidateQueries({
           queryKey: queryKeys.sessionDetail(sessionId),
         }),
@@ -85,6 +86,7 @@ export function useSessionCacheHelpers() {
         queryKey: queryKeys.sessionDetail(sessionId),
       });
       void Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.usage() }),
         queryClient.invalidateQueries({
           queryKey: queryKeys.sessionMemories(sessionId),
         }),

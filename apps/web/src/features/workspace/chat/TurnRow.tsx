@@ -2,6 +2,7 @@ import { Collapsible } from "@base-ui/react/collapsible";
 import { Menu } from "@base-ui/react/menu";
 import {
   type CatalogTool,
+  type GenerationUsage,
   HIGH_THINKING_RATIO_THRESHOLD,
   type MemoryItemDto,
   type MessageNodeDto,
@@ -33,6 +34,7 @@ import {
   MeridianWaypoint,
 } from "../shared/Motifs.tsx";
 import { copyTextWithFallback } from "../shared/Primitives.tsx";
+import { ReplyUsageButton } from "../usage/ReplyUsageButton.tsx";
 import { RelativeTimestamp } from "./RelativeTimestamp.tsx";
 import { SkillTraceCapsule } from "./SkillTraceCapsule.tsx";
 import { TurnLookupCapsule } from "./TurnLookupCapsule.tsx";
@@ -42,6 +44,7 @@ import { TurnResultsSection } from "./TurnResultsSection.tsx";
 
 export interface TurnRowProps {
   readonly node: MessageNodeDto;
+  readonly usage?: GenerationUsage;
   readonly turnNumber: number;
   readonly isFirst: boolean;
   readonly isLast: boolean;
@@ -96,6 +99,7 @@ const EMPTY_NODE_TOOL_RESULTS: readonly ToolResultSummary[] = [];
 
 export const TurnRow = memo(function TurnRow({
   node,
+  usage,
   turnNumber,
   isFirst,
   isLast,
@@ -418,6 +422,9 @@ export const TurnRow = memo(function TurnRow({
               nowMs={nowMs}
             />
           </span>
+          {isAssistant && usage ? (
+            <ReplyUsageButton key={usage.turnId} item={usage} sessionId={node.sessionId} nodeId={node.id} />
+          ) : null}
           {!hasTrace && !isDiagnosticEmpty && thinkingOverheadLabel !== null ? (
             <span
               data-testid={`thinking-ratio-${node.id}`}

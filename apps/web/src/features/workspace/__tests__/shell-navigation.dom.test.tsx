@@ -197,6 +197,9 @@ function mockWorkspaceFetch() {
     if (url.endsWith("/api/bootstrap")) {
       return Response.json(bootstrap);
     }
+    if (url.includes("/api/usage?range=")) {
+      return Response.json({ total: { generations: 0 }, serverNowMs: NOW, nextChangeMs: NOW + 60000 });
+    }
     if (url.endsWith("/api/programs")) {
       if (init?.method === "POST") {
         return Response.json({ id: "prog_1", name: "检查版本" }, { status: 201 });
@@ -269,6 +272,21 @@ afterEach(() => {
 });
 
 describe("WorkspaceShell dual-tab rail, Option C footer, Ctrl+K & dirty guard", () => {
+  it("opens provider usage from the URL and switches ranges without showing empty charts", async () => {
+    const { router } = renderShell({ initialUrl: "/app?view=providers&tab=usage" });
+    await screen.findByText("这段时间还没有生成记录");
+    expect(screen.getByTestId("providers-tab-usage").getAttribute("aria-selected")).toBe("true");
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.queryByRole("slider")).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "今天" }));
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([url]) =>
+      String(url).includes("/api/usage?range=today"))).toBe(true));
+    fireEvent.click(screen.getByTestId("providers-tab-endpoints"));
+    await waitFor(() => expect(router.state.location.searchStr).toContain("tab=endpoints"));
+    fireEvent.click(screen.getByTestId("providers-tab-usage"));
+    await waitFor(() => expect(router.state.location.searchStr).toContain("tab=usage"));
+  });
+
   it("opens programs from the URL and guards a program draft on tab switch, Ctrl+S and page exit", async () => {
     const { router } = renderShell({ initialUrl: "/app?view=tools&tab=programs" });
     await screen.findByTestId("tools-tab-programs");

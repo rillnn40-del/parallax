@@ -57,6 +57,7 @@ import {
   type ProviderSubTab,
   type ToolsSubTab,
   buildWorkspaceSearch,
+  parseProviderTab,
   parseToolsTab,
 } from "../navigation.ts";
 import { ActionTooltip, ActionTooltipProvider } from "../shared/ActionTooltip.tsx";
@@ -615,8 +616,7 @@ export function WorkspaceShell({
           .length
       : null;
 
-  const activeProviderTab: ProviderSubTab =
-    search.tab === "endpoints" ? "endpoints" : "slots";
+  const activeProviderTab = parseProviderTab(search.tab) ?? "slots";
   const activeToolsTab = parseToolsTab(search.tab) ?? "catalog";
 
   const expandRailButton = (
@@ -993,7 +993,7 @@ export function WorkspaceShell({
                   if (!resolvedSessionId) {
                     return Promise.resolve({ ok: false, text: "" });
                   }
-                  return stream.startAssistStream(
+                  return actions.startAssist(
                     resolvedSessionId,
                     draftHint,
                     onText,

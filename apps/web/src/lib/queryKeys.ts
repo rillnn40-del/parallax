@@ -1,4 +1,5 @@
 export const queryKeys = {
+  usage: (range?: string) => range ? ["usage", range] as const : ["usage"] as const,
   bootstrap: () => ["bootstrap"] as const,
   sessionDetail: (sessionId: string | null) =>
     ["session-detail", sessionId] as const,

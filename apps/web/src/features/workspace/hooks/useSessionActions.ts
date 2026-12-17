@@ -166,6 +166,7 @@ export function useSessionActions({
             }),
           );
           if (removedIds.size > 0) {
+            void queryClient.invalidateQueries({ queryKey: queryKeys.usage() });
             queryClient.setQueryData<BootstrapResponse>(
               queryKeys.bootstrap(),
               (cur) =>
@@ -284,6 +285,7 @@ export function useSessionActions({
         });
         await assertApiOk(res);
         stream.clearAbortedEntry(sessionId);
+        void queryClient.invalidateQueries({ queryKey: queryKeys.usage() });
         queryClient.removeQueries({
           queryKey: queryKeys.sessionDetail(sessionId),
         });

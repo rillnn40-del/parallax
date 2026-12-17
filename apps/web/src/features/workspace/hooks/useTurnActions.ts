@@ -240,6 +240,17 @@ export function useTurnActions({
     ],
   );
 
+  const startAssist = useCallback(
+    async (...args: Parameters<StreamMapApi["startAssistStream"]>) => {
+      try {
+        return await stream.startAssistStream(...args);
+      } finally {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.usage() });
+      }
+    },
+    [queryClient, stream],
+  );
+
   const stopTurn = useCallback(
     (sessionId: string) => {
       stream.stopStream(sessionId, true);
@@ -249,6 +260,7 @@ export function useTurnActions({
 
   return {
     sendTurn,
+    startAssist,
     swipeNode,
     continueTurn,
     stopTurn,
