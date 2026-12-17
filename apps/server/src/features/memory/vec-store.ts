@@ -121,6 +121,15 @@ export function parseMemoryHoldersJson(
   if (!raw || raw.trim().length === 0) {
     return ["*"];
   }
+  if (raw === '["*"]') {
+    return ["*"];
+  }
+  if (raw === '["user"]') {
+    return ["user"];
+  }
+  if (raw === '["char"]') {
+    return ["char"];
+  }
   try {
     const parsed: unknown = JSON.parse(raw);
     const result = parseStrictMemoryHolders(parsed);

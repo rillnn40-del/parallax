@@ -1,6 +1,5 @@
 import type { MemoryHolder } from "@parallax/shared";
 import type { SqliteDb } from "../../db/database.ts";
-import { cosineSimilarity } from "./embeddings.ts";
 import { clampUnit, parseMemoryHoldersJson } from "./vec-store.ts";
 
 export interface SupersedesEdgeLike {
@@ -31,7 +30,7 @@ export const DEFAULT_PPR_MAX_RESULTS = 12;
 const SPARSE_SEMANTIC_EDGE_MIN_COSINE = 0.62;
 const SPARSE_SEMANTIC_EDGE_PERCENTILE = 0.85;
 const SPARSE_SEMANTIC_EDGE_MAX_DEGREE = 2;
-const SPARSE_SEMANTIC_EDGE_MAX_NODES = 300;
+export const SPARSE_SEMANTIC_EDGE_MAX_NODES = 300;
 
 interface RawSupersedesEdgeRow {
   target_memory_id: string;
@@ -290,51 +289,156 @@ export function deriveSafeSparseSemanticEdges(
   }>,
   existingEdges: readonly SafeAssociativeEdge[],
 ): SafeAssociativeEdge[] {
-  const embedded = candidates
-    .filter(
-      (c): c is { readonly id: string; readonly embedding: Float32Array } =>
-        c.embedding !== null && c.embedding.length > 0,
-    )
-    .slice(0, SPARSE_SEMANTIC_EDGE_MAX_NODES);
-  if (embedded.length < 2) {
-    return [];
-  }
-
-  const connectedPairs = new Set<string>();
-  const degree = new Map<string, number>();
-  for (const edge of existingEdges) {
-    const [a, b] =
-      edge.sourceMemoryId < edge.targetMemoryId
-        ? [edge.sourceMemoryId, edge.targetMemoryId]
-        : [edge.targetMemoryId, edge.sourceMemoryId];
-    connectedPairs.add(`${a}\0${b}`);
-    degree.set(a, (degree.get(a) ?? 0) + 1);
-    degree.set(b, (degree.get(b) ?? 0) + 1);
-  }
-
-  const pairs: Array<{ readonly a: string; readonly b: string; readonly sim: number }> = [];
-  for (let i = 0; i < embedded.length; i += 1) {
-    const left = embedded[i]!;
-    for (let j = i + 1; j < embedded.length; j += 1) {
-      const right = embedded[j]!;
-      if (left.embedding.length !== right.embedding.length) {
-        continue;
-      }
-      const [a, b] = left.id < right.id ? [left.id, right.id] : [right.id, left.id];
-      if (connectedPairs.has(`${a}\0${b}`)) {
-        continue;
-      }
-      const sim = cosineSimilarity(left.embedding, right.embedding);
-      if (Number.isFinite(sim)) {
-        pairs.push({ a, b, sim });
+  const embedded: Array<{ readonly id: string; readonly embedding: Float32Array }> =
+    [];
+  for (const c of candidates) {
+    if (c.embedding !== null && c.embedding.length > 0) {
+      embedded.push({ id: c.id, embedding: c.embedding });
+      if (embedded.length >= SPARSE_SEMANTIC_EDGE_MAX_NODES) {
+        break;
       }
     }
   }
-  if (pairs.length === 0) {
+  const n = embedded.length;
+  if (n < 2) {
     return [];
   }
 
-  pairs.sort((x, y) => {
+  const vecs: Float32Array[] = [];
+  const dims = new Int32Array(n);
+  const normSqArr = new Float64Array(n);
+  const idToIdx = new Map<string, number>();
+  for (let i = 0; i < n; i += 1) {
+    const item = embedded[i]!;
+    const v = item.embedding;
+    vecs.push(v);
+    dims[i] = v.length;
+    idToIdx.set(item.id, i);
+    let sq = 0;
+    const len = v.length;
+    let k = 0;
+    const len4 = len - 3;
+    for (; k < len4; k += 4) {
+      const v0 = v[k]!;
+      const v1 = v[k + 1]!;
+      const v2 = v[k + 2]!;
+      const v3 = v[k + 3]!;
+      sq = sq + v0 * v0 + v1 * v1 + v2 * v2 + v3 * v3;
+    }
+    for (; k < len; k += 1) {
+      const vk = v[k]!;
+      sq += vk * vk;
+    }
+    normSqArr[i] = sq;
+  }
+
+  const degree = new Map<string, number>();
+  const uniqueIds = idToIdx.size === n;
+  let connectedIndexPairs: Set<number> | null = null;
+  let connectedStringPairs: Set<string> | null = null;
+  for (const edge of existingEdges) {
+    const a =
+      edge.sourceMemoryId < edge.targetMemoryId
+        ? edge.sourceMemoryId
+        : edge.targetMemoryId;
+    const b =
+      edge.sourceMemoryId < edge.targetMemoryId
+        ? edge.targetMemoryId
+        : edge.sourceMemoryId;
+    degree.set(a, (degree.get(a) ?? 0) + 1);
+    degree.set(b, (degree.get(b) ?? 0) + 1);
+    if (uniqueIds) {
+      const idxA = idToIdx.get(a);
+      const idxB = idToIdx.get(b);
+      if (idxA !== undefined && idxB !== undefined) {
+        const lo = idxA < idxB ? idxA : idxB;
+        const hi = idxA < idxB ? idxB : idxA;
+        if (connectedIndexPairs === null) {
+          connectedIndexPairs = new Set<number>();
+        }
+        connectedIndexPairs.add(lo * n + hi);
+      }
+    } else {
+      if (connectedStringPairs === null) {
+        connectedStringPairs = new Set<string>();
+      }
+      connectedStringPairs.add(`${a}\0${b}`);
+    }
+  }
+
+  let totalValidPairs = 0;
+  const aboveFloor: Array<{
+    readonly a: string;
+    readonly b: string;
+    readonly sim: number;
+  }> = [];
+
+  for (let i = 0; i < n; i += 1) {
+    const vA = vecs[i]!;
+    const dimA = dims[i]!;
+    const normSqA = normSqArr[i]!;
+    const idA = embedded[i]!.id;
+    const aZero = normSqA <= 1e-12;
+    const rowOffset = i * n;
+
+    for (let j = i + 1; j < n; j += 1) {
+      if (dims[j]! !== dimA) {
+        continue;
+      }
+      if (
+        connectedIndexPairs !== null &&
+        connectedIndexPairs.has(rowOffset + j)
+      ) {
+        continue;
+      }
+      if (connectedStringPairs !== null) {
+        const idBCheck = embedded[j]!.id;
+        const key =
+          idA < idBCheck ? `${idA}\0${idBCheck}` : `${idBCheck}\0${idA}`;
+        if (connectedStringPairs.has(key)) {
+          continue;
+        }
+      }
+
+      const normSqB = normSqArr[j]!;
+      let sim = 0;
+      if (!aZero && normSqB > 1e-12) {
+        const vB = vecs[j]!;
+        let dot = 0;
+        let k = 0;
+        const len4 = dimA - 3;
+        for (; k < len4; k += 4) {
+          dot =
+            dot +
+            vA[k]! * vB[k]! +
+            vA[k + 1]! * vB[k + 1]! +
+            vA[k + 2]! * vB[k + 2]! +
+            vA[k + 3]! * vB[k + 3]!;
+        }
+        for (; k < dimA; k += 1) {
+          dot += vA[k]! * vB[k]!;
+        }
+        const raw = dot / Math.sqrt(normSqA * normSqB);
+        if (Number.isFinite(raw)) {
+          sim = raw > 1 ? 1 : raw < -1 ? -1 : raw;
+        }
+      }
+
+      totalValidPairs += 1;
+      if (sim >= SPARSE_SEMANTIC_EDGE_MIN_COSINE) {
+        const idB = embedded[j]!.id;
+        const a = idA < idB ? idA : idB;
+        const b = idA < idB ? idB : idA;
+        aboveFloor.push({ a, b, sim });
+      }
+    }
+  }
+
+  if (totalValidPairs === 0 || aboveFloor.length === 0) {
+    return [];
+  }
+
+  aboveFloor.sort((x, y) => {
     if (y.sim !== x.sim) {
       return y.sim - x.sim;
     }
@@ -343,16 +447,16 @@ export function deriveSafeSparseSemanticEdges(
   });
 
   const cutoffRank = Math.floor(
-    (pairs.length - 1) * (1 - SPARSE_SEMANTIC_EDGE_PERCENTILE),
+    (totalValidPairs - 1) * (1 - SPARSE_SEMANTIC_EDGE_PERCENTILE),
   );
   const threshold = Math.max(
     SPARSE_SEMANTIC_EDGE_MIN_COSINE,
-    pairs[cutoffRank]?.sim ?? SPARSE_SEMANTIC_EDGE_MIN_COSINE,
+    aboveFloor[cutoffRank]?.sim ?? SPARSE_SEMANTIC_EDGE_MIN_COSINE,
   );
-  const maxNewEdges = Math.max(1, embedded.length);
+  const maxNewEdges = Math.max(1, n);
   const derived: SafeAssociativeEdge[] = [];
 
-  for (const pair of pairs) {
+  for (const pair of aboveFloor) {
     if (pair.sim < threshold || derived.length >= maxNewEdges) {
       break;
     }

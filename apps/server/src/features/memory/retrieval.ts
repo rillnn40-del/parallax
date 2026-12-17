@@ -15,11 +15,12 @@ import { getSessionSummary, resolveAncestry } from "../sessions/service.ts";
 import {
   type EmbeddingResult,
   bufferToFloat32,
+  bufferToReadOnlyFloat32,
   cosineSimilarity,
-  float32ToBuffer,
   requestEmbedding,
 } from "./embeddings.ts";
 import {
+  SPARSE_SEMANTIC_EDGE_MAX_NODES,
   deriveSafeSparseSemanticEdges,
   isMemoryVisibleToActor,
   querySafeAssociativeEdges,
@@ -553,14 +554,33 @@ export function extractKeywordTokens(text: string): Set<string> {
   return tokens;
 }
 
-function computeL2Distance(a: Float32Array, b: Float32Array): number {
-  const len = Math.min(a.length, b.length);
-  let sumSq = 0;
-  for (let i = 0; i < len; i += 1) {
-    const diff = a[i]! - b[i]!;
-    sumSq += diff * diff;
+function compareMemoryRowTieBreak(a: MemoryRow, b: MemoryRow): number {
+  if (b.salience !== a.salience) {
+    return b.salience - a.salience;
   }
-  return Math.sqrt(sumSq);
+  if (b.updated_at_ms !== a.updated_at_ms) {
+    return b.updated_at_ms - a.updated_at_ms;
+  }
+  return b.id.localeCompare(a.id);
+}
+
+function computeSquaredL2Distance(a: Float32Array, b: Float32Array): number {
+  const len = a.length;
+  let sumSq = 0;
+  let i = 0;
+  const len4 = len - 3;
+  for (; i < len4; i += 4) {
+    const d0 = a[i]! - b[i]!;
+    const d1 = a[i + 1]! - b[i + 1]!;
+    const d2 = a[i + 2]! - b[i + 2]!;
+    const d3 = a[i + 3]! - b[i + 3]!;
+    sumSq = sumSq + d0 * d0 + d1 * d1 + d2 * d2 + d3 * d3;
+  }
+  for (; i < len; i += 1) {
+    const d = a[i]! - b[i]!;
+    sumSq += d * d;
+  }
+  return sumSq;
 }
 
 function populateCosineRanks(
@@ -568,23 +588,26 @@ function populateCosineRanks(
   queryEmbedding: EmbeddingResult,
   cosineRanks: Map<string, number>,
 ): void {
-  const scoredCosine: Array<{ id: string; sim: number }> = [];
+  const scoredCosine: Array<{ readonly row: MemoryRow; readonly sim: number }> =
+    [];
   for (const row of candidates) {
     if (row.embedding_dim !== queryEmbedding.dim || !row.embedding_blob) {
       continue;
     }
-    const vec = bufferToFloat32(row.embedding_blob);
+    const vec = bufferToReadOnlyFloat32(row.embedding_blob);
     if (!vec || vec.length !== queryEmbedding.dim) {
       continue;
     }
     const sim = cosineSimilarity(queryEmbedding.vector, vec);
     if (sim > 0.05) {
-      scoredCosine.push({ id: row.id, sim });
+      scoredCosine.push({ row, sim });
     }
   }
-  scoredCosine.sort((a, b) => b.sim - a.sim);
+  scoredCosine.sort((a, b) =>
+    b.sim !== a.sim ? b.sim - a.sim : compareMemoryRowTieBreak(a.row, b.row),
+  );
   for (let i = 0; i < scoredCosine.length; i += 1) {
-    cosineRanks.set(scoredCosine[i]!.id, i);
+    cosineRanks.set(scoredCosine[i]!.row.id, i);
   }
 }
 
@@ -768,6 +791,7 @@ export async function retrieveAncestryMemories(
     queryEmbedding === null && embeddingTimedOut ? "embedding_timeout" : null;
   const vecRanks = new Map<string, number>();
   const cosineRanks = new Map<string, number>();
+  const cachedReadOnlyVecById = new Map<string, Float32Array>();
 
   if (queryEmbedding !== null) {
     const vecAvailable = tryInitSqliteVec(
@@ -776,18 +800,18 @@ export async function retrieveAncestryMemories(
     );
     const vecTableDim = vecAvailable ? getVecTableDim(deps.db) : null;
 
-    const vecCandidateIds: string[] = [];
+    const vecCandidates: MemoryRow[] = [];
     let mismatchedDimCandidateCount = 0;
     for (const row of candidates) {
       if (row.embedding_dim !== null && row.embedding_blob !== null) {
         if (row.embedding_dim === queryEmbedding.dim) {
-          vecCandidateIds.push(row.id);
+          vecCandidates.push(row);
         } else {
           mismatchedDimCandidateCount += 1;
         }
       }
     }
-    const matchingDimCandidateCount = vecCandidateIds.length;
+    const matchingDimCandidateCount = vecCandidates.length;
 
     const canUseSqliteVec =
       vecAvailable &&
@@ -796,79 +820,91 @@ export async function retrieveAncestryMemories(
 
     if (canUseSqliteVec) {
       try {
-        const queryBlob = float32ToBuffer(queryEmbedding.vector);
         const kLimit = Math.min(
-          vecCandidateIds.length,
+          matchingDimCandidateCount,
           Math.max(limit * 6, 32),
         );
+        const vecExistsStmt = deps.db.prepare(
+          "SELECT 1 AS ok FROM memories_vec WHERE memory_id = ?",
+        );
 
-        const mergedVecHits: Array<{ memory_id: string; distance: number }> =
-          [];
-        for (
-          let offset = 0;
-          offset < vecCandidateIds.length;
-          offset += RETRIEVAL_IN_BATCH_SIZE
-        ) {
-          const batchIds = vecCandidateIds.slice(
-            offset,
-            offset + RETRIEVAL_IN_BATCH_SIZE,
+        if (matchingDimCandidateCount === 1) {
+          const singleRow = vecCandidates[0]!;
+          const vecIndexed = vecExistsStmt.get(singleRow.id) as
+            | { ok: number }
+            | undefined;
+          if (vecIndexed && singleRow.embedding_blob) {
+            const vec = bufferToReadOnlyFloat32(singleRow.embedding_blob);
+            if (vec && vec.length === queryEmbedding.dim) {
+              cachedReadOnlyVecById.set(singleRow.id, vec);
+              const sim = cosineSimilarity(queryEmbedding.vector, vec);
+              if (sim > 0.05) {
+                vectorBackend = "sqlite-vec";
+                vecRanks.set(singleRow.id, 0);
+              }
+            }
+          }
+        } else {
+          const scoredVec: Array<{
+            readonly row: MemoryRow;
+            readonly distSq: number;
+          }> = [];
+          const qVec = queryEmbedding.vector;
+          for (let idx = 0; idx < vecCandidates.length; idx += 1) {
+            const row = vecCandidates[idx]!;
+            const vec = bufferToReadOnlyFloat32(row.embedding_blob);
+            if (!vec || vec.length !== queryEmbedding.dim) {
+              continue;
+            }
+            if (idx < SPARSE_SEMANTIC_EDGE_MAX_NODES) {
+              cachedReadOnlyVecById.set(row.id, vec);
+            }
+            const distSq = computeSquaredL2Distance(qVec, vec);
+            if (Number.isFinite(distSq)) {
+              scoredVec.push({ row, distSq });
+            }
+          }
+
+          scoredVec.sort((a, b) =>
+            a.distSq !== b.distSq
+              ? a.distSq - b.distSq
+              : compareMemoryRowTieBreak(a.row, b.row),
           );
-          // sqlite-vec v0.1.9 edge fix: when a batch has 1 ID, SQLite rewrites `IN (?)`
-          // to `= ?`, dropping `sqlite3_vtab_in` pushdown and returning 0 rows if global
-          // top-1 lives in another session/branch. Compute exact similarity directly when
-          // the row is indexed in `memories_vec`.
-          if (batchIds.length === 1) {
-            const singleId = batchIds[0]!;
-            const row = candidateMap.get(singleId);
-            const vecIndexed = deps.db
-              .prepare("SELECT 1 AS ok FROM memories_vec WHERE memory_id = ?")
-              .get(singleId) as { ok: number } | undefined;
-            if (vecIndexed && row?.embedding_blob) {
-              const vec = bufferToFloat32(row.embedding_blob);
-              if (vec && vec.length === queryEmbedding.dim) {
-                const sim = cosineSimilarity(queryEmbedding.vector, vec);
-                if (sim > 0.05) {
-                  mergedVecHits.push({
-                    memory_id: singleId,
-                    distance: computeL2Distance(queryEmbedding.vector, vec),
-                  });
+
+          let rankIdx = 0;
+          let consecutiveMisses = 0;
+          let checkedTableNonEmpty = false;
+          for (const hit of scoredVec) {
+            if (rankIdx >= kLimit) {
+              break;
+            }
+            const vecIndexed = vecExistsStmt.get(hit.row.id) as
+              | { ok: number }
+              | undefined;
+            if (vecIndexed) {
+              vecRanks.set(hit.row.id, rankIdx);
+              rankIdx += 1;
+              consecutiveMisses = 0;
+            } else {
+              consecutiveMisses += 1;
+              if (
+                rankIdx === 0 &&
+                !checkedTableNonEmpty &&
+                consecutiveMisses >= 16
+              ) {
+                checkedTableNonEmpty = true;
+                const anyRow = deps.db
+                  .prepare("SELECT 1 AS ok FROM memories_vec LIMIT 1")
+                  .get() as { ok: number } | undefined;
+                if (!anyRow) {
+                  break;
                 }
               }
             }
-            continue;
           }
-          const placeholders = batchIds.map(() => "?").join(", ");
-          const batchK = Math.min(batchIds.length, kLimit);
-          const batchHits = deps.db
-            .prepare(
-              `SELECT memory_id, distance
-               FROM memories_vec
-               WHERE embedding MATCH ?
-                 AND k = ?
-                 AND memory_id IN (${placeholders})
-               ORDER BY distance ASC`,
-            )
-            .all(queryBlob, batchK, ...batchIds) as Array<{
-            memory_id: string;
-            distance: number;
-          }>;
-          mergedVecHits.push(...batchHits);
-        }
 
-        mergedVecHits.sort((a, b) => a.distance - b.distance);
-        const topVecHits = mergedVecHits.slice(0, kLimit);
-
-        if (topVecHits.length > 0) {
-          vectorBackend = "sqlite-vec";
-          let rankIdx = 0;
-          for (const hit of topVecHits) {
-            if (
-              candidateMap.has(hit.memory_id) &&
-              !vecRanks.has(hit.memory_id)
-            ) {
-              vecRanks.set(hit.memory_id, rankIdx);
-              rankIdx += 1;
-            }
+          if (rankIdx > 0) {
+            vectorBackend = "sqlite-vec";
           }
         }
       } catch {
@@ -994,15 +1030,7 @@ export async function retrieveAncestryMemories(
   }
 
   // Salience ranking + Reciprocal Rank Fusion (RRF)
-  const salienceSorted = [...candidates].sort((a, b) => {
-    if (b.salience !== a.salience) {
-      return b.salience - a.salience;
-    }
-    if (b.updated_at_ms !== a.updated_at_ms) {
-      return b.updated_at_ms - a.updated_at_ms;
-    }
-    return b.id.localeCompare(a.id);
-  });
+  const salienceSorted = [...candidates].sort(compareMemoryRowTieBreak);
   const salienceRanks = new Map<string, number>(
     salienceSorted.map((row, idx) => [row.id, idx]),
   );
@@ -1049,7 +1077,7 @@ export async function retrieveAncestryMemories(
     matchedBy.push("salience");
 
     return {
-      memory: memoryRowToDto(row, supersededIds.has(row.id)),
+      row,
       queryScore,
       rrfScore,
       matchedBy,
@@ -1061,7 +1089,7 @@ export async function retrieveAncestryMemories(
   const pprSeedScores = new Map<string, number>();
   for (const entry of scoredEntries) {
     if (entry.queryScore > 0) {
-      pprSeedScores.set(entry.memory.id, entry.queryScore);
+      pprSeedScores.set(entry.row.id, entry.queryScore);
     }
   }
   const pprRanks = new Map<string, number>();
@@ -1073,11 +1101,26 @@ export async function retrieveAncestryMemories(
       safeCandidateIds,
       ancestryIds,
     );
+    const semanticCandidates: Array<{
+      readonly id: string;
+      readonly embedding: Float32Array;
+    }> = [];
+    for (const row of candidates) {
+      if (row.embedding_blob === null) {
+        continue;
+      }
+      const vec =
+        cachedReadOnlyVecById.get(row.id) ??
+        bufferToReadOnlyFloat32(row.embedding_blob);
+      if (vec !== null && vec.length > 0) {
+        semanticCandidates.push({ id: row.id, embedding: vec });
+        if (semanticCandidates.length >= SPARSE_SEMANTIC_EDGE_MAX_NODES) {
+          break;
+        }
+      }
+    }
     const sparseSemanticEdges = deriveSafeSparseSemanticEdges(
-      candidates.map((row) => ({
-        id: row.id,
-        embedding: bufferToFloat32(row.embedding_blob),
-      })),
+      semanticCandidates,
       explicitEdges,
     );
     const ppr = runEpistemicPpr({
@@ -1094,14 +1137,14 @@ export async function retrieveAncestryMemories(
     ancestryIds.map((id, idx) => [id, idx]),
   );
 
-  const ranked: RetrievedMemoryEntry[] = scoredEntries.map((entry) => {
-    const row = candidateMap.get(entry.memory.id)!;
+  const ranked = scoredEntries.map((entry) => {
+    const row = entry.row;
     const timeline = resolveTimelineMeta(
       row,
       ancestryIndexById,
       ancestryIds.length,
     );
-    const pprRank = pprRanks.get(entry.memory.id);
+    const pprRank = pprRanks.get(row.id);
     const pprBoost =
       pprRank !== undefined ? 0.9 / (QUERY_RRF_K + pprRank + 1) : 0;
     const hasQueryOrGraphSignal = entry.queryScore > 0 || pprRank !== undefined;
@@ -1110,15 +1153,11 @@ export async function retrieveAncestryMemories(
         ? (0.14 * timeline.narrativeProgress) / (QUERY_RRF_K + 1)
         : 0;
     return {
-      memory: entry.memory,
+      row,
       score: entry.rrfScore + pprBoost + recencyBoost,
       matchedBy:
-        pprRank !== undefined ? [...entry.matchedBy, "ppr"] : entry.matchedBy,
-      narrativeTurnIndex: timeline.narrativeTurnIndex,
-      narrativeTotalNodes: ancestryIds.length,
-      ...(timeline.timelineStage !== undefined
-        ? { timelineStage: timeline.timelineStage }
-        : {}),
+        pprRank !== undefined ? [...entry.matchedBy, "ppr" as const] : entry.matchedBy,
+      timeline,
     };
   });
 
@@ -1126,16 +1165,19 @@ export async function retrieveAncestryMemories(
     if (b.score !== a.score) {
       return b.score - a.score;
     }
-    if (b.memory.salience !== a.memory.salience) {
-      return b.memory.salience - a.memory.salience;
-    }
-    if (b.memory.updatedAtMs !== a.memory.updatedAtMs) {
-      return b.memory.updatedAtMs - a.memory.updatedAtMs;
-    }
-    return b.memory.id.localeCompare(a.memory.id);
+    return compareMemoryRowTieBreak(a.row, b.row);
   });
 
-  const sliced = ranked.slice(0, limit);
+  const sliced: RetrievedMemoryEntry[] = ranked.slice(0, limit).map((entry) => ({
+    memory: memoryRowToDto(entry.row, supersededIds.has(entry.row.id)),
+    score: entry.score,
+    matchedBy: entry.matchedBy,
+    narrativeTurnIndex: entry.timeline.narrativeTurnIndex,
+    narrativeTotalNodes: ancestryIds.length,
+    ...(entry.timeline.timelineStage !== undefined
+      ? { timelineStage: entry.timeline.timelineStage }
+      : {}),
+  }));
   return {
     memories: sliced.map((entry) => entry.memory),
     items: sliced,

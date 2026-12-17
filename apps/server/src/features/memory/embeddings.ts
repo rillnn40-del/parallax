@@ -210,6 +210,34 @@ export function bufferToFloat32(
   return vec;
 }
 
+/**
+ * Returns a validated read-only `Float32Array` view over `buf` without copying
+ * when `buf.byteOffset` is 4-byte aligned. Callers must never mutate the result.
+ */
+export function bufferToReadOnlyFloat32(
+  buf: Buffer | Uint8Array | null,
+): Float32Array | null {
+  if (buf === null || buf.byteLength === 0 || buf.byteLength % 4 !== 0) {
+    return null;
+  }
+  let vec: Float32Array;
+  if (buf.byteOffset % 4 === 0) {
+    vec = new Float32Array(buf.buffer, buf.byteOffset, buf.byteLength >>> 2);
+  } else {
+    const alignedCopy = new Uint8Array(buf.byteLength);
+    alignedCopy.set(buf);
+    vec = new Float32Array(alignedCopy.buffer);
+  }
+  let sum = 0;
+  for (let i = 0; i < vec.length; i += 1) {
+    sum += vec[i]!;
+  }
+  if (!Number.isFinite(sum)) {
+    return null;
+  }
+  return vec;
+}
+
 export function cosineSimilarity(a: Float32Array, b: Float32Array): number {
   if (a.length === 0 || a.length !== b.length) {
     return 0;
