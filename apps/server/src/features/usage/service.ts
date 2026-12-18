@@ -105,6 +105,9 @@ export function usageSummary(db: SqliteDb, range: UsageRange, now = new Date()):
   }
   const next = hourly ? new Date(now.getTime()) : day(1);
   if (hourly) next.setMinutes(60, 0, 0);
-  return { total, range, serverNowMs: now.getTime(), nextChangeMs: next.getTime(),
+  const speech = db.prepare<[number, number], UsageSummary["speech"]>(`
+    SELECT count(*) AS jobs, COALESCE(sum(duration_ms), 0) / 1000.0 AS seconds
+    FROM speech_usage WHERE created_at_ms BETWEEN ? AND ?`).get(dates[0]!.getTime(), now.getTime())!;
+  return { total, speech, range, serverNowMs: now.getTime(), nextChangeMs: next.getTime(),
     buckets, models: [...models.values()], sessions: [...sessions.values()] };
 }

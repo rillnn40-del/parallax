@@ -3,6 +3,7 @@ import { ImageDescriptionSchema } from "./media-contracts.ts";
 export * from "./media-contracts.ts";
 export * from "./document-contracts.ts";
 export * from "./image-job-contracts.ts";
+export * from "./speech-contracts.ts";
 import { GenerationUsageSchema } from "./usage-contracts.ts";
 import {
   MessageNodeDtoSchema,
@@ -66,6 +67,7 @@ export const ModelSlotSchema = v.picklist([
   "embedding",
   "rerank",
   "image",
+  "tts",
 ]);
 
 export const ProviderKindSchema = v.picklist([
@@ -75,12 +77,12 @@ export const ProviderKindSchema = v.picklist([
   "faux",
 ]);
 
-export const ProbeKindSchema = v.picklist(["auto", "chat", "embedding", "image"]);
+export const ProbeKindSchema = v.picklist(["auto", "chat", "embedding", "image", "tts"]);
 
 export const PROVIDER_SLOT_CAPABILITIES: Readonly<
   Record<ProviderKind, readonly ModelSlot[]>
 > = {
-  "openai-compatible": ["chat", "director", "memory", "embedding", "rerank", "image"],
+  "openai-compatible": ["chat", "director", "memory", "embedding", "rerank", "image", "tts"],
   anthropic: ["chat", "director", "memory"],
   google: ["chat", "director", "memory", "embedding"],
   faux: ["chat", "director", "memory", "embedding", "rerank"],
@@ -103,6 +105,7 @@ export function getSlotUnsupportedReason(
   if (kind === "anthropic" && slot === "embedding") {
     return "Anthropic 协议暂不支持语义向量接口";
   }
+  if (slot === "tts") return "语音合成仅支持 OpenAI 兼容语音接口";
   if (slot === "image") {
     return "场景插画仅支持 OpenAI 兼容图片接口";
   }

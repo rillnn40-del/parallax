@@ -13,6 +13,7 @@ const ALL_SLOTS: readonly ModelSlot[] = [
   "embedding",
   "rerank",
   "image",
+  "tts",
 ];
 
 export const FAUX_PROVIDER_ID = "prov_faux_dev";

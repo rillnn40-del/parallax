@@ -23,6 +23,7 @@ const breakdown = { ...aggregate, id: v.string(), name: v.string() };
 export const UsageSummarySchema = v.object({
   range: UsageRangeSchema, serverNowMs: count, nextChangeMs: count,
   total: v.object(aggregate),
+  speech: v.object({ jobs: count, seconds: v.pipe(v.number(), v.finite(), v.minValue(0)) }),
   buckets: v.array(v.object({ ...aggregate, label: v.string(), current: v.boolean(), future: v.boolean() })),
   models: v.array(v.object({ ...breakdown, providerId: v.string(), providerName: v.nullable(v.string()) })),
   sessions: v.array(v.object({ ...breakdown, models: v.array(v.string()) })),

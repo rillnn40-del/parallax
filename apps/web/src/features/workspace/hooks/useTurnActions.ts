@@ -158,7 +158,9 @@ export function useTurnActions({
       const rolledBack = result.aborted
         ? (result.userNodeRolledBack ?? verifiedRolledBack ?? false)
         : false;
-      return { ok: true as const, aborted: result.aborted, rolledBack };
+      return { ok: true as const, aborted: result.aborted, rolledBack,
+        ...(!result.aborted && result.frame?.autoSpeech ? { autoSpeechNodeId: result.frame.assistantNodeId } : {}),
+      };
     },
     [
       invalidateSessionQueries,

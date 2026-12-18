@@ -2,7 +2,8 @@ import type { ToolChoice } from "@parallax/shared";
 import { ArrowUpRight, RefreshCw, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ActionTooltip } from "../shared/ActionTooltip.tsx";
-import { DelayedSkeleton, OaBadge, OaButton } from "../shared/Primitives.tsx";
+import { DelayedSkeleton, OaButton } from "../shared/Primitives.tsx";
+import { ToolRowDetails } from "../tools/ToolRowDetails.tsx";
 import {
   buildToolDisplayRow,
 } from "../tools/toolPresentation.ts";
@@ -257,96 +258,27 @@ export function CharacterCapabilitiesEntry({
               row.sourceLabel,
               ...row.effectLabels,
             ];
+            const trailingNotice =
+              row.reason === "global_disabled"
+                ? { text: "请先在工坊「工具」开启全局开关", tone: "muted" as const }
+                : row.reason === "definition_changed"
+                  ? {
+                      text: "工具定义已更新，请重新选择「允许」并保存以确认",
+                      tone: "warn" as const,
+                    }
+                  : null;
             return (
               <li
                 key={definition.toolId}
                 data-testid={`char-tool-row-${definition.toolId}`}
-                className="flex flex-col gap-3 py-3.5 sm:flex-row sm:items-start sm:justify-between sm:gap-4"
+                className="flex flex-col gap-3 py-4 sm:flex-row sm:items-start sm:justify-between sm:gap-4"
               >
-                <div className="min-w-0 flex-1 space-y-1">
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                    <span
-                      aria-hidden="true"
-                      className={`size-1.5 shrink-0 rounded-full ${
-                        row.statusTone === "warn"
-                          ? "bg-[var(--oa-warn)]"
-                          : row.effective
-                            ? "bg-[var(--oa-ok)]"
-                            : "bg-[var(--oa-ink-4)]"
-                      }`}
-                    />
-                    <span
-                      className={`text-oa-body font-medium ${
-                        row.effective
-                          ? "text-[var(--oa-ink-1)]"
-                          : "text-[var(--oa-ink-2)]"
-                      }`}
-                    >
-                      {row.cleanDisplayName}
-                    </span>
-                    <span
-                      data-testid={`char-tool-status-${definition.toolId}`}
-                      className={`text-oa-micro ${
-                        row.statusTone === "warn"
-                          ? "text-[var(--oa-warn)]"
-                          : "text-[var(--oa-ink-3)]"
-                      }`}
-                    >
-                      {row.statusLabel}
-                    </span>
-                    {row.isBuiltinManualOnly ? (
-                      <OaBadge tone="warn" className="font-normal">
-                        暂不向模型开放
-                      </OaBadge>
-                    ) : null}
-                  </div>
-
-                  <p className="pl-3.5 text-oa-meta leading-relaxed text-[var(--oa-ink-3)]">
-                    {definition.description}
-                  </p>
-
-                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 pl-3.5 text-oa-micro text-[var(--oa-ink-3)]">
-                    {metaSegments.map((seg, idx) => (
-                      <span
-                        key={`${definition.toolId}-meta-${String(idx)}`}
-                        className="inline-flex items-center gap-1.5"
-                      >
-                        {idx > 0 ? (
-                          <span
-                            aria-hidden="true"
-                            className="text-[var(--oa-ink-4)]"
-                          >
-                            ·
-                          </span>
-                        ) : null}
-                        <span>{seg}</span>
-                      </span>
-                    ))}
-                    {row.reason === "global_disabled" ? (
-                      <span className="inline-flex items-center gap-1.5">
-                        <span
-                          aria-hidden="true"
-                          className="text-[var(--oa-ink-4)]"
-                        >
-                          ·
-                        </span>
-                        <span>请先在工坊「工具」开启全局开关</span>
-                      </span>
-                    ) : row.reason === "definition_changed" ? (
-                      <span className="inline-flex items-center gap-1.5 text-[var(--oa-warn)]">
-                        <span
-                          aria-hidden="true"
-                          className="text-[var(--oa-ink-4)]"
-                        >
-                          ·
-                        </span>
-                        <span>
-                          工具定义已更新，请重新选择「允许」并保存以确认
-                        </span>
-                      </span>
-                    ) : null}
-                  </div>
-                </div>
+                <ToolRowDetails
+                  row={row}
+                  statusTestId={`char-tool-status-${definition.toolId}`}
+                  metaSegments={metaSegments}
+                  trailingNotice={trailingNotice}
+                />
 
                 <div
                   role="group"

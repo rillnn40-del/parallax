@@ -380,6 +380,10 @@ export async function probeProvider(
 
     await res.body?.cancel().catch(() => undefined);
 
+    if (input.probeKind === "tts") {
+      return { ok: false, latencyMs, statusCode: res.status, models: [],
+        detail: "无法获取模型列表，未提交语音合成请求。", serverNowMs: Date.now() };
+    }
     if (input.probeKind === "image") {
       return { ok: false, latencyMs, statusCode: res.status, models: [],
         detail: "无法获取模型列表，未提交收费绘图请求。", serverNowMs: Date.now() };

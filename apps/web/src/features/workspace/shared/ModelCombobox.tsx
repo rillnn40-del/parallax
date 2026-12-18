@@ -33,6 +33,7 @@ function isRecommendedForSlot(
   id: string,
   slotKind: ProbeKind,
 ): boolean {
+  if (slotKind === "tts") return /(?:^|[-_/:.])(tts|speech|kokoro|cosyvoice|sovits)/i.test(id);
   if (slotKind === "image") return /(?:^|[-_/:.])(image|dall-e|flux|imagen|sdxl)/i.test(id);
   if (slotKind === "embedding") {
     return isEmbeddingModelId(id);

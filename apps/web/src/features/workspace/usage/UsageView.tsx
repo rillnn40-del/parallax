@@ -96,12 +96,15 @@ export function UsageView() {
   const data = query.data;
   return <div className="space-y-5 pt-2">
     <SegmentedControl compact value={range} options={ranges} onChange={setRange} ariaLabel="用量时间范围" />
+    {data?.speech?.jobs ? <p className="text-oa-meta text-[var(--oa-ink-2)]">
+      语音合成 · {number(data.speech.jobs)} 次 · {data.speech.seconds.toLocaleString("zh-CN")} 秒（含试听，缓存回放不重复计算）
+    </p> : null}
     {query.isError ? <div role="alert" className="space-y-3 py-12 text-center text-oa-ctl">
       <p>无法加载用量统计</p><OaButton size="sm" variant="secondary" onClick={() => void query.refetch()}>重试</OaButton>
     </div> : !data ? <DelayedSkeleton className="h-56 w-full" /> : !data.total.generations ?
       <div className="flex flex-col items-center gap-2 py-14 text-oa-body text-[var(--oa-ink-2)]">
         <CassiniArcs className="mb-2 h-16 w-32" />
-        <p>这段时间还没有生成记录</p><p className="text-oa-meta text-[var(--oa-ink-3)]">用量会在生成结束时记录</p>
+        <p>{data.speech?.jobs ? "这段时间还没有文字生成记录" : "这段时间还没有生成记录"}</p><p className="text-oa-meta text-[var(--oa-ink-3)]">用量会在生成结束时记录</p>
       </div> : <>
         <UsageStats total={data.total} />
         <UsageTrend key={range} data={data} />

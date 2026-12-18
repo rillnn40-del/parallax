@@ -4,6 +4,8 @@ import { Hono } from "hono";
 import * as v from "valibot";
 import { type SqliteDb, closeDatabase, openDatabase } from "./db/database.ts";
 import { supportsImages } from "./features/runtime/image-input.ts";
+import { createSpeechJobs } from "./features/speech/jobs.ts";
+import { speechRoutes } from "./features/speech/routes.ts";
 import { createImageJobs, invalidateEditedImageJobsInTx } from "./features/media/jobs.ts";
 import { createImageStore } from "./features/media/store.ts";
 import { mediaRoutes } from "./features/media/routes.ts";
@@ -215,6 +217,7 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
     (sessionId, toolId) => snapshotProgramGrant(db, sessionId, toolId),
   );
 
+  const speechJobs = createSpeechJobs({ db, fetchImpl: options.outboundFetchImpl, lookupFn: options.lookupFn }, taskTracker);
   const imageJobs = createImageJobs({ db, fetchImpl: options.outboundFetchImpl, lookupFn: options.lookupFn }, images, executions, taskTracker, options.imageInlineWaitMs);
   const base = new Hono<AppEnv>();
 
@@ -230,6 +233,7 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
   base.use("/api/*", createApiBodyLimitMiddleware());
   base.use("/api/*", async (c, next) => {
     await next();
+    if (c.res.ok && ["DELETE", "PATCH", "PUT", "POST"].includes(c.req.method)) speechJobs.sweep();
     if (c.req.method === "DELETE" && c.res.ok) {
       images.sweep();
       documents.sweep();
@@ -683,6 +687,7 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
 
   const turnRunner = new TurnRunner({
     writeUsage: row => recordUsage(db, row),
+    offerSpeech: speechJobs.offer,
     store: runtimeStore,
     images,
     documents,
@@ -919,6 +924,7 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
         getIndexStatus: () => lorebookIndexWarmer.getIndexStatus(),
       }),
     )
+    .route("/api", speechRoutes(speechJobs, db, taskTracker))
     .route("/api/media", mediaRoutes(images, taskTracker, imageJobs, db))
     .route("/api/documents", documentRoutes(documents, taskTracker))
     .route("/api/sessions", createSessionRoutes(sessionDeps))
@@ -1007,6 +1013,7 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
   async function shutdown(drainTimeoutMs = 8_000): Promise<void> {
     isDraining = true;
     turnRunner.abortAll();
+    speechJobs.shutdown();
     imageJobs.shutdown();
     executions.shutdown();
     mcp.shutdown();
@@ -1018,6 +1025,7 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
       drained = await taskTracker.drain(abortBudgetMs);
     }
     if (drained.remaining === 0) {
+      speechJobs.close();
       images.close();
       documents.close();
     }

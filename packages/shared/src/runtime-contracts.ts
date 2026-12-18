@@ -472,6 +472,7 @@ export const SseFrameSchema = v.variant("type", [
     emptyReason: v.optional(EmptyCompletionReasonSchema),
     toolArgumentsRejected: v.optional(v.literal(true)),
     toolPolicyChanged: v.optional(v.literal(true)),
+    autoSpeech: v.optional(v.literal(true)),
     toolResultWarning: v.optional(v.literal("TOOL_RESULT_WRITE_FAILED")),
     userNodeRolledBack: v.optional(v.boolean()),
     serverNowMs: v.number(),

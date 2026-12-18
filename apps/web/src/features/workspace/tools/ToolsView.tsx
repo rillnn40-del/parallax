@@ -41,6 +41,7 @@ import type {
 import type { DirtyGuardHandler } from "../shell/WorkspaceShell.tsx";
 import { OfflineMcpToolsSection } from "./OfflineMcpToolsSection.tsx";
 import { ToolExecutionsView } from "./ToolExecutionsView.tsx";
+import { ToolRowDetails } from "./ToolRowDetails.tsx";
 import {
   TOOL_CATEGORY_LABELS,
   TOOL_SOURCE_LABELS,
@@ -881,89 +882,25 @@ export function ToolsView({
                       ...row.effectLabels,
                       row.budgetLabel,
                     ];
+                    const trailingNotice =
+                      !row.isUnsupportedSchema &&
+                      row.reasonLabel &&
+                      row.reason !== "global_disabled" &&
+                      row.reason !== "manual_only"
+                        ? { text: row.reasonLabel, tone: "warn" as const }
+                        : null;
                     return (
                       <li
                         key={definition.toolId}
                         data-testid={`tool-row-${definition.toolId}`}
                         className="flex flex-col gap-3 py-4 sm:flex-row sm:items-start sm:justify-between sm:gap-4"
                       >
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                            <span
-                              className={`text-oa-body font-medium ${
-                                row.isMcp ? "font-mono" : ""
-                              } ${
-                                row.effective
-                                  ? "text-[var(--oa-ink-1)]"
-                                  : "text-[var(--oa-ink-2)]"
-                              }`}
-                            >
-                              {row.cleanDisplayName}
-                            </span>
-                            <span
-                              data-testid={`tool-status-${definition.toolId}`}
-                              className={`shrink-0 rounded-[var(--oa-r-in)] px-1.5 py-0.5 text-oa-micro ${
-                                row.statusTone === "warn"
-                                  ? "bg-[var(--oa-warn-soft)] text-[var(--oa-warn)]"
-                                  : row.effective && row.choice === "enabled"
-                                    ? "bg-[var(--oa-gold-soft)] text-[var(--oa-gold)]"
-                                    : "bg-[var(--oa-fill-soft)] text-[var(--oa-ink-3)]"
-                              }`}
-                            >
-                              {row.statusLabel}
-                            </span>
-                            {row.isBuiltinManualOnly ? (
-                              <span className="shrink-0 rounded-[var(--oa-r-in)] bg-[var(--oa-warn-soft)] px-1.5 py-0.5 text-oa-micro text-[var(--oa-warn)]">
-                                暂不向模型开放
-                              </span>
-                            ) : null}
-                          </div>
-
-                          <p
-                            className={`text-oa-meta leading-relaxed ${
-                              row.isUnsupportedSchema
-                                ? "text-[var(--oa-warn)]"
-                                : "text-[var(--oa-ink-3)]"
-                            }`}
-                          >
-                            {row.isUnsupportedSchema
-                              ? (row.reasonLabel ?? definition.description)
-                              : definition.description}
-                          </p>
-
-                          <div className="oa-tnum flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-oa-micro text-[var(--oa-ink-3)]">
-                            {metaSegments.map((seg, idx) => (
-                              <span
-                                key={`${definition.toolId}-meta-${String(idx)}`}
-                                className="inline-flex items-center gap-1.5"
-                              >
-                                {idx > 0 ? (
-                                  <span
-                                    aria-hidden="true"
-                                    className="text-[var(--oa-ink-4)]"
-                                  >
-                                    ·
-                                  </span>
-                                ) : null}
-                                <span>{seg}</span>
-                              </span>
-                            ))}
-                            {!row.isUnsupportedSchema &&
-                            row.reasonLabel &&
-                            row.reason !== "global_disabled" &&
-                            row.reason !== "manual_only" ? (
-                              <span className="inline-flex items-center gap-1.5 text-[var(--oa-warn)]">
-                                <span
-                                  aria-hidden="true"
-                                  className="text-[var(--oa-ink-4)]"
-                                >
-                                  ·
-                                </span>
-                                <span>{row.reasonLabel}</span>
-                              </span>
-                            ) : null}
-                          </div>
-                        </div>
+                        <ToolRowDetails
+                          row={row}
+                          statusTestId={`tool-status-${definition.toolId}`}
+                          metaSegments={metaSegments}
+                          trailingNotice={trailingNotice}
+                        />
 
                         <div className="flex shrink-0 flex-wrap items-center gap-2.5 sm:pt-0.5">
                           {row.isMcp && row.effective && !needsReconfirm &&

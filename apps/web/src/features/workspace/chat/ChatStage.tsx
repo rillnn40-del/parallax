@@ -1,3 +1,4 @@
+import { SpeechPlayback } from "../speech/SpeechPlayback.tsx";
 import { type AssistantProfile, type CatalogTool, type CharacterDto, type MemoryItemDto, type MessageNodeDto, type ReasoningEffort, type SessionDetailDto, type ToolResultSummary, type ToolRetrievalArm, type UserPersonaDto } from "@parallax/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type SessionStreamEntry, type StreamExecutionRecord } from "../hooks/useSessionStreamMap.ts";
@@ -74,6 +75,7 @@ export interface ChatStageProps {
     readonly ok: boolean;
     readonly aborted?: boolean;
     readonly rolledBack?: boolean;
+    readonly autoSpeechNodeId?: string;
   }>;
   readonly onStopTurn: () => void;
   readonly onStartAssist: (
@@ -290,36 +292,43 @@ export function ChatStage(props: ChatStageProps) {
         characterName={characterName}
         personaName={personaName}
       />
-      <ChatTimeline {...props}
-        isGeneral={isGeneral}
-        isCharacterAssistant={isCharacterAssistant}
-        isRp={isRp}
-        isStreaming={isStreaming}
-        characterName={characterName}
-        personaName={personaName}
-        hasMatchingSessionDetail={hasMatchingSessionDetail}
-        greetingCount={greetingCount}
-        ancestry={ancestry}
-        timelinePlan={timelinePlan}
-        scrubberTurns={scrubberTurns}
-        memoriesByNodeId={memoriesByNodeId}
-        handleSwipe={handleSwipe}
-        handleContinue={handleContinue}
-        handleRequestLoopFork={handleRequestLoopFork}
-        handleRequestDelete={handleRequestDelete}
-        scroll={scroll}
-      />
-      <ChatComposer {...props}
-        activeLeafId={hasMatchingSessionDetail ? (sessionDetail?.session.activeLeafId ?? null) : null}
-        isGeneral={isGeneral}
-        isRp={isRp}
-        isStreaming={isStreaming}
-        characterName={characterName}
-        composerProfile={composerProfile}
-        canMountAssistantMenus={canMountAssistantMenus}
-        handleDirectorNoteChange={handleDirectorNoteChange}
-        scroll={scroll}
-      />
+      <SpeechPlayback
+        sessionId={hasMatchingSessionDetail ? sessionId : null}
+        characterId={hasMatchingSessionDetail ? (sessionDetail?.session.characterId ?? null) : null}
+        nodes={ancestry} leafId={sessionDetail?.session.activeLeafId ?? null}
+        composer={
+          <ChatComposer {...props}
+            activeLeafId={hasMatchingSessionDetail ? (sessionDetail?.session.activeLeafId ?? null) : null}
+            isGeneral={isGeneral}
+            isRp={isRp}
+            isStreaming={isStreaming}
+            characterName={characterName}
+            composerProfile={composerProfile}
+            canMountAssistantMenus={canMountAssistantMenus}
+            handleDirectorNoteChange={handleDirectorNoteChange}
+            scroll={scroll}
+          />
+        }>
+        <ChatTimeline {...props}
+          isGeneral={isGeneral}
+          isCharacterAssistant={isCharacterAssistant}
+          isRp={isRp}
+          isStreaming={isStreaming}
+          characterName={characterName}
+          personaName={personaName}
+          hasMatchingSessionDetail={hasMatchingSessionDetail}
+          greetingCount={greetingCount}
+          ancestry={ancestry}
+          timelinePlan={timelinePlan}
+          scrubberTurns={scrubberTurns}
+          memoriesByNodeId={memoriesByNodeId}
+          handleSwipe={handleSwipe}
+          handleContinue={handleContinue}
+          handleRequestLoopFork={handleRequestLoopFork}
+          handleRequestDelete={handleRequestDelete}
+          scroll={scroll}
+        />
+      </SpeechPlayback>
       {/* Loop-fork confirmation */}
       <ConfirmDialog
         open={hasMatchingSessionDetail && pendingLoop?.node.sessionId === sessionId}

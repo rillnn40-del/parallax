@@ -181,6 +181,7 @@ export interface TurnRunnerDeps extends TurnTimeouts {
     readonly modelContextWindow?: number;
     readonly directorsNote?: string;
   }) => TurnRetrievalRuntime<CompiledTurnPrompt> | null;
+  readonly offerSpeech?: (sessionId: string, nodeId: string) => boolean;
   readonly onTurnConfirmed?: (
     sessionId: string,
     confirmedAssistantNodeId: string,
@@ -1026,6 +1027,8 @@ export class TurnRunner {
 
       emit({
         type: "done",
+        ...(summary.finishReason === "stop" && summary.visibleText.trim() && this.deps.offerSpeech?.(sessionId, assistantNode.id)
+          ? { autoSpeech: true as const } : {}),
         ...(actions?.argumentsRejected() ? { toolArgumentsRejected: true as const } : {}),
         ...(actions?.policyChanged() || summary.toolPolicyChanged ? { toolPolicyChanged: true as const } : {}),
         ...(toolResultWarning ? { toolResultWarning } : {}),

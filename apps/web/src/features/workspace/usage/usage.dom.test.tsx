@@ -10,7 +10,7 @@ it("keeps cache inside input, switches area metrics and sorts model and session 
   const totals = { generations: 2, input: 15, cacheRead: 80, cacheWrite: 5, output: 40,
     totalTokens: 140, estimatedTokens: 14, reasoning: 10 };
   const data: UsageSummary = {
-    total: totals, range: "30d", serverNowMs: 20, nextChangeMs: 60020,
+    speech: { jobs: 3, seconds: 16.2 }, total: totals, range: "30d", serverNowMs: 20, nextChangeMs: 60020,
     buckets: Array.from({ length: 30 }, (_, i) => ({ ...totals, label: "5/" + (i + 1),
       current: i === 29, future: false })),
     models: [
@@ -23,6 +23,7 @@ it("keeps cache inside input, switches area metrics and sorts model and session 
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><UsageView /></QueryClientProvider>);
   expect(await screen.findByText("≈100 / ≈40")).toBeTruthy();
+  expect(screen.getByText(/语音合成 · 3 次 · 16.2 秒/)).toBeTruthy();
   expect(screen.getByText("≈80%")).toBeTruthy();
   expect(screen.getByText("10%")).toBeTruthy();
   const slider = screen.getByRole("slider");

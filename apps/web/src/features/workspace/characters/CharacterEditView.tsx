@@ -1,3 +1,4 @@
+import { CharacterVoice } from "../speech/CharacterVoice.tsx";
 import { AvatarControls, useAvatarChange } from "../media/avatar.tsx";
 import { Menu } from "@base-ui/react/menu";
 import type {
@@ -23,7 +24,6 @@ import {
 } from "react";
 import { DirtySaveBar } from "../shared/DirtySaveBar.tsx";
 import { EditStageScaffold } from "../shared/EditStageScaffold.tsx";
-import { KeplerMark } from "../shared/Motifs.tsx";
 import {
   DelayedSkeleton,
   OaBadge,
@@ -501,28 +501,16 @@ function CharacterEditFormBody({
             >
               {/* Identity + optional 3:4 portrait preview */}
               <div className="flex flex-col gap-6 sm:flex-row sm:items-start">
-                <div className="w-28 shrink-0 sm:w-32">
-                  <div className="aspect-[3/4] overflow-hidden rounded-[var(--oa-r-card)] border border-[var(--oa-line-soft)] bg-[var(--oa-field)]">
-                    {avatarUrl && !imgFailed ? (
-                      <img
-                        src={avatarUrl}
-                        alt={name || "角色头像"}
-                        onError={() => setImgFailed(true)}
-                        className="size-full object-cover"
-                      />
-                    ) : (
-                      <div
-                        aria-hidden="true"
-                        className="flex size-full flex-col items-center justify-center gap-2 text-[var(--oa-ink-3)]"
-                      >
-                        <KeplerMark className="size-7 text-[var(--oa-gold-dim)] opacity-55" />
-                        <span className="font-serif text-[26px] leading-none text-[var(--oa-ink-2)]">
-                          {(name.trim() || "角").slice(0, 1)}
-                        </span>
-                      </div>
-                    )}
-                  </div>
-                  <AvatarControls hasAvatar={!!avatarUrl} disabled={isSaving || avatar.busy}
+                <div className="w-36 shrink-0 sm:w-[150px]">
+                  <span className="mb-1.5 block text-oa-meta text-[var(--oa-ink-3)]">
+                    角色头像
+                  </span>
+                  <AvatarControls
+                    avatarUrl={avatarUrl && !imgFailed ? avatarUrl : null}
+                    alt={name || "角色头像"}
+                    hasAvatar={!!avatarUrl}
+                    disabled={isSaving || avatar.busy}
+                    onImageError={() => setImgFailed(true)}
                     onPick={file => {
                       if (!initialCharacter) { setAvatarFile(file); return; }
                       void avatar.change(initialCharacter.id, file).then(updated => {
@@ -650,6 +638,7 @@ function CharacterEditFormBody({
                   onChange={(e) => setScenario(e.target.value)}
                 />
               </div>
+              {initialCharacter && <CharacterVoice characterId={initialCharacter.id} />}
             </div>
           ) : activeTab === "greetings" ? (
             <div

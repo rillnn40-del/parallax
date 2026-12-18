@@ -1690,17 +1690,17 @@ describe("P4 MCP Services UI — local stdio, remote http, write-only secrets & 
     fireEvent.click(await screen.findByTestId(`mcp-connect-btn-${server.id}`));
     await screen.findByTestId(`mcp-quick-grant-panel-${server.id}`);
     const tool = backend.buildLiveMcpTools()[0]!;
-    const checkbox = await screen.findByTestId(`mcp-quick-grant-tool-${tool.toolId}`);
-    fireEvent.click(checkbox);
-    const apply = screen.getByTestId(`mcp-quick-grant-apply-${server.id}`) as HTMLButtonElement;
+    const toggle = await screen.findByTestId(`mcp-quick-grant-tool-${tool.toolId}`);
+    fireEvent.click(toggle);
+    const apply = (await screen.findByTestId(`mcp-quick-grant-apply-${server.id}`)) as HTMLButtonElement;
     await waitFor(() => expect(apply.disabled).toBe(false));
     backend.globalPolicyVersion++;
     backend.toolFingerprint = "8".repeat(64);
     fireEvent.click(apply);
     await screen.findByTestId(`mcp-quick-grant-conflict-${server.id}`);
     expect(backend.mcpGrantsCount).toBe(1);
-    expect((checkbox as HTMLInputElement).checked).toBe(false);
-    expect(apply.disabled).toBe(true);
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    expect(screen.queryByTestId(`mcp-quick-grant-apply-${server.id}`)).toBeNull();
   });
 
   it("supports P4.1 one-flow save-trust-connect, in-place global grants, preference PATCH without dropping trust/connection, 409 reuse, and 429 auto-connect limit", async () => {

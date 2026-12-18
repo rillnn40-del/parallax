@@ -1,3 +1,4 @@
+import { SpeechButton } from "../speech/SpeechPlayback.tsx";
 import { Collapsible } from "@base-ui/react/collapsible";
 import { Menu } from "@base-ui/react/menu";
 import {
@@ -702,6 +703,9 @@ export const TurnRow = memo(function TurnRow({
             ) : null}
 
             {/* Inline actions */}
+            {isAssistant && !isDiagnosticEmpty && !isStreamingSession && node.content.trim() ? (
+              <SpeechButton node={node} />
+            ) : null}
             <ActionTooltip
               tooltip={isUser ? "基于此消息重新生成回复" : "重掷此回复"}
               disabled={isStreamingSession}

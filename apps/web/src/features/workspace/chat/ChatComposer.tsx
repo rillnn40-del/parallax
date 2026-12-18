@@ -1,3 +1,4 @@
+import { useSpeechActions } from "../speech/SpeechPlayback.tsx";
 import { type AssistantProfile } from "@parallax/shared";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAppToast } from "../shared/AppToastProvider.tsx";
@@ -57,6 +58,7 @@ export function ChatComposer(props: Props) {
   } = props;
   const { isGeneral, isRp, isStreaming, characterName, composerProfile, canMountAssistantMenus, handleDirectorNoteChange, scroll } = props;
   const { scrollRef, autoFollowRef, setShowScrollBottom, setScrollTopProgrammatic } = scroll;
+  const speech = useSpeechActions();
   const toast = useAppToast();
   const [selectedSkillIds, setSelectedSkillIds] = useState<readonly string[]>(
     [],
@@ -164,6 +166,9 @@ export function ChatComposer(props: Props) {
             snapshotSkillIds.length > 0
           ) {
             setSelectedSkillIds(snapshotSkillIds);
+          }
+          if (sendResult.ok && !sendResult.aborted && sendResult.autoSpeechNodeId) {
+            speech?.automatic(sendResult.autoSpeechNodeId);
           }
           return sendResult;
         }}

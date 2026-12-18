@@ -1,3 +1,4 @@
+import { smokeSpeech } from "./smoke-speech.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -340,7 +341,7 @@ function writePortableReadme(bundleDir, version) {
     "",
     "【数据与安全升级】",
     "- 对话、角色卡、世界书与记忆全部保存在本目录的 data/parallax.db（或你指定的 PARALLAX_DATA_DIR）。",
-    "- 图片附件保存在 data/media/。备份时先停止应用，再一并复制数据库与图片目录。",
+    "- 图片、文档和朗读音频保存在 data/media/。备份时先停止应用，再一并复制数据库与媒体目录。",
     "- 升级新版本时，只需保留 data/ 目录与 .env，替换其余程序文件即可。",
     "",
   ].join(isWinBundle ? "\r\n" : "\n");
@@ -621,6 +622,7 @@ async function cleanRoomSmokeTest(archivePath, bundleDirName) {
         throw new Error("Portable image cleanup failed");
       }
 
+      await smokeSpeech(baseUrl);
       if (!existsSync(join(extractedBundle, "data", "parallax.db"))) {
         throw new Error(
           "Expected portable bundle to create data/parallax.db inside bundle root.",
@@ -724,7 +726,7 @@ async function main() {
     );
     await cleanRoomSmokeTest(archivePath, bundleDirName);
     process.stdout.write(
-      "[build:portable] Clean-room smoke test PASSED (.env + /api/healthz + /api/bootstrap + /app CSP + data/parallax.db + image upload/read/cleanup).\n",
+      "[build:portable] Clean-room smoke test PASSED (.env + /api/healthz + /api/bootstrap + /app CSP + data/parallax.db + image upload/read/cleanup + speech synthesis/cache).\n",
     );
   }
 }

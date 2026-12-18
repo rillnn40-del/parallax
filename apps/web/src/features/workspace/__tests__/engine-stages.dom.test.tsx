@@ -941,7 +941,7 @@ describe("Step R4 engine stages (presets, providers, context & params)", () => {
     ).toBe("冲突中的预设名");
   });
 
-  it("renders 5 provider slots with director fallback, disables anthropic on embedding, probes 120 models with combobox IME filtering, and enforces hidden username + boolean proxy in edit view", async () => {
+  it("renders all provider slots with director fallback, disables anthropic on embedding, probes 120 models with combobox IME filtering, and enforces hidden username + boolean proxy in edit view", async () => {
     const probedList = Array.from(
       { length: 120 },
       (_, idx) => `deepseek-model-${String(idx + 1).padStart(3, "0")}`,
@@ -952,7 +952,7 @@ describe("Step R4 engine stages (presets, providers, context & params)", () => {
     renderWorkspaceAt("/app?view=providers&session=sess_1");
 
     await screen.findByTestId("model-slot-row-chat");
-    for (const slot of ["chat", "director", "memory", "embedding", "image"]) {
+    for (const slot of ["chat", "director", "memory", "embedding", "rerank", "image", "tts"]) {
       expect(screen.getByTestId(`model-slot-row-${slot}`)).toBeTruthy();
     }
 

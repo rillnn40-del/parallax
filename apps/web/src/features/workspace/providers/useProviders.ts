@@ -105,6 +105,13 @@ export const MODEL_SLOT_META: ReadonlyArray<{
     emptyFallback: "暂不启用",
     probeKind: "image",
   },
+  {
+    slot: "tts",
+    label: "语音合成",
+    description: "支持 OpenAI 兼容语音接口。试听和朗读会发送文字，可能产生费用。",
+    emptyFallback: "暂不启用",
+    probeKind: "tts",
+  },
 ];
 
 export const PROBE_KIND_OPTIONS: ReadonlyArray<{

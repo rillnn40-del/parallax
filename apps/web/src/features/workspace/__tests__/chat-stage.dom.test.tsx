@@ -177,6 +177,118 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("消息朗读", () => {
+  function player() {
+    const audio = { pause: vi.fn(), play: vi.fn(async () => {}), removeAttribute: vi.fn(), load: vi.fn() };
+    vi.stubGlobal("Audio", class { constructor() { return audio; } });
+    const revoke = vi.fn();
+    vi.stubGlobal("URL", class extends URL {
+      static override createObjectURL = () => "blob:test";
+      static override revokeObjectURL = revoke;
+    });
+    const api = vi.fn(async (_url: string, init?: RequestInit) => init?.method === "POST"
+      ? Response.json({ id: "audio1", status: "succeeded", cached: true })
+      : new Response("wav", { headers: { "content-type": "audio/wav" } }));
+    vi.stubGlobal("fetch", api);
+    return { api, audio, revoke };
+  }
+
+  it("仅主动朗读时请求合成，暂停和继续不重复请求，版本变化释放资源", async () => {
+    const { api, audio, revoke } = player();
+    const { props, rerender } = renderChatStage();
+    expect(api).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByLabelText("朗读消息"));
+    fireEvent.click(await screen.findByText("仅朗读对白"));
+    fireEvent.click(await screen.findByText("暂停朗读"));
+    expect(audio.pause).toHaveBeenCalled();
+    fireEvent.click(screen.getByText("继续朗读"));
+    await waitFor(() => expect(audio.play).toHaveBeenCalledTimes(2));
+    expect(JSON.parse(String(api.mock.calls[0]?.[1]?.body))).toMatchObject({ nodeId: "n_1", range: "dialogue", version: 1 });
+    expect(api).toHaveBeenCalledTimes(2);
+    rerender(<AppToastProvider><ActionTooltipProvider><ChatStage {...props}
+      sessionDetail={{ ...props.sessionDetail!, ancestry: [makeNode({ version: 2, starred: true })] }} />
+    </ActionTooltipProvider></AppToastProvider>);
+    expect(revoke).not.toHaveBeenCalled();
+    expect(audio.removeAttribute).not.toHaveBeenCalled();
+    rerender(<AppToastProvider><ActionTooltipProvider><ChatStage {...props}
+      sessionDetail={{ ...props.sessionDetail!, ancestry: [makeNode({ version: 3, content: "改写后的台词" })] }} />
+    </ActionTooltipProvider></AppToastProvider>);
+    expect(revoke).toHaveBeenCalledWith("blob:test");
+    expect(audio.removeAttribute).toHaveBeenCalledWith("src");
+  });
+
+  it("新回复授权后自动朗读，浏览器限制自动播放时保留原音频", async () => {
+    const { api, audio, revoke } = player();
+    audio.play.mockRejectedValueOnce(new DOMException("blocked", "NotAllowedError"));
+    renderChatStage({ onSendTurn: async () => ({ ok: true, autoSpeechNodeId: "n_1" }) });
+    fireEvent.change(screen.getByTestId("composer-textarea"), { target: { value: "你好" } });
+    fireEvent.click(screen.getByTestId("composer-send-btn"));
+    fireEvent.click(await screen.findByText("继续朗读"));
+    fireEvent.click(await screen.findByText("停止朗读"));
+    expect(revoke).toHaveBeenCalledOnce();
+    expect(api).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(String(api.mock.calls[0]?.[1]?.body))).toEqual({ kind: "automatic", nodeId: "n_1", sessionId: "s_1" });
+  });
+
+  it("朗读完成后原消息的引用仍可打开，局域网环境无 randomUUID 时也能请求", async () => {
+    const { api } = player();
+    vi.stubGlobal("crypto", { getRandomValues: crypto.getRandomValues.bind(crypto) });
+    const { props, unmount } = renderChatStage();
+    unmount();
+    const id = "img_" + "c".repeat(32);
+    renderChatStage({ sessionDetail: { ...props.sessionDetail!, ancestry: [
+      makeNode({ id: "photo", role: "user", content: "", attachments: [
+        { id, mime: "image/png", kind: "image", width: 32, height: 24, bytes: 60 },
+      ] }),
+      makeNode({ parentId: "photo", content: "海边 [[image:1]]", metadata: { imageSources: [{ id, nodeId: "photo" }] } }),
+    ] } });
+    fireEvent.click(screen.getByLabelText("朗读消息"));
+    fireEvent.click(await screen.findByText("朗读全文"));
+    fireEvent.click(await screen.findByText("停止朗读"));
+    expect(api).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByLabelText("查看引用图片 1"));
+    expect((await screen.findByTestId("doc-image-zoom-overlay")).querySelector("img")?.src).toContain(id);
+  });
+
+  it("离开会话时取消仍在合成的朗读任务", async () => {
+    const { api } = player();
+    api.mockResolvedValueOnce(Response.json({ id: "pending", status: "running", cached: false }));
+    const { unmount } = renderChatStage();
+    fireEvent.click(screen.getByLabelText("朗读消息"));
+    fireEvent.click(await screen.findByText("朗读全文"));
+    await screen.findByText("停止朗读");
+    unmount();
+    await waitFor(() => expect(api).toHaveBeenCalledWith("/api/media/jobs/speech/pending?sessionId=s_1",
+      expect.objectContaining({ method: "DELETE" })));
+  });
+
+  it("弹窗内按需打开音色设置并保存（默认打开弹窗不额外发请求）", async () => {
+    const api = vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === "PUT") {
+        return Response.json({ voice: "FunAudioLLM/CosyVoice2-0.5B:anna", speed: 1.2, auto: false, range: "full", version: 1 });
+      }
+      return Response.json({ voice: "FunAudioLLM/CosyVoice2-0.5B:claire", speed: 1, auto: false, range: "full", version: 0 });
+    });
+    vi.stubGlobal("fetch", api);
+    renderChatStage();
+    fireEvent.click(screen.getByLabelText("朗读消息"));
+    await screen.findByText("音色设置");
+    expect(api).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("音色设置"));
+    const voiceInput = await screen.findByLabelText("当前朗读音色");
+    expect((voiceInput as HTMLInputElement).value).toBe("FunAudioLLM/CosyVoice2-0.5B:claire");
+    fireEvent.change(voiceInput, { target: { value: "FunAudioLLM/CosyVoice2-0.5B:anna" } });
+    fireEvent.click(screen.getByText("保存音色"));
+    await waitFor(() => expect(api).toHaveBeenCalledWith(
+      "/api/characters/char_1/speech",
+      expect.objectContaining({ method: "PUT" }),
+    ));
+    expect(JSON.parse(String(api.mock.calls[1]?.[1]?.body))).toMatchObject({
+      voice: "FunAudioLLM/CosyVoice2-0.5B:anna", expectedVersion: 0,
+    });
+  });
+});
+
 describe("ChatStage hero view contracts", () => {
   it("retries a dropped image without losing a text draft or sending failed uploads", async () => {
     const api = vi.fn().mockResolvedValueOnce(Response.json({ error: { code: "IMAGE_INVALID", message: "bad" } }, { status: 400 }))

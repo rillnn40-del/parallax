@@ -7,7 +7,7 @@ import type {
 } from "@parallax/shared";
 import { AlertTriangle, ArrowUpRight, RefreshCw } from "lucide-react";
 import { useMemo, useState } from "react";
-import { DelayedSkeleton, OaButton } from "../shared/Primitives.tsx";
+import { DelayedSkeleton, OaButton, OaSwitch } from "../shared/Primitives.tsx";
 import {
   formatCleanToolTitle,
   formatMcpUnsupportedReason,
@@ -41,9 +41,9 @@ export function McpQuickGrantPanel({
   const globalPolicyQuery = useGlobalToolPolicy();
   const grants = useApplyMcpGrants();
 
-  const [selectedDefinitions, setSelectedDefinitions] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
+  const [draftChoices, setDraftChoices] = useState<
+    ReadonlyMap<string, "enabled" | "disabled">
+  >(() => new Map());
   const [conflictMessage, setConflictMessage] = useState<string | null>(null);
   const [successNote, setSuccessNote] = useState<string | null>(null);
 
@@ -73,43 +73,105 @@ export function McpQuickGrantPanel({
     return map;
   }, [globalPolicy]);
 
-  // Only keep tool selections that are still live & ready in the latest catalog.
-  const activeSelectedTools = useMemo(
-    () => readyTools.filter((tool) => selectedDefinitions.has(definitionKey(tool))),
-    [readyTools, selectedDefinitions],
+  const toolStates = useMemo(
+    () =>
+      readyTools.map((tool) => {
+        const key = definitionKey(tool);
+        const globalEntry = globalEntryById.get(tool.toolId);
+        const isGloballyEnabled =
+          globalEntry?.effective === true &&
+          globalEntry.reason !== "definition_changed";
+        const needsReconfirm = globalEntry?.reason === "definition_changed";
+        const draftChoice = draftChoices.get(key);
+        const checked = draftChoice
+          ? draftChoice === "enabled"
+          : isGloballyEnabled;
+        const pendingChoice =
+          draftChoice &&
+          (needsReconfirm
+            ? draftChoice === "enabled"
+            : (draftChoice === "enabled") !== isGloballyEnabled)
+            ? draftChoice
+            : null;
+        return {
+          tool,
+          key,
+          isGloballyEnabled,
+          needsReconfirm,
+          checked,
+          pendingChoice,
+        };
+      }),
+    [readyTools, globalEntryById, draftChoices],
   );
 
-  const totalChangeCount = activeSelectedTools.length;
+  const pendingChanges = useMemo(
+    () =>
+      toolStates
+        .filter((item) => item.pendingChoice !== null)
+        .map((item) => ({
+          tool: item.tool,
+          choice: item.pendingChoice!,
+        })),
+    [toolStates],
+  );
+
+  const enabledCount = useMemo(
+    () => toolStates.filter((item) => item.checked).length,
+    [toolStates],
+  );
+  const allReadyChecked =
+    toolStates.length > 0 && enabledCount === toolStates.length;
+
+  const enablePendingCount = pendingChanges.filter(
+    (item) => item.choice === "enabled",
+  ).length;
+  const disablePendingCount = pendingChanges.filter(
+    (item) => item.choice === "disabled",
+  ).length;
+
+  const totalChangeCount = pendingChanges.length;
   const exceedsChangeLimit = totalChangeCount > MCP_MAX_QUICK_GRANT_CHANGES;
 
   const canSubmit =
-    activeSelectedTools.length > 0 &&
+    pendingChanges.length > 0 &&
     Boolean(globalPolicy) &&
     !exceedsChangeLimit &&
     !grants.isSubmitting;
 
-  const toggleTool = (key: string) => {
+  const setToolChecked = (
+    item: (typeof toolStates)[number],
+    nextChecked: boolean,
+  ) => {
     setConflictMessage(null);
     setSuccessNote(null);
-    setSelectedDefinitions((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) {
-        next.delete(key);
+    setDraftChoices((prev) => {
+      const next = new Map(prev);
+      const matchesServer = !item.needsReconfirm && nextChecked === item.isGloballyEnabled;
+      if (matchesServer || (item.needsReconfirm && !nextChecked)) {
+        next.delete(item.key);
       } else {
-        next.add(key);
+        next.set(item.key, nextChecked ? "enabled" : "disabled");
       }
       return next;
     });
   };
 
-  const handleSelectAllReady = () => {
+  const handleToggleAllReady = () => {
     setConflictMessage(null);
     setSuccessNote(null);
-    if (activeSelectedTools.length === readyTools.length) {
-      setSelectedDefinitions(new Set());
-    } else {
-      setSelectedDefinitions(new Set(readyTools.map(definitionKey)));
-    }
+    const targetChecked = !allReadyChecked;
+    setDraftChoices(() => {
+      const next = new Map<string, "enabled" | "disabled">();
+      for (const item of toolStates) {
+        const matchesServer =
+          !item.needsReconfirm && targetChecked === item.isGloballyEnabled;
+        if (!matchesServer && !(item.needsReconfirm && !targetChecked)) {
+          next.set(item.key, targetChecked ? "enabled" : "disabled");
+        }
+      }
+      return next;
+    });
   };
 
   const handleReloadPolicies = async () => {
@@ -127,9 +189,9 @@ export function McpQuickGrantPanel({
     setConflictMessage(null);
     setSuccessNote(null);
 
-    const toolChanges = activeSelectedTools.map((tool) => ({
+    const toolChanges = pendingChanges.map(({ tool, choice }) => ({
       toolId: tool.toolId,
-      choice: "enabled" as const,
+      choice,
       fingerprint: tool.fingerprint,
     }));
 
@@ -141,13 +203,18 @@ export function McpQuickGrantPanel({
       },
     };
 
+    const summaryParts: string[] = [];
+    if (enablePendingCount > 0) summaryParts.push(`开启 ${String(enablePendingCount)} 项`);
+    if (disablePendingCount > 0) summaryParts.push(`关闭 ${String(disablePendingCount)} 项`);
+    const summaryText = `已全局${summaryParts.join("、")}工具`;
+
     const outcome = await grants.submit(payload, {
-      successMessage: `已全局开启 ${String(activeSelectedTools.length)} 项工具`,
+      successMessage: summaryText,
     });
 
     if (outcome.ok) {
-      setSelectedDefinitions(new Set());
-      setSuccessNote(`已全局开启 ${String(activeSelectedTools.length)} 项工具。`);
+      setDraftChoices(new Map());
+      setSuccessNote(`${summaryText}。`);
       return;
     }
     if (outcome.isConflict) {
@@ -161,47 +228,59 @@ export function McpQuickGrantPanel({
     (!catalogQuery.data && catalogQuery.isPending) ||
     (!globalPolicy && globalPolicyQuery.isPending);
 
+  const pendingSummary = [
+    enablePendingCount > 0 ? `全局开启 ${String(enablePendingCount)} 项` : null,
+    disablePendingCount > 0 ? `全局关闭 ${String(disablePendingCount)} 项` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
   return (
     <div
       data-testid={`mcp-quick-grant-panel-${server.id}`}
-      className={`${compact ? "pt-3" : "pt-3.5"} space-y-3 border-t border-[var(--oa-rule)]`}
+      className={`${compact ? "mt-2.5 px-3.5 py-3" : "mt-3 px-4 py-3.5"} space-y-3 rounded-[var(--oa-r-card)] bg-[var(--oa-field)]`}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2 text-oa-meta">
           <span className="font-medium text-[var(--oa-ink-1)]">
-            快速启用工具
+            工具权限
           </span>
           <span className="oa-tnum text-oa-micro text-[var(--oa-ink-3)]">
-            {serviceTools.length > 0
-              ? `已发现 ${String(serviceTools.length)} 项`
-              : connection.tools.length > 0
-                ? `正在同步 ${String(connection.tools.length)} 项工具定义…`
-                : "未返回工具"}
+            {readyTools.length > 0
+              ? `已开启 ${String(enabledCount)} / ${String(readyTools.length)} 项`
+              : serviceTools.length > 0
+                ? `已发现 ${String(serviceTools.length)} 项`
+                : connection.tools.length > 0
+                  ? `正在同步 ${String(connection.tools.length)} 项工具定义…`
+                  : "未返回工具"}
           </span>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           {readyTools.length > 1 ? (
-            <button
+            <OaButton
               type="button"
+              variant="ghost"
+              size="sm"
               data-testid={`mcp-quick-grant-select-all-${server.id}`}
-              onClick={handleSelectAllReady}
-              className="text-oa-micro text-[var(--oa-ink-3)] transition-colors duration-[120ms] hover:text-[var(--oa-ink-1)]"
+              disabled={grants.isSubmitting || !globalPolicy}
+              onClick={handleToggleAllReady}
+              className="h-7 px-2.5 text-oa-micro"
             >
-              {activeSelectedTools.length === readyTools.length
-                ? "取消全选"
-                : "全选可用工具"}
-            </button>
+              {allReadyChecked ? "全部关闭" : "全部开启"}
+            </OaButton>
           ) : null}
           {onOpenCatalog ? (
-            <button
+            <OaButton
               type="button"
+              variant="ghost"
+              size="sm"
               data-testid={`mcp-goto-catalog-${server.id}`}
               onClick={onOpenCatalog}
-              className="inline-flex items-center gap-0.5 text-oa-micro text-[var(--oa-ink-2)] transition-colors duration-[120ms] hover:text-[var(--oa-gold)]"
+              className="h-7 px-2.5 text-oa-micro text-[var(--oa-ink-2)] hover:text-[var(--oa-gold)]"
             >
               <span>工具清单</span>
               <ArrowUpRight className="size-3" aria-hidden="true" />
-            </button>
+            </OaButton>
           ) : null}
         </div>
       </div>
@@ -256,14 +335,8 @@ export function McpQuickGrantPanel({
             aria-label={`${server.name} 已发现工具`}
             className="divide-y divide-[var(--oa-rule)]"
           >
-            {readyTools.map((tool) => {
-              const checked = selectedDefinitions.has(definitionKey(tool));
-              const globalEntry = globalEntryById.get(tool.toolId);
-              const isGloballyEnabled =
-                globalEntry?.effective === true &&
-                globalEntry.reason !== "definition_changed";
-              const needsReconfirm =
-                globalEntry?.reason === "definition_changed";
+            {toolStates.map((item) => {
+              const { tool, checked, needsReconfirm, pendingChoice } = item;
               const title = formatCleanToolTitle(
                 tool.displayName,
                 tool.remoteName,
@@ -272,45 +345,48 @@ export function McpQuickGrantPanel({
               return (
                 <li
                   key={tool.toolId}
-                  className="flex items-center justify-between gap-3 py-2"
+                  className="flex items-center justify-between gap-4 py-2.5 first:pt-1 last:pb-1"
                 >
-                  <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5">
-                    <input
-                      type="checkbox"
-                      data-testid={`mcp-quick-grant-tool-${tool.toolId}`}
-                      checked={checked}
-                      disabled={grants.isSubmitting}
-                      onChange={() => toggleTool(definitionKey(tool))}
-                      className="size-4 shrink-0 accent-[var(--oa-gold)]"
-                    />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate font-mono text-oa-meta text-[var(--oa-ink-1)]">
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <span className="truncate font-mono text-oa-meta font-medium text-[var(--oa-ink-1)]">
                         {title}
                       </span>
-                      <span className="block truncate text-oa-micro text-[var(--oa-ink-3)]">
-                        {needsReconfirm
-                          ? "定义已更新，勾选并应用以重新确认"
-                          : isGloballyEnabled
-                            ? "全局已开启"
-                            : "默认关闭"}
-                      </span>
-                    </span>
-                  </label>
-                  <span
-                    className={`shrink-0 text-oa-micro ${
-                      needsReconfirm
-                        ? "text-[var(--oa-warn)]"
-                        : isGloballyEnabled
-                          ? "text-[var(--oa-ink-2)]"
-                          : "text-[var(--oa-ink-4)]"
-                    }`}
-                  >
-                    {needsReconfirm
-                      ? "待重确认"
-                      : isGloballyEnabled
-                        ? "全局已开"
-                        : "未开启"}
-                  </span>
+                      {needsReconfirm ? (
+                        <span className="shrink-0 rounded-[var(--oa-r-in)] bg-[var(--oa-warn-soft)] px-1.5 py-0.5 text-oa-micro text-[var(--oa-warn)]">
+                          待重确认
+                        </span>
+                      ) : pendingChoice === "enabled" ? (
+                        <span className="shrink-0 rounded-[var(--oa-r-in)] bg-[var(--oa-gold-soft)] px-1.5 py-0.5 text-oa-micro text-[var(--oa-gold)]">
+                          待开启
+                        </span>
+                      ) : pendingChoice === "disabled" ? (
+                        <span className="shrink-0 rounded-[var(--oa-r-in)] bg-[var(--oa-fill)] px-1.5 py-0.5 text-oa-micro text-[var(--oa-ink-3)]">
+                          待关闭
+                        </span>
+                      ) : null}
+                    </div>
+                    <p
+                      className={`truncate text-oa-micro ${
+                        needsReconfirm
+                          ? "text-[var(--oa-warn)]"
+                          : "text-[var(--oa-ink-3)]"
+                      }`}
+                    >
+                      {needsReconfirm
+                        ? "定义已更新，开启并应用以重新确认"
+                        : tool.description || "暂无工具说明"}
+                    </p>
+                  </div>
+                  <OaSwitch
+                    checked={checked}
+                    disabled={grants.isSubmitting || !globalPolicy}
+                    testId={`mcp-quick-grant-tool-${tool.toolId}`}
+                    ariaLabel={`切换 ${title} 全局权限`}
+                    onCheckedChange={(nextChecked) =>
+                      setToolChecked(item, nextChecked)
+                    }
+                  />
                 </li>
               );
             })}
@@ -318,9 +394,9 @@ export function McpQuickGrantPanel({
             {unsupportedTools.map((tool) => (
               <li
                 key={tool.toolId}
-                className="flex items-center justify-between gap-3 py-2"
+                className="flex items-center justify-between gap-3 py-2.5 first:pt-1 last:pb-1"
               >
-                <span className="min-w-0 flex-1 pl-6">
+                <div className="min-w-0 flex-1 space-y-0.5">
                   <span className="block truncate font-mono text-oa-meta text-[var(--oa-ink-2)]">
                     {formatCleanToolTitle(tool.displayName, tool.remoteName)}
                   </span>
@@ -331,39 +407,54 @@ export function McpQuickGrantPanel({
                         : undefined,
                     )}
                   </span>
-                </span>
+                </div>
               </li>
             ))}
           </ul>
 
-          {readyTools.length > 0 ? (
-            <p className="text-oa-micro text-[var(--oa-ink-3)]">{MCP_DATA_NOTICE}</p>
-          ) : null}
-          {exceedsChangeLimit ? (
-            <p role="alert" className="text-oa-micro text-[var(--oa-warn)]">
-              单次最多提交 {String(MCP_MAX_QUICK_GRANT_CHANGES)}{" "}
-              项工具变更（当前为 {String(totalChangeCount)} 项），请分批勾选。
-            </p>
-          ) : null}
-
-          {readyTools.length > 0 ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-              <span className="text-oa-micro text-[var(--oa-ink-3)]">
-                {activeSelectedTools.length > 0
-                  ? `将为全局开启 ${String(activeSelectedTools.length)} 项工具`
-                  : "勾选工具后可一键应用授权"}
-              </span>
-              <OaButton
-                variant="primary"
-                size="sm"
-                data-testid={`mcp-quick-grant-apply-${server.id}`}
-                disabled={!canSubmit}
-                onClick={() => {
-                  void handleApply();
-                }}
-              >
-                {grants.isSubmitting ? "应用中…" : "应用授权"}
-              </OaButton>
+          {pendingChanges.length > 0 ? (
+            <div className="space-y-2.5 border-t border-[var(--oa-rule)] pt-3">
+              {enablePendingCount > 0 ? (
+                <p className="text-oa-micro text-[var(--oa-ink-3)]">
+                  {MCP_DATA_NOTICE}
+                </p>
+              ) : null}
+              {exceedsChangeLimit ? (
+                <p role="alert" className="text-oa-micro text-[var(--oa-warn)]">
+                  单次最多提交 {String(MCP_MAX_QUICK_GRANT_CHANGES)}{" "}
+                  项工具变更（当前为 {String(totalChangeCount)} 项），请分批切换。
+                </p>
+              ) : null}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-oa-micro text-[var(--oa-ink-2)]">
+                  将提交：{pendingSummary}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <OaButton
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={grants.isSubmitting}
+                    onClick={() => {
+                      setDraftChoices(new Map());
+                      setConflictMessage(null);
+                    }}
+                  >
+                    撤销
+                  </OaButton>
+                  <OaButton
+                    variant="primary"
+                    size="sm"
+                    data-testid={`mcp-quick-grant-apply-${server.id}`}
+                    disabled={!canSubmit}
+                    onClick={() => {
+                      void handleApply();
+                    }}
+                  >
+                    {grants.isSubmitting ? "应用中…" : "应用更改"}
+                  </OaButton>
+                </div>
+              </div>
             </div>
           ) : null}
         </>

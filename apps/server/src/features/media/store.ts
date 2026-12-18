@@ -1,49 +1,33 @@
-import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, unlinkSync, rmdirSync } from "node:fs";
+import { unlinkSync } from "node:fs";
 import { lstat, readFile, writeFile, unlink } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { digest, mediaFiles } from "./files.ts";
 import { IMAGE_LIMITS, type ImageAttachment } from "@parallax/shared";
 import { runImmediateTransaction, type SqliteDb } from "../../db/database.ts";
 import { AppError } from "../../lib/errors.ts";
 import { ACTIVE_PATH_CTE } from "../sessions/branches.ts";
 import { activeLeaf, draftExpiry, imageNotFound, newImageId } from "../sessions/attachments.ts";
 
-const digest = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 const missing = () => new AppError(410, "IMAGE_UNAVAILABLE", "图片文件已丢失或损坏。");
-const safeName = /^img_[a-f0-9]{32}$/;
 const unavailable = () => new AppError(500, "MEDIA_STORAGE_FAILED", "无法访问本地图片目录。");
 type Asset = ImageAttachment & { asset: string; sha256: string };
 
 import { decode } from "./decode.ts";
 
 export function createImageStore(db: SqliteDb) {
-  const persistent = Boolean(db.name && db.name !== ":memory:");
-  let root = persistent ? join(dirname(db.name), "media") : "";
+  const { file, persistent, initialized, list, closeTemporary } = mediaFiles(db, "img", unavailable, missing);
   const pending = new Set<string>();
-  function directory() {
-    if (!root) root = mkdtempSync(join(tmpdir(), "parallax-images-"));
-    if (!existsSync(root)) mkdirSync(root, { recursive: true });
-    const stat = lstatSync(root);
-    if (stat.isSymbolicLink() || !stat.isDirectory()) throw unavailable();
-    return root;
-  }
-  function file(id: string) {
-    if (!safeName.test(id)) throw missing();
-    return join(directory(), id);
-  }
 
   function sweep(startup = false) {
-    if (!root || !db.open) return;
+    if (!initialized() || !db.open) return;
     const removed = db.prepare(`DELETE FROM image_assets WHERE (draft_session IS NULL OR expires<=?)
       AND NOT EXISTS (SELECT 1 FROM message_images WHERE asset_id=image_assets.id)
       AND NOT EXISTS (SELECT 1 FROM image_jobs WHERE asset_id=image_assets.id) RETURNING id`)
       .all(Date.now()) as { id: string }[];
     const garbage = new Set(removed.map(row => row.id));
-    if (startup && existsSync(root)) {
+    if (startup) {
       const known = db.prepare("SELECT 1 FROM image_assets WHERE id=?");
-      for (const id of readdirSync(directory())) {
-        if (safeName.test(id) && !known.get(id) && !pending.has(id)) garbage.add(id);
+      for (const id of list()) {
+        if (!known.get(id) && !pending.has(id)) garbage.add(id);
       }
     }
     for (const id of garbage) {
@@ -52,7 +36,7 @@ export function createImageStore(db: SqliteDb) {
   }
 
   if (persistent) sweep(true);
-  const timer = setInterval(() => { if (db.open && root) sweep(); }, 15 * 60_000);
+  const timer = setInterval(() => { if (db.open && initialized()) sweep(); }, 15 * 60_000);
   timer.unref();
 
   function resolve(sessionId: string, id: string, draft: boolean) {
@@ -91,11 +75,8 @@ export function createImageStore(db: SqliteDb) {
     },
     close() {
       clearInterval(timer);
-      if (!root) return;
-      if (persistent) { sweep(); return; }
-      if (!existsSync(root)) return;
-      for (const id of readdirSync(directory())) if (safeName.test(id)) unlinkSync(file(id));
-      rmdirSync(root);
+      if (persistent) sweep();
+      else closeTemporary();
     },
     async output(executionId: string, bytes: Uint8Array, mime: string | undefined, signal: AbortSignal) {
       const { data, info } = await decode(bytes, mime);

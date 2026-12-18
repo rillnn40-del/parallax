@@ -121,13 +121,14 @@ describe("Slice 1 — Provider profiles, outbound SSRF guard & bootstrap", () =>
         ),
     });
 
-    // 1. Bootstrap returns seeded faux-dev provider and 5 slots (including director) in 1 RTT
+    // 1. Bootstrap returns seeded faux-dev provider and 7 slots (including speech) in 1 RTT
     const bootRes = await app.request("http://127.0.0.1:3001/api/bootstrap");
     expect(bootRes.status).toBe(200);
     const boot = v.parse(BootstrapResponseSchema, await bootRes.json());
     expect(boot.devMode).toBe(true);
     expect(boot.providers.some((p) => p.kind === "faux")).toBe(true);
-    expect(boot.slots).toHaveLength(6);
+    expect(boot.slots).toHaveLength(7);
+    expect(boot.slots.find(slot => slot.slot === "tts")?.providerId).toBeNull();
     const rerankSlot = boot.slots.find((s) => s.slot === "rerank");
     expect(rerankSlot?.providerId).toBeNull();
     const directorSlot = boot.slots.find((s) => s.slot === "director");
