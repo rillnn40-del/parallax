@@ -138,12 +138,14 @@ export function TurnProseSection({
           hasText={expandedContent.trim().length > 0}
         />
       ) : null}
-      <SafeRpMarkdown
-        content={expandedContent}
-        sources={sources}
-        streaming={!!continuingDelta && isStreamingSession}
-        className={isUser ? "opacity-95" : ""}
-      />
+      {expandedContent.trim().length > 0 ? (
+        <SafeRpMarkdown
+          content={expandedContent}
+          sources={sources}
+          streaming={!!continuingDelta && isStreamingSession}
+          className={isUser ? "opacity-95" : ""}
+        />
+      ) : null}
       {continuingAborted ? (
         <div className="mt-2.5 flex items-center gap-1.5">
           {onContinue ? (

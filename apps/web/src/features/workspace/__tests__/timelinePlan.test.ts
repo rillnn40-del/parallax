@@ -208,4 +208,38 @@ describe("buildTimelineRenderPlan", () => {
     );
     expect(persisted.continueTargetNodeId).toBeNull();
   });
+
+  it("shows optimistic user row for document-only turns before userNodeId is persisted", () => {
+    const plan = buildTimelineRenderPlan(
+      ancestry,
+      makeStream({
+        kind: "turn",
+        optimisticUserText: null,
+        optimisticUserDocuments: [
+          {
+            id: "doc_0123456789abcdef0123456789abcdef",
+            assetId: "doc_0123456789abcdef0123456789abcdef",
+            filename: "论文.pdf",
+            format: "pdf",
+            bytes: 4096,
+            sha256: "a".repeat(64),
+            version: 1,
+            status: "ready",
+            mode: "long",
+            unitKind: "page",
+            totalUnits: 23,
+            extractedUnits: 23,
+            extractedChars: 12000,
+            estimatedTokens: 4000,
+            truncated: false,
+            errorCode: null,
+            errorMessage: null,
+            createdAtMs: 1_760_000_000_000,
+          },
+        ],
+      }),
+    );
+    expect(plan.showOptimisticUser).toBe(true);
+    expect(plan.overlayInsertIndex).toBe(ancestry.length);
+  });
 });

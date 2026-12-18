@@ -20,34 +20,46 @@ export function MessageDocumentChips({
   return (
     <div
       data-testid="message-document-chips"
-      className={hasText ? "mt-1 mb-2 flex flex-wrap gap-1.5" : "mt-1 flex flex-wrap gap-1.5"}
+      className={hasText ? "mt-1 mb-2.5 flex flex-wrap gap-2" : "mt-1 flex flex-wrap gap-2"}
     >
       {documents.map((doc) => (
         <div
           key={doc.id}
           data-testid={`message-doc-chip-${doc.id}`}
-          className="inline-flex max-w-full items-center gap-1.5 rounded-[var(--oa-r-in)] border border-[var(--oa-line-soft)] bg-[var(--oa-fill-soft)] px-2.5 py-1 text-oa-micro text-[var(--oa-ink-2)]"
+          title={doc.filename}
+          className="inline-flex max-w-[min(360px,100%)] items-center gap-2.5 rounded-[var(--oa-r-card)] border border-[var(--oa-line-soft)] bg-[var(--oa-lift)]/75 px-3 py-2 text-left"
         >
-          {doc.reused ? (
-            <History className="size-3.5 shrink-0 text-[var(--oa-cyan)]" aria-hidden="true" />
-          ) : (
-            <FileText className="size-3.5 shrink-0 text-[var(--oa-gold)]" aria-hidden="true" />
-          )}
-          <span className="max-w-[200px] truncate font-medium text-[var(--oa-ink-1)]">
-            {doc.filename}
+          <span
+            className={`inline-flex size-8 shrink-0 items-center justify-center rounded-[var(--oa-r-in)] ${
+              doc.reused
+                ? "bg-[var(--oa-cyan-soft)] text-[var(--oa-cyan)]"
+                : "bg-[var(--oa-gold-soft)] text-[var(--oa-gold)]"
+            }`}
+          >
+            {doc.reused ? (
+              <History className="size-4" aria-hidden="true" />
+            ) : (
+              <FileText className="size-4" aria-hidden="true" />
+            )}
           </span>
-          <span className="rounded bg-[var(--oa-canvas)]/60 px-1 py-px font-mono text-[11px] text-[var(--oa-ink-3)]">
-            {DOCUMENT_FORMAT_LABELS[doc.format]}
+          <span className="min-w-0 flex-1 space-y-0.5">
+            <span className="block truncate text-oa-meta font-medium text-[var(--oa-ink-1)]">
+              {doc.filename}
+            </span>
+            <span className="oa-tnum flex flex-wrap items-center gap-x-1.5 text-oa-micro text-[var(--oa-ink-3)]">
+              <span className="font-mono">{DOCUMENT_FORMAT_LABELS[doc.format]}</span>
+              <span aria-hidden="true">·</span>
+              <span>{formatDocumentSize(doc.bytes)}</span>
+              <span aria-hidden="true">·</span>
+              <span>{formatDocumentRangeSummary(doc)}</span>
+              {doc.reused ? (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="text-[var(--oa-cyan)]">复用历史</span>
+                </>
+              ) : null}
+            </span>
           </span>
-          <span className="oa-tnum text-[var(--oa-ink-3)]">
-            {formatDocumentSize(doc.bytes)}
-          </span>
-          <span className="text-[var(--oa-ink-3)]">
-            · {formatDocumentRangeSummary(doc)}
-          </span>
-          {doc.reused ? (
-            <span className="text-[var(--oa-cyan)]">· 复用历史</span>
-          ) : null}
         </div>
       ))}
     </div>

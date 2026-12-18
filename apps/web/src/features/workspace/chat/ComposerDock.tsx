@@ -8,7 +8,7 @@ import { useImageDrafts } from "./imageDrafts.ts";
 import { AttachmentStrip } from "./ChatImages.tsx";
 import { DocumentAttachmentStrip } from "../documents/DocumentAttachmentStrip.tsx";
 import { useDocumentDrafts } from "../documents/documentDrafts.ts";
-import { SessionAttachmentsMenu } from "../documents/SessionDocumentsPicker.tsx";
+import { AttachmentUploadButton } from "../documents/SessionDocumentsPicker.tsx";
 import { useImeGuard } from "../shared/useImeGuard.ts";
 
 const IMAGE_EXTENSION_RE = /\.(png|jpe?g|webp|gif|bmp|avif)$/i;
@@ -593,16 +593,9 @@ export function ComposerDock({
           <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
             {/* Left chips: unified attachments + RP voice wrappers & director note (RP only) + assist + tools */}
             <div className="flex flex-wrap items-center gap-1">
-              <SessionAttachmentsMenu
-                sessionId={sessionId}
-                activeLeafId={activeLeafId}
+              <AttachmentUploadButton
                 disabled={!sessionId || isStreaming}
-                selectedAssetIds={documents.selectedAssetIds}
-                selectedDocCount={documents.items.length}
                 onAddFiles={addAttachments}
-                onToggleDocument={(doc) => {
-                  setDocumentError(documents.toggleHistoricalDocument(doc));
-                }}
               />
               {isRp ? (
                 <>

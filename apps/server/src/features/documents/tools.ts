@@ -93,6 +93,7 @@ export function prepareTurnDocuments(
   for (const selection of input.selections) {
     const doc = selection.document;
     const fitsInline =
+      !selection.autoCarried &&
       doc.mode === "short" &&
       !doc.truncated &&
       inlineTokensUsed + doc.estimatedTokens <= DOCUMENT_LIMITS.turnInlineBudgetTokens;
@@ -155,7 +156,7 @@ export function prepareTurnDocuments(
 
   if (longDocs.length > 0) {
     lines.push(
-      "\n以下长文档已按页/段切分，未全量塞入上下文。回答具体细节前，请先调用 search_document 检索相关页/段，再调用 read_document_range 读取对应范围原文并附带引用标记：",
+      "\n以下文档已按页/段切分，未全量塞入上下文（含当前对话分支先前上传的可查文档）。回答具体细节前，请先调用 search_document 检索相关页/段，再调用 read_document_range 读取对应范围原文并附带引用标记：",
     );
     for (const selection of longDocs) {
       idx += 1;

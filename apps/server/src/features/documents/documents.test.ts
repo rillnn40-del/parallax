@@ -290,6 +290,17 @@ describe("P9 — Document Input, Grounded Citations & Security Guards", () => {
       const assistantNodeId = String(doneFrame?.assistantNodeId ?? "");
       expect(assistantNodeId.length).toBeGreaterThan(0);
 
+      // Verify GET /api/sessions/:id populates `documents` on the persisted user message node
+      const sessionRes = await server.app.request(`/api/sessions/${session.id}`);
+      expect(sessionRes.status).toBe(200);
+      const sessionJson = (await sessionRes.json()) as {
+        ancestry: Array<{ role: string; documents?: Array<{ id: string; filename: string }> }>;
+      };
+      const userNode = sessionJson.ancestry.find((n) => n.role === "user");
+      expect(userNode?.documents).toHaveLength(1);
+      expect(userNode?.documents?.[0]?.id).toBe(doc.id);
+      expect(userNode?.documents?.[0]?.filename).toBe("预算表.txt");
+
       // Verify overview passes strict ToolResultOverviewSchema and includes the document citation
       const ovRes = await server.app.request(`/api/sessions/${session.id}/tool-results/overview`);
       expect(ovRes.status).toBe(200);
@@ -599,18 +610,38 @@ describe("P9 — Document Input, Grounded Citations & Security Guards", () => {
       expect(ref1.docRef?.assetId).not.toBe(ref2.docRef?.assetId);
 
       // Cross-turn behavior:
-      // 1) Sending a follow-up WITHOUT documentIds does NOT auto-inject docs
+      // 1) Sending a follow-up WITHOUT documentIds auto-carries branch-visible docs for on-demand search
+      //    (lightweight manifest only, never dumps bodies inline, never duplicates user message chips)
       callStep = 2; // jump directly to plain answer
       const turn2 = await server.app.request(`/api/sessions/${session.id}/turns`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ content: "不用看文档，直接聊聊。" }),
+        body: JSON.stringify({ content: "顺便问一下 alpha 和 beta 里的细节。" }),
       });
       expect(turn2.status).toBe(200);
       await turn2.text();
-      expect(capturedPrompts.at(-1)).not.toContain("<attached_documents>");
+      const turn2AttachedBlock = /<attached_documents>[\s\S]*?<\/attached_documents>/.exec(
+        capturedPrompts.at(-1) ?? "",
+      )?.[0] ?? "";
+      expect(turn2AttachedBlock).toContain("alpha.pdf");
+      expect(turn2AttachedBlock).toContain("beta.pdf");
+      expect(turn2AttachedBlock).not.toContain("ALPHA-7721");
+      expect(turn2AttachedBlock).not.toContain("BETA-9904");
+      expect(capturedToolNames.at(-1)).toContain("search_document");
+      expect(capturedToolNames.at(-1)).toContain("read_document_range");
 
-      // 2) Switch chat model ID and explicitly select historical visible docA
+      // Follow-up user node must NOT have duplicate document chips persisted
+      const detailAfterTurn2 = (await (
+        await server.app.request(`/api/sessions/${session.id}`)
+      ).json()) as {
+        ancestry: Array<{ role: string; content: string; documents?: unknown[] }>;
+      };
+      const turn2UserNode = detailAfterTurn2.ancestry.find(
+        (n) => n.role === "user" && n.content.includes("顺便问一下"),
+      );
+      expect(turn2UserNode?.documents).toBeUndefined();
+
+      // 2) Switch chat model ID: branch-visible docs remain searchable seamlessly across models
       const slotSwitch = await server.app.request("/api/providers/slots/chat", {
         method: "PUT",
         headers: { "content-type": "application/json" },
@@ -618,24 +649,12 @@ describe("P9 — Document Input, Grounded Citations & Security Guards", () => {
       });
       expect(slotSwitch.status).toBe(200);
 
-      const listDocsRes = await server.app.request(`/api/sessions/${session.id}/documents`);
-      expect(listDocsRes.status).toBe(200);
-      const listDocs = (await listDocsRes.json()) as {
-        documents: Array<{ document: { id: string; filename: string } }>;
-      };
-      expect(listDocs.documents.map((d) => d.document.filename).sort()).toEqual([
-        "alpha.pdf",
-        "beta.pdf",
-      ]);
-
-      const histAlphaId = listDocs.documents.find((d) => d.document.filename === "alpha.pdf")!.document.id;
       callStep = 2;
       const turn3 = await server.app.request(`/api/sessions/${session.id}/turns`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          content: "再次查阅 alpha.pdf。",
-          documentIds: [histAlphaId],
+          content: "换个模型继续查阅 alpha.pdf。",
         }),
       });
       expect(turn3.status).toBe(200);
@@ -644,7 +663,7 @@ describe("P9 — Document Input, Grounded Citations & Security Guards", () => {
         capturedPrompts.at(-1) ?? "",
       )?.[0] ?? "";
       expect(turn3AttachedBlock).toContain("alpha.pdf");
-      expect(turn3AttachedBlock).not.toContain("beta.pdf");
+      expect(capturedToolNames.at(-1)).toContain("search_document");
 
       // Version change guard: bump asset version and confirm citation refuses to silently point to new version
       server.db

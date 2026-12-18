@@ -1,5 +1,6 @@
 import type {
   CatalogTool,
+  DocumentAttachment,
   ImageAttachment,
   SseFrame,
   ToolExecution,
@@ -60,6 +61,7 @@ export interface SessionStreamEntry {
   readonly baseTargetVersion?: number | null;
   readonly optimisticUserText: string | null;
   readonly optimisticUserAttachments?: readonly ImageAttachment[];
+  readonly optimisticUserDocuments?: readonly DocumentAttachment[];
   readonly thinking: string;
   readonly content: string;
   readonly sceneBrief: string | null;
@@ -79,6 +81,7 @@ export interface StartSessionStreamOptions {
   readonly baseTargetVersion?: number | null;
   readonly optimisticUserText?: string | null;
   readonly optimisticUserAttachments?: readonly ImageAttachment[];
+  readonly optimisticUserDocuments?: readonly DocumentAttachment[];
   readonly watchdogMs?: number;
   readonly onDone?: (
     frame: Extract<SseFrame, { readonly type: "done" }>,
@@ -195,6 +198,9 @@ export function createInitialStreamInterpreterState(
       optimisticUserText: options.optimisticUserText ?? null,
       ...(options.optimisticUserAttachments?.length
         ? { optimisticUserAttachments: options.optimisticUserAttachments }
+        : {}),
+      ...(options.optimisticUserDocuments?.length
+        ? { optimisticUserDocuments: options.optimisticUserDocuments }
         : {}),
       thinking: "",
       content: "",

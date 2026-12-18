@@ -2,9 +2,7 @@ import {
   DOCUMENT_LIMITS,
   type DocumentAttachment,
   type DocumentFormat,
-  type SessionDocumentsResponse,
   parseDocumentAttachment,
-  parseSessionDocumentsResponse,
 } from "@parallax/shared";
 import { useSyncExternalStore } from "react";
 import { ApiHttpError, readApiJson } from "../../../lib/api.ts";
@@ -64,8 +62,27 @@ export interface DocumentDraftItem {
 }
 
 const drafts = new Map<string, readonly DocumentDraftItem[]>();
+const cachedDocuments = new Map<string, DocumentAttachment>();
+const MAX_CACHED_DOCUMENTS = 64;
 const EMPTY_DRAFTS: readonly DocumentDraftItem[] = [];
 const listeners = new Set<() => void>();
+
+function rememberDocumentAttachment(doc: DocumentAttachment) {
+  cachedDocuments.delete(doc.id);
+  cachedDocuments.set(doc.id, doc);
+  if (cachedDocuments.size > MAX_CACHED_DOCUMENTS) {
+    const oldest = cachedDocuments.keys().next().value;
+    if (oldest !== undefined) {
+      cachedDocuments.delete(oldest);
+    }
+  }
+}
+
+export function getCachedDocumentAttachment(
+  id: string,
+): DocumentAttachment | undefined {
+  return cachedDocuments.get(id);
+}
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
@@ -150,6 +167,7 @@ async function uploadDocumentDraft(
       cancelRemoteDraft(sessionId, parsed.id);
       return;
     }
+    rememberDocumentAttachment(parsed);
     replace({
       key: item.key,
       source: "upload",
@@ -176,6 +194,7 @@ async function uploadDocumentDraft(
 
 export function resetDocumentDraftsForTests() {
   drafts.clear();
+  cachedDocuments.clear();
   for (const listener of listeners) {
     listener();
   }
@@ -193,9 +212,6 @@ export function useDocumentDrafts(
 
   const readyIds = items.flatMap((item) =>
     item.status === "ready" && item.document ? [item.document.id] : [],
-  );
-  const selectedAssetIds = new Set(
-    items.flatMap((item) => (item.document ? [item.document.assetId] : [])),
   );
 
   const reason = items.some((item) => item.status === "failed")
@@ -239,42 +255,6 @@ export function useDocumentDrafts(
     return undefined;
   };
 
-  const toggleHistoricalDocument = (
-    doc: DocumentAttachment,
-  ): string | undefined => {
-    if (!session || busy) return undefined;
-    const current = getCurrent();
-    const existing = current.find(
-      (item) =>
-        item.source === "history" && item.document?.assetId === doc.assetId,
-    );
-    if (existing) {
-      update(
-        scopeKey,
-        current.filter((item) => item.key !== existing.key),
-      );
-      return undefined;
-    }
-    if (current.some((item) => item.document?.assetId === doc.assetId)) {
-      return undefined;
-    }
-    if (current.length >= DOCUMENT_LIMITS.maxPerTurn) {
-      return `单轮最多附加或引用 ${String(DOCUMENT_LIMITS.maxPerTurn)} 份文档`;
-    }
-    update(scopeKey, [
-      ...current,
-      {
-        key: `hist-${doc.assetId}`,
-        source: "history",
-        filename: doc.filename,
-        bytes: doc.bytes,
-        status: "ready",
-        document: { ...doc, reused: true },
-      },
-    ]);
-    return undefined;
-  };
-
   const remove = (item: DocumentDraftItem) => {
     item.controller?.abort();
     if (item.source === "upload" && item.document) {
@@ -305,23 +285,10 @@ export function useDocumentDrafts(
   return {
     items,
     ids: readyIds,
-    selectedAssetIds,
     reason,
     addFiles,
-    toggleHistoricalDocument,
     remove,
     retry,
     take,
   };
-}
-
-export async function fetchSessionVisibleDocuments(
-  sessionId: string,
-  signal?: AbortSignal,
-): Promise<SessionDocumentsResponse> {
-  const res = await fetch(
-    `/api/sessions/${encodeURIComponent(sessionId)}/documents`,
-    { method: "GET", signal },
-  );
-  return parseSessionDocumentsResponse(await readApiJson(res));
 }

@@ -1,6 +1,5 @@
 import type {
   DocumentAttachment,
-  SessionDocumentsResponse,
   ToolResultContent,
 } from "@parallax/shared";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -13,9 +12,7 @@ import { DocumentSourceView } from "../workbench/reader/DocumentSourceView.tsx";
 
 const NOW = 1_760_000_000_000;
 const SHA_A = "a".repeat(64);
-const SHA_B = "b".repeat(64);
 const DOC_ID_1 = "doc_0123456789abcdef0123456789abcdef";
-const DOC_ID_2 = "doc_fedcba9876543210fedcba9876543210";
 
 function makeDoc(overrides: Partial<DocumentAttachment> = {}): DocumentAttachment {
   return {
@@ -184,41 +181,12 @@ describe("P9 — Frontend Document Input, Historical Picker & Workbench Source R
     expect(screen.queryByTestId("document-draft-item-failed")).toBeNull();
   });
 
-  it("lets users explicitly select branch-visible historical documents and distinguishes scope from local favorites/long-term knowledge", async () => {
-    const histDoc = makeDoc({
-      id: DOC_ID_2,
-      assetId: DOC_ID_2,
-      filename: "历史纪要.md",
-      format: "markdown",
-      unitKind: "paragraph",
-      totalUnits: 6,
-      extractedUnits: 6,
-      sha256: SHA_B,
-    });
-    const listResponse: SessionDocumentsResponse = {
-      sessionId: "sess_hist",
-      documents: [
-        {
-          document: histDoc,
-          sourceNodeId: "msg_old_1",
-          attachedAtMs: NOW - 60_000,
-        },
-      ],
-      serverNowMs: NOW,
-    };
-
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(JSON.stringify(listResponse), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      }),
-    );
-
+  it("opens the unified file picker directly on 1-click paperclip without a historical documents popover", () => {
     const onSend = vi.fn(async () => ({ ok: true as const }));
     render(
       <ActionTooltipProvider>
         <ComposerDock
-          sessionId="sess_hist"
+          sessionId="sess_direct"
           activeLeafId="leaf_2"
           assistantProfile="general"
           characterName="通用助手"
@@ -233,33 +201,13 @@ describe("P9 — Frontend Document Input, Historical Picker & Workbench Source R
       </ActionTooltipProvider>,
     );
 
+    const fileInput = screen.getByTestId("attachment-file-input") as HTMLInputElement;
+    const clickSpy = vi.spyOn(fileInput, "click");
     fireEvent.click(screen.getByTestId("composer-attach-btn"));
-    await waitFor(() => {
-      expect(screen.getByTestId(`history-doc-option-${DOC_ID_2}`)).toBeTruthy();
-    });
-
-    // Clear scope distinction between current-turn reference, local favorites, and long-term knowledge
-    const distinction = screen.getByTestId("documents-scope-distinction-note").textContent ?? "";
-    expect(distinction).toContain("仅主动勾选");
-    expect(distinction).toContain("本地收藏");
-    expect(distinction).toContain("长期记忆/世界书");
-
-    // Select historical document -> appears in draft strip with reuse badge
-    fireEvent.click(screen.getByTestId(`history-doc-option-${DOC_ID_2}`));
-    expect(screen.getByText("本轮复用历史")).toBeTruthy();
-
-    fireEvent.change(screen.getByTestId("composer-textarea"), {
-      target: { value: "请按历史纪要核对日期" },
-    });
-    fireEvent.click(screen.getByTestId("composer-send-btn"));
-    await waitFor(() => {
-      expect(onSend).toHaveBeenCalledWith(
-        "请按历史纪要核对日期",
-        "",
-        undefined,
-        [DOC_ID_2],
-      );
-    });
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("session-attachments-popover")).toBeNull();
+    expect(fileInput.accept).toContain("image/png");
+    expect(fileInput.accept).toContain(".pdf");
   });
 
   it("renders message document chips and Workbench DocumentSourceView with exact range and version-changed guard", () => {

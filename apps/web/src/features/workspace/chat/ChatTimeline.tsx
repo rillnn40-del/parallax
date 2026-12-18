@@ -6,6 +6,7 @@ import { selectOrderedExecutions } from "../hooks/useSessionStreamMap.ts";
 import { MeridianReticle } from "../shared/Motifs.tsx";
 import { DelayedSkeleton, OaButton } from "../shared/Primitives.tsx";
 import { MessageImages } from "./ChatImages.tsx";
+import { MessageDocumentChips } from "../documents/MessageDocumentChips.tsx";
 import { SafeRpMarkdown } from "./SafeRpMarkdown.tsx";
 import { TurnRow } from "./TurnRow.tsx";
 import { SessionRecoveredExecutionsStrip, TurnExecutionList } from "./tools/InlineApprovalCard.tsx";
@@ -361,7 +362,8 @@ export function ChatTimeline(props: Props) {
               {showOptimisticUser &&
               streamEntry &&
               (streamEntry.optimisticUserText ||
-                streamEntry.optimisticUserAttachments?.length) ? (
+                streamEntry.optimisticUserAttachments?.length ||
+                streamEntry.optimisticUserDocuments?.length) ? (
                 <article
                   data-testid="optimistic-user-row"
                   className="relative grid grid-cols-[28px_minmax(0,1fr)] gap-x-4 pb-8"
@@ -385,6 +387,12 @@ export function ChatTimeline(props: Props) {
                       <MessageImages
                         sessionId={streamEntry.sessionId}
                         images={streamEntry.optimisticUserAttachments}
+                        hasText={Boolean(streamEntry.optimisticUserText)}
+                      />
+                    ) : null}
+                    {streamEntry.optimisticUserDocuments?.length ? (
+                      <MessageDocumentChips
+                        documents={streamEntry.optimisticUserDocuments}
                         hasText={Boolean(streamEntry.optimisticUserText)}
                       />
                     ) : null}

@@ -139,6 +139,7 @@ function rowToDocumentAttachment(row: DocumentRow): DocumentAttachment {
 export interface ResolvedTurnDocument {
   readonly requestedId: string;
   readonly source: "draft" | "history";
+  readonly autoCarried?: boolean;
   readonly document: DocumentAttachment;
   readonly segments: readonly DocumentSegmentDto[];
 }
@@ -245,6 +246,61 @@ export function resolveTurnDocumentSelections(
   }
 
   return resolved;
+}
+
+export function resolveBranchCarryDocuments(
+  db: SqliteDb,
+  sessionId: string,
+  parentLeaf: string | null,
+  excludeAssetIds: ReadonlySet<string>,
+  limit: number,
+): ResolvedTurnDocument[] {
+  if (limit <= 0 || !parentLeaf) return [];
+  if (activeSessionLeaf(db, sessionId) !== parentLeaf) return [];
+
+  const rows = db
+    .prepare(`
+      ${ACTIVE_PATH_CTE}
+      SELECT
+        m.id, a.id AS asset_id, a.filename, a.format, a.bytes, a.sha256, a.version, a.status, a.mode,
+        a.unit_kind, a.total_units, a.extracted_units, a.extracted_chars, a.estimated_tokens,
+        a.truncated, a.error_code, a.error_message, m.node_id AS source_node_id, m.created_at_ms
+      FROM message_documents m
+      JOIN document_assets a ON a.id = m.asset_id
+      WHERE a.status = 'ready'
+        AND m.node_id IN (SELECT id FROM path)
+        AND EXISTS (SELECT 1 FROM path WHERE parent IS NULL)
+      ORDER BY m.created_at_ms DESC, m.position ASC, m.id ASC
+    `)
+    .all(sessionId, sessionId) as DocumentRow[];
+
+  if (rows.length === 0) return [];
+
+  const loadSegments = db.prepare(`
+    SELECT segment_index AS "index", unit_kind AS unitKind, label, text, char_count AS charCount
+    FROM document_segments
+    WHERE asset_id = ?
+    ORDER BY segment_index ASC
+  `);
+
+  const seenAssets = new Set<string>(excludeAssetIds);
+  const carried: ResolvedTurnDocument[] = [];
+  for (const row of rows) {
+    if (carried.length >= limit) break;
+    if (seenAssets.has(row.asset_id)) continue;
+    seenAssets.add(row.asset_id);
+    const segments = loadSegments.all(row.asset_id) as DocumentSegmentDto[];
+    if (segments.length === 0) continue;
+    carried.push({
+      requestedId: row.id,
+      source: "history",
+      autoCarried: true,
+      document: rowToDocumentAttachment({ ...row, reused: 1 }),
+      segments,
+    });
+  }
+
+  return carried;
 }
 
 export function attachDocumentsInTx(

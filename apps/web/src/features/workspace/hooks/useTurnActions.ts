@@ -1,8 +1,13 @@
-import type { ImageAttachment, SessionDetailDto } from "@parallax/shared";
+import type {
+  DocumentAttachment,
+  ImageAttachment,
+  SessionDetailDto,
+} from "@parallax/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
 import { queryKeys } from "../../../lib/queryKeys.ts";
 import { getCachedImageAttachment } from "../chat/imageDrafts.ts";
+import { getCachedDocumentAttachment } from "../documents/documentDrafts.ts";
 import { useAppToast } from "../shared/AppToastProvider.tsx";
 import type { StreamMapApi } from "./chatActionShared.ts";
 import { isTerminalExecutionStatus } from "./streamExecutionState.ts";
@@ -53,6 +58,12 @@ export function useTurnActions({
             bytes: 0,
           },
       );
+      const optimisticUserDocuments: DocumentAttachment[] = (
+        args.documentIds ?? []
+      ).flatMap((id) => {
+        const cached = getCachedDocumentAttachment(id);
+        return cached ? [cached] : [];
+      });
       let verifiedRolledBack: boolean | undefined;
       const result = await stream.startStream({
         sessionId: args.sessionId,
@@ -68,6 +79,9 @@ export function useTurnActions({
         optimisticUserText: trimmed || null,
         ...(optimisticUserAttachments.length > 0
           ? { optimisticUserAttachments }
+          : {}),
+        ...(optimisticUserDocuments.length > 0
+          ? { optimisticUserDocuments }
           : {}),
         onExecutionUpdate: (execution) => {
           if (

@@ -318,7 +318,7 @@ export function getMessageNode(
     return null;
   }
   const siblingIds = fetchSiblingIds(db, sessionId, row.parent_id);
-  return withImages(db, [messageNodeRowToDto(row, siblingIds)])[0]!;
+  return withDocuments(db, withImages(db, [messageNodeRowToDto(row, siblingIds)]))[0]!;
 }
 
 export interface GetSessionDetailOptions {
@@ -349,9 +349,15 @@ export function getSessionDetail(
     sessionId,
     session.activeLeafId,
   );
-  const ancestry = withImages(db, chain.map((row) =>
-    messageNodeRowToDto(row, siblingIdsByParent.get(row.parent_id) ?? [row.id]),
-  ));
+  const ancestry = withDocuments(
+    db,
+    withImages(
+      db,
+      chain.map((row) =>
+        messageNodeRowToDto(row, siblingIdsByParent.get(row.parent_id) ?? [row.id]),
+      ),
+    ),
+  );
   const leafRow = chain.at(-1);
   const activeWorldSnapshot =
     leafRow && leafRow.id === session.activeLeafId
@@ -749,7 +755,7 @@ export function editMessageNode(
       .get(nodeId, sessionId) as MessageNodeRow;
     const siblingIds = fetchSiblingIds(conn, sessionId, updated.parent_id);
     return {
-      dto: withImages(conn, [messageNodeRowToDto(updated, siblingIds)])[0]!,
+      dto: withDocuments(conn, withImages(conn, [messageNodeRowToDto(updated, siblingIds)]))[0]!,
       reextractNodeIds: toReextract,
     };
   });
@@ -801,7 +807,7 @@ export function starMessageNode(
       .prepare("SELECT * FROM message_nodes WHERE id = ? AND session_id = ?")
       .get(nodeId, sessionId) as MessageNodeRow;
     const siblingIds = fetchSiblingIds(conn, sessionId, refreshed.parent_id);
-    return withImages(conn, [messageNodeRowToDto(refreshed, siblingIds)])[0]!;
+    return withDocuments(conn, withImages(conn, [messageNodeRowToDto(refreshed, siblingIds)]))[0]!;
   });
 
   if (
@@ -1129,7 +1135,7 @@ export function appendToAssistantNode(
       .get(nodeId, sessionId) as MessageNodeRow;
     const siblingIds = fetchSiblingIds(conn, sessionId, refreshed.parent_id);
     return {
-      dto: withImages(conn, [messageNodeRowToDto(refreshed, siblingIds)])[0]!,
+      dto: withDocuments(conn, withImages(conn, [messageNodeRowToDto(refreshed, siblingIds)]))[0]!,
       shouldReextract: reextract,
     };
   });

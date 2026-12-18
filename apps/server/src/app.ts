@@ -9,7 +9,11 @@ import { createImageStore } from "./features/media/store.ts";
 import { mediaRoutes } from "./features/media/routes.ts";
 import { publishDocumentCitation } from "./features/documents/citations.ts";
 import { documentRoutes, sessionDocumentRoutes } from "./features/documents/routes.ts";
-import { createDocumentStore, resolveTurnDocumentSelections } from "./features/documents/store.ts";
+import {
+  createDocumentStore,
+  resolveBranchCarryDocuments,
+  resolveTurnDocumentSelections,
+} from "./features/documents/store.ts";
 import { checkDrafts } from "./features/sessions/attachments.ts";
 import { runMigrations } from "./db/migrations.ts";
 import {
@@ -587,6 +591,8 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
     checkImages: (sessionId, parentId, ids) => checkDrafts(db, sessionId, parentId, ids),
     resolveDocuments: (sessionId, parentId, ids) =>
       resolveTurnDocumentSelections(db, sessionId, parentId, ids),
+    resolveBranchDocuments: (sessionId, parentId, excludeAssetIds, limit) =>
+      resolveBranchCarryDocuments(db, sessionId, parentId, excludeAssetIds, limit),
     appendUserNode: (sessionId, parentId, content, ids, documentIds) =>
       appendUserNode(db, sessionId, parentId, content, ids, documentIds),
     appendAssistantNode: (

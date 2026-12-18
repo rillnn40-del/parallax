@@ -108,7 +108,8 @@ export function buildTimelineRenderPlan(
 
   const showOptimisticUser = Boolean(
     (streamEntry.optimisticUserText ||
-      streamEntry.optimisticUserAttachments?.length) &&
+      streamEntry.optimisticUserAttachments?.length ||
+      streamEntry.optimisticUserDocuments?.length) &&
       !(
         streamEntry.userNodeId &&
         ancestry.some((n) => n.id === streamEntry.userNodeId)

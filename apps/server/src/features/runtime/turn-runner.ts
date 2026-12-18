@@ -10,6 +10,7 @@ import {
   type AssistantProfile,
   type CharacterDto,
   type ContinueTurnInput,
+  DOCUMENT_LIMITS,
   type ImpersonateInput,
   type MessageNodeDto,
   type MessageNodeMetadata,
@@ -114,6 +115,12 @@ export interface RuntimeSessionStore {
     sessionId: string,
     parentId: string | null,
     ids: readonly string[],
+  ): ResolvedTurnDocument[];
+  resolveBranchDocuments?(
+    sessionId: string,
+    parentId: string | null,
+    excludeAssetIds: ReadonlySet<string>,
+    limit: number,
   ): ResolvedTurnDocument[];
   appendUserNode(
     sessionId: string,
@@ -593,13 +600,30 @@ export class TurnRunner {
       }
       this.deps.store.checkImages(sessionId, parentId, input.attachmentIds);
     }
-    const documentSelections = input.documentIds?.length
+    const isSingularity =
+      resources.detail.session.samplingParams.executionMode === "singularity";
+    const explicitDocumentSelections = input.documentIds?.length
       ? this.deps.store.resolveDocuments
         ? this.deps.store.resolveDocuments(sessionId, parentId, input.documentIds)
         : (() => {
             throw new AppError(400, "DOCUMENT_UNAVAILABLE", "当前环境未启用文档输入。");
           })()
       : [];
+    const branchCarrySelections =
+      !isSingularity &&
+      this.deps.store.resolveBranchDocuments &&
+      explicitDocumentSelections.length < DOCUMENT_LIMITS.maxPerTurn
+        ? this.deps.store.resolveBranchDocuments(
+            sessionId,
+            parentId,
+            new Set(explicitDocumentSelections.map((s) => s.document.assetId)),
+            DOCUMENT_LIMITS.maxPerTurn - explicitDocumentSelections.length,
+          )
+        : [];
+    const candidateDocumentSelections = [
+      ...explicitDocumentSelections,
+      ...branchCarrySelections,
+    ];
     const parentIndex =
       parentId !== null
         ? resources.detail.ancestry.findIndex((node) => node.id === parentId)
@@ -696,8 +720,6 @@ export class TurnRunner {
         modelId: resources.resolvedProvider.modelId,
         startedAtMs: Date.now(),
       });
-      const isSingularity =
-        resources.detail.session.samplingParams.executionMode === "singularity";
       // Settings come from the prepared session, but seed retrieval with the new leaf.
       const session = { ...resources.detail.session, activeLeafId: userNode.id };
       const ancestryForPrompt = this.deps.store.getSessionDetail(sessionId).ancestry;
@@ -708,21 +730,28 @@ export class TurnRunner {
         if (ancestryForPrompt.at(-1)?.id !== userNode.id) {
           throw new AppError(500, "STREAM_EXECUTION_ERROR", "Active branch changed after append.");
         }
-        if (documentSelections.length > 0 && this.deps.documents) {
-          for (const sel of documentSelections) {
+        const verifiedDocumentSelections: ResolvedTurnDocument[] = [];
+        if (candidateDocumentSelections.length > 0 && this.deps.documents) {
+          for (const sel of candidateDocumentSelections) {
             const ok = await this.deps.documents.verifyAssetIntegrity(
               sel.document.assetId,
               sel.document.bytes,
               sel.document.sha256,
             );
             if (!ok) {
+              if (sel.autoCarried) {
+                continue;
+              }
               throw new AppError(
                 410,
                 "DOCUMENT_UNAVAILABLE",
                 `文档「${sel.document.filename}」源文件已丢失或校验失败，请重新上传。`,
               );
             }
+            verifiedDocumentSelections.push(sel);
           }
+        } else {
+          verifiedDocumentSelections.push(...candidateDocumentSelections);
         }
         if (!isSingularity && this.deps.actions) {
           actions = captureActions(
@@ -733,7 +762,7 @@ export class TurnRunner {
             resources.resolvedProvider,
             this.deps.resolveChatProvider,
             canProceed,
-            documentSelections,
+            verifiedDocumentSelections,
           );
         }
         if (
