@@ -377,6 +377,7 @@ export function buildAttemptInput(
     history: priorHistory,
     ancestry,
     currentModel: model,
+    declaredNames: new Set((tools ?? []).map((tool) => tool.name)),
   });
   const leadingSystem = context.messages[0]?.role === "system" ? [context.messages[0]] : [];
   return {

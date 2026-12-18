@@ -170,8 +170,10 @@ export function createTurnTools(
       if (programTool && toolResults.some(result => result.toolName === programTool.name)) programUsed = true;
       // Even an invented or malformed call consumes a round. Leave one prose-only step.
       if (++rounds > (actionSlots ? maxRounds : DEFAULT_MAX_TOOL_ROUNDS + 1)) return true;
+      if (guards || imageTool) {
+        exchanges.push({ assistantMessage: message, toolResults: [...toolResults] });
+      }
       if (!guards) return false;
-      exchanges.push({ assistantMessage: message, toolResults: [...toolResults] });
       return guards.onTurnComplete(!hasAdditionalTools || toolResults.some((r) => knowledgeNames.has(r.toolName)));
     },
     prepareNextTurn({ context }: AgentTurnContext) {
@@ -198,8 +200,13 @@ export function createTurnTools(
       runtime?.resetRecorded();
     },
     artifacts() {
-      if (!runtime || !exchanges.length) return null;
-      return buildPersistedToolArtifacts({ exchanges, knowledgeNames, recordedByCallId: runtime.getRecordedByCallId() });
+      if ((!runtime && !imageTool) || !exchanges.length) return null;
+      return buildPersistedToolArtifacts({
+        exchanges,
+        knowledgeNames,
+        persistableActionNames: imageTool ? new Set([imageTool.name]) : undefined,
+        recordedByCallId: runtime?.getRecordedByCallId() ?? new Map(),
+      });
     },
   };
 }

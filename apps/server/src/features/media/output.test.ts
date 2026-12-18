@@ -165,7 +165,25 @@ it("declares image generation by default in assistant sessions, suppresses it wh
   expect((await hRef.list()).items[0]?.status).toBe("succeeded");
   const secondChatReq = hRef.calls.filter(c => c.url.endsWith("/chat/completions"))[1];
   expect(String(secondChatReq?.init?.body)).toContain("图片已生成完成（16 × 12）");
+  expect(String(secondChatReq?.init?.body)).toContain("data:image/png;base64,");
   expect(hRef.calls.some(c => c.url.includes("/images/edits"))).toBe(true);
+
+  // Zero image bytes persisted into SQLite node metadata, while compact toolExchange is kept
+  const storedMeta = String(
+    hRef.run.db.prepare("SELECT metadata_json FROM message_nodes WHERE id=?")
+      .pluck().get(getSessionDetail(hRef.run.db, hRef.sessionId).session.activeLeafId),
+  );
+  expect(storedMeta).toContain("generate_image");
+  expect(storedMeta).not.toContain(hRef.png.toString("base64"));
+
+  // Turn 2 replays native generate_image toolExchange + multimodal generated image
+  const beforeTurn2 = hRef.calls.length;
+  const turn2 = await hRef.post("sessions/" + hRef.sessionId + "/turns", { content: "可爱捏，再加个铃铛" });
+  expect(parseSseTranscript(await turn2.text()).frames.at(-1)?.type).toBe("done");
+  const turn2FirstReq = String(hRef.calls.slice(beforeTurn2).find(c => c.url.endsWith("/chat/completions"))?.init?.body ?? "");
+  expect(turn2FirstReq).toContain('"name":"generate_image"');
+  expect(turn2FirstReq).toContain("referenceIndex: 2");
+  expect(turn2FirstReq).toContain("data:image/png;base64,");
 });
 
 it("gates image calls on approval, detaches after inline wait timeout and binds the exact reply without replay", async () => {

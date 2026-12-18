@@ -23,7 +23,7 @@ type Pending = {
   resolve: (status: Terminal) => void;
 };
 export type ImageWaitOutcome =
-  | { readonly status: "succeeded"; readonly width: number; readonly height: number }
+  | { readonly status: "succeeded"; readonly assetId: string; readonly width: number; readonly height: number }
   | { readonly status: "failed" | "cancelled" | "unknown" | "pending" };
 const DEFAULT_INLINE_WAIT_MS = 60_000;
 const visible = `${ACTIVE_PATH_CTE} SELECT j.execution_id executionId, COALESCE(j.reply_id,j.source_id) nodeId,
@@ -93,18 +93,18 @@ export function createImageJobs(
   }
 
   function readOutcome(executionId: string): ImageWaitOutcome {
-    const row = db.prepare(`SELECT j.status, a.width, a.height
+    const row = db.prepare(`SELECT j.status, a.id AS assetId, a.width, a.height
       FROM image_jobs j LEFT JOIN image_assets a ON a.id=j.asset_id
       WHERE j.execution_id=?`).get(executionId) as
-      { status: ImageJob["status"]; width: number | null; height: number | null } | undefined;
+      { status: ImageJob["status"]; assetId: string | null; width: number | null; height: number | null } | undefined;
     if (!row) return { status: "cancelled" };
-    if (row.status === "succeeded") {
-      return { status: "succeeded", width: row.width ?? 0, height: row.height ?? 0 };
+    if (row.status === "succeeded" && row.assetId) {
+      return { status: "succeeded", assetId: row.assetId, width: row.width ?? 0, height: row.height ?? 0 };
     }
     if (row.status === "queued" || row.status === "running") {
       return { status: "pending" };
     }
-    return { status: row.status };
+    return { status: row.status === "succeeded" ? "failed" : row.status };
   }
 
   async function wait(executionId: string, signal: AbortSignal): Promise<ImageWaitOutcome> {

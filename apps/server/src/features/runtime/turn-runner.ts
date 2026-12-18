@@ -303,6 +303,10 @@ export class TurnRunner {
           signal: watchdog.signal,
           deadlineAtMs: watchdog.deadlineAtMs,
           getImageSources: () => imageSources,
+          vision: model.input.includes("image"),
+          readImage: this.deps.images
+            ? (id) => this.deps.images!.read(sessionId, id)
+            : undefined,
         })
       : undefined;
     const turnTools = createTurnTools(
@@ -444,7 +448,13 @@ export class TurnRunner {
           activeTools,
           ancestry,
         );
-        if (this.deps.images && ancestry?.some(node => node.attachments?.length)) {
+        if (
+          this.deps.images &&
+          ancestry &&
+          (ancestry.some(node => node.attachments?.length) ||
+            (model.input.includes("image") &&
+              this.deps.images.listVisibleGeneratedByNode(sessionId).size > 0))
+        ) {
           imageSources = await addImageInput({
             store: this.deps.images, sessionId, ancestry, mode, compiled: activeCompiled,
             messages: context.messages, prompts, vision: model.input.includes("image"), signal: watchdog.signal,

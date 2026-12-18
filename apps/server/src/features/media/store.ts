@@ -72,6 +72,23 @@ export function createImageStore(db: SqliteDb) {
   return {
     sweep,
     assertVisible(sessionId: string, imageId: string) { resolve(sessionId, imageId, false); },
+    listVisibleGeneratedByNode(sessionId: string): Map<string, ImageAttachment[]> {
+      const rows = db.prepare(`${ACTIVE_PATH_CTE}
+        SELECT COALESCE(j.reply_id,j.source_id) AS nodeId, a.id, a.mime, a.width, a.height, a.bytes
+        FROM image_jobs j JOIN image_assets a ON a.id=j.asset_id
+        WHERE j.session_id=? AND j.status='succeeded'
+          AND COALESCE(j.reply_id,j.source_id) IN (SELECT id FROM path)
+          AND EXISTS (SELECT 1 FROM path WHERE parent IS NULL)
+        ORDER BY j.created_at_ms ASC, j.execution_id ASC`)
+        .all(sessionId, sessionId, sessionId) as (ImageAttachment & { nodeId: string })[];
+      const grouped = new Map<string, ImageAttachment[]>();
+      for (const { nodeId, ...image } of rows) {
+        const list = grouped.get(nodeId) ?? [];
+        list.push({ ...image, kind: "image" });
+        grouped.set(nodeId, list);
+      }
+      return grouped;
+    },
     close() {
       clearInterval(timer);
       if (!root) return;

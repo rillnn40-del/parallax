@@ -180,6 +180,7 @@ export function expandHistoryWithNativeToolExchanges(args: {
   }>;
   readonly ancestry: readonly MessageNodeDto[];
   readonly currentModel: Model<Api>;
+  readonly declaredNames?: ReadonlySet<string>;
   readonly now?: number;
   readonly maxFreshnessTurns?: number;
   readonly foldBlockTurns?: number;
@@ -246,6 +247,13 @@ export function expandHistoryWithNativeToolExchanges(args: {
           : fallbackTurnsAgo;
 
       for (const exchange of exchanges) {
+        const keptCalls = exchange.toolCalls.filter(
+          (tc) => tc.name !== "generate_image" || !args.declaredNames || args.declaredNames.has("generate_image"),
+        );
+        if (keptCalls.length === 0) {
+          continue;
+        }
+        const keptCallIds = new Set(keptCalls.map((tc) => tc.id));
         const assistantCallMsg: AssistantMessage = {
           role: "assistant",
           api: exchange.api as Api,
@@ -261,7 +269,7 @@ export function expandHistoryWithNativeToolExchanges(args: {
             totalTokens: 0,
             cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
           },
-          content: exchange.toolCalls.map(
+          content: keptCalls.map(
             (tc): ToolCall => ({
               type: "toolCall",
               id: tc.id,
@@ -277,13 +285,18 @@ export function expandHistoryWithNativeToolExchanges(args: {
         };
         messages.push(assistantCallMsg);
         for (const tr of exchange.toolResults) {
+          if (!keptCallIds.has(tr.toolCallId)) {
+            continue;
+          }
           const entryIds = tr.entryIds ?? [];
-          toolResultMeta.set(tr.toolCallId, {
-            entryIds,
-            turnsAgo,
-            turnIndex,
-            totalTurns,
-          });
+          if (tr.toolName !== "generate_image") {
+            toolResultMeta.set(tr.toolCallId, {
+              entryIds,
+              turnsAgo,
+              turnIndex,
+              totalTurns,
+            });
+          }
           if (
             tr.toolName === "read_entry" &&
             !tr.isError &&
@@ -403,7 +416,17 @@ export function createRetrievalConvertToLlm(options: {
   return (messages) => {
     const flatten = options.shouldFlattenTools();
     const names = options.declaredNames;
-    const hideArgs = (name: string) => name === "datetime" || name === "generate_image" || name.startsWith("mcp_") || !names?.has(name);
+    const errorCallIds = new Set<string>();
+    for (const msg of messages) {
+      if (msg.role === "toolResult" && msg.isError) {
+        errorCallIds.add(msg.toolCallId);
+      }
+    }
+    const hideArgs = (name: string, id: string) =>
+      name === "datetime" ||
+      name.startsWith("mcp_") ||
+      !names?.has(name) ||
+      (name === "generate_image" && errorCallIds.has(id));
     const out: Message[] = [];
     for (const msg of messages) {
       if (
@@ -437,10 +460,10 @@ export function createRetrievalConvertToLlm(options: {
           continue;
         }
         if (names && msg.role === "assistant" && msg.content.some(
-          (block) => block.type === "toolCall" && hideArgs(block.name),
+          (block) => block.type === "toolCall" && hideArgs(block.name, block.id),
         )) {
           out.push({ ...msg, content: msg.content.map((block) =>
-            block.type === "toolCall" && hideArgs(block.name)
+            block.type === "toolCall" && hideArgs(block.name, block.id)
               ? { ...block, arguments: {} } : block,
           ) });
         } else {
@@ -494,6 +517,7 @@ export interface CapturedToolExchange {
 
 export function buildPersistedToolArtifacts(args: {
   readonly knowledgeNames: ReadonlySet<string>;
+  readonly persistableActionNames?: ReadonlySet<string>;
   readonly exchanges: readonly CapturedToolExchange[];
   readonly recordedByCallId: ReadonlyMap<string, RecordedToolCallMeta>;
 }): {
@@ -505,9 +529,15 @@ export function buildPersistedToolArtifacts(args: {
 
   for (let i = 0; i < args.exchanges.length && toolExchanges.length < 4; i += 1) {
     const turn = args.exchanges[i]!;
+    const resultByCallId = new Map(turn.toolResults.map((tr) => [tr.toolCallId, tr]));
     const toolCalls: PersistedToolCall[] = [];
     for (const block of turn.assistantMessage.content) {
-      if (block.type !== "toolCall" || !args.knowledgeNames.has(block.name)) {
+      if (block.type !== "toolCall") {
+        continue;
+      }
+      const isKnowledge = args.knowledgeNames.has(block.name);
+      const isPersistableAction = !isKnowledge && Boolean(args.persistableActionNames?.has(block.name));
+      if (!isKnowledge && !isPersistableAction) {
         continue;
       }
       const rawArgs =
@@ -516,10 +546,33 @@ export function buildPersistedToolArtifacts(args: {
         !Array.isArray(block.arguments)
           ? (block.arguments as Record<string, unknown>)
           : {};
+      let persistedArgs: Record<string, unknown> = rawArgs;
+      if (isPersistableAction) {
+        const tr = resultByCallId.get(block.id);
+        if (!tr || tr.isError) continue;
+        const resultText = tr.content
+          .filter((b): b is { type: "text"; text: string } => b.type === "text")
+          .map((b) => b.text)
+          .join("\n");
+        if (
+          !resultText.startsWith("图片已生成完成") &&
+          !resultText.startsWith("绘图耗时较长")
+        ) {
+          continue;
+        }
+        persistedArgs = {};
+        if (typeof rawArgs["prompt"] === "string") {
+          const prompt = rawArgs["prompt"].trim();
+          persistedArgs["prompt"] = prompt.length > 500 ? `${prompt.slice(0, 500)}…` : prompt;
+        }
+        if (typeof rawArgs["referenceIndex"] === "number" && Number.isInteger(rawArgs["referenceIndex"])) {
+          persistedArgs["referenceIndex"] = rawArgs["referenceIndex"];
+        }
+      }
       toolCalls.push({
         id: block.id,
         name: block.name,
-        arguments: rawArgs,
+        arguments: persistedArgs,
         ...(block.thoughtSignature
           ? { thoughtSignature: block.thoughtSignature }
           : {}),
