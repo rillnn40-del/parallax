@@ -1,8 +1,13 @@
 import type { ToolResultContent } from "@parallax/shared";
 import { AlertTriangle, Check, Copy, FileText, FileWarning } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { DOCUMENT_FORMAT_LABELS } from "../../documents/documentDrafts.ts";
 import { copyTextWithFallback } from "../../shared/Primitives.tsx";
+import { DocumentReaderErrorBoundary } from "./DocumentReaderErrorBoundary.tsx";
+
+const LazyRichDocumentRenderer = lazy(
+  () => import("./RichDocumentRenderer.tsx"),
+);
 
 export interface DocumentSourceViewProps {
   readonly content: Extract<ToolResultContent, { kind: "document_excerpt" }>;
@@ -24,12 +29,67 @@ const UNAVAILABLE_COPY = {
   },
 } as const;
 
+function inferCodeFenceLang(filename: string, format: string): string {
+  if (format === "json") return "json";
+  const ext = filename.split(".").pop()?.toLowerCase() ?? "";
+  const map: Record<string, string> = {
+    ts: "typescript",
+    tsx: "tsx",
+    js: "javascript",
+    jsx: "jsx",
+    mjs: "javascript",
+    cjs: "javascript",
+    py: "python",
+    rs: "rust",
+    go: "go",
+    java: "java",
+    c: "c",
+    cc: "cpp",
+    cpp: "cpp",
+    h: "c",
+    hpp: "cpp",
+    cs: "csharp",
+    rb: "ruby",
+    php: "php",
+    sh: "bash",
+    bash: "bash",
+    zsh: "bash",
+    ps1: "powershell",
+    sql: "sql",
+    yaml: "yaml",
+    yml: "yaml",
+    toml: "toml",
+    ini: "ini",
+    xml: "xml",
+    html: "html",
+    htm: "html",
+    css: "css",
+    scss: "scss",
+    json: "json",
+    jsonl: "json",
+    jsonc: "json",
+  };
+  return map[ext] ?? "";
+}
+
+function wrapInSafeCodeFence(text: string, lang: string): string {
+  const matches = text.match(/`{3,}/g);
+  const maxRun = matches ? Math.max(...matches.map((m) => m.length)) : 2;
+  const fence = "`".repeat(maxRun + 1);
+  return `${fence}${lang}\n${text}\n${fence}`;
+}
+
 export function DocumentSourceView({
   content,
   isDocked,
 }: DocumentSourceViewProps) {
   const [copied, setCopied] = useState(false);
+  const [viewMode, setViewMode] = useState<"reading" | "segments">("reading");
   const { docRef, segments, versionChanged, unavailableReason } = content;
+
+  useEffect(() => {
+    setViewMode("reading");
+  }, [docRef.assetId, docRef.startUnit, docRef.endUnit]);
 
   useEffect(() => {
     if (!copied) return;
@@ -46,47 +106,106 @@ export function DocumentSourceView({
       ? `第 ${String(docRef.startUnit)} ${unit}`
       : `第 ${String(docRef.startUnit)}–${String(docRef.endUnit)} ${unit}`;
 
-  const joinedText = segments
-    ? segments.map((s) => `[${s.label}]\n${s.text}`).join("\n\n")
-    : "";
+  const joinedPlainText = useMemo(
+    () => (segments ? segments.map((s) => s.text).join("\n\n") : ""),
+    [segments],
+  );
+
+  const isMarkdown = docRef.format === "markdown";
+  const isCodeLike = docRef.format === "json" || docRef.format === "code";
+  const richContent = useMemo(() => {
+    if (!joinedPlainText) return "";
+    if (isMarkdown) return joinedPlainText;
+    if (isCodeLike) {
+      return wrapInSafeCodeFence(
+        joinedPlainText,
+        inferCodeFenceLang(docRef.filename, docRef.format),
+      );
+    }
+    return "";
+  }, [docRef.filename, docRef.format, isCodeLike, isMarkdown, joinedPlainText]);
 
   const handleCopy = async () => {
-    if (!joinedText) return;
-    if (await copyTextWithFallback(joinedText)) {
+    if (!joinedPlainText) return;
+    if (await copyTextWithFallback(joinedPlainText)) {
       setCopied(true);
     }
   };
 
   return (
-    <div data-testid="doc-document-excerpt-view" className="space-y-3.5">
+    <div data-testid="doc-document-excerpt-view" className="space-y-3">
       <div
-        className={`rounded-[var(--oa-r-card)] border border-[var(--oa-rule)] px-4 py-3 ${wellSurface}`}
+        className={`flex flex-wrap items-center justify-between gap-2 rounded-[var(--oa-r-card)] px-3.5 py-2.5 ${wellSurface}`}
       >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2">
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <div className="flex min-w-0 items-center gap-1.5">
             <FileText
-              className="size-4 shrink-0 text-[var(--oa-gold)]"
+              className="size-3.5 shrink-0 text-[var(--oa-gold)]"
               aria-hidden="true"
             />
             <span
               data-testid="doc-excerpt-filename"
-              className="truncate text-oa-ctl font-medium text-[var(--oa-ink-1)]"
+              className="truncate text-oa-meta font-medium text-[var(--oa-ink-1)]"
             >
               {docRef.filename}
             </span>
-            <span className="rounded bg-[var(--oa-canvas)]/70 px-1.5 py-0.5 font-mono text-[11px] text-[var(--oa-ink-2)]">
-              {DOCUMENT_FORMAT_LABELS[docRef.format]}
-            </span>
           </div>
+          <div className="oa-tnum flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-oa-micro text-[var(--oa-ink-3)]">
+            <span className="font-mono">{DOCUMENT_FORMAT_LABELS[docRef.format]}</span>
+            <span aria-hidden="true">·</span>
+            <span data-testid="doc-excerpt-range">
+              {rangeText}（共 {String(docRef.totalUnits)} {unit}）
+            </span>
+            {docRef.truncated ? (
+              <>
+                <span aria-hidden="true">·</span>
+                <span data-testid="doc-excerpt-truncated">已截断</span>
+              </>
+            ) : null}
+          </div>
+        </div>
 
-          {joinedText.length > 0 ? (
+        {segments && segments.length > 0 && !unavailableReason ? (
+          <div className="flex shrink-0 items-center gap-1.5">
+            <div
+              role="group"
+              aria-label="文档查看方式"
+              className="inline-flex items-center gap-0.5 rounded-full bg-[var(--oa-canvas)]/60 p-0.5 text-oa-micro"
+            >
+              <button
+                type="button"
+                data-testid="doc-excerpt-mode-reading"
+                aria-pressed={viewMode === "reading"}
+                onClick={() => setViewMode("reading")}
+                className={`h-6 rounded-full px-2 whitespace-nowrap transition-[background-color,color] duration-[120ms] ${
+                  viewMode === "reading"
+                    ? "bg-[var(--oa-fill-strong)] font-medium text-[var(--oa-ink-1)]"
+                    : "text-[var(--oa-ink-3)] hover:text-[var(--oa-ink-1)]"
+                }`}
+              >
+                排版
+              </button>
+              <button
+                type="button"
+                data-testid="doc-excerpt-mode-segments"
+                aria-pressed={viewMode === "segments"}
+                onClick={() => setViewMode("segments")}
+                className={`h-6 rounded-full px-2 whitespace-nowrap transition-[background-color,color] duration-[120ms] ${
+                  viewMode === "segments"
+                    ? "bg-[var(--oa-fill-strong)] font-medium text-[var(--oa-ink-1)]"
+                    : "text-[var(--oa-ink-3)] hover:text-[var(--oa-ink-1)]"
+                }`}
+              >
+                原文
+              </button>
+            </div>
             <button
               type="button"
               data-testid="doc-excerpt-copy-btn"
               onClick={() => {
                 void handleCopy();
               }}
-              className="inline-flex items-center gap-1 rounded-[var(--oa-r-in)] px-2 py-0.5 text-oa-micro text-[var(--oa-ink-3)] transition-[background-color,color] duration-[120ms] hover:bg-[var(--oa-fill)] hover:text-[var(--oa-ink-1)]"
+              className="inline-flex h-6 items-center gap-1 rounded-full px-2 text-oa-micro whitespace-nowrap text-[var(--oa-ink-3)] transition-[background-color,color] duration-[120ms] hover:bg-[var(--oa-fill)] hover:text-[var(--oa-ink-1)]"
             >
               {copied ? (
                 <>
@@ -96,34 +215,18 @@ export function DocumentSourceView({
               ) : (
                 <>
                   <Copy className="size-3" aria-hidden="true" />
-                  <span>复制片段</span>
+                  <span>复制</span>
                 </>
               )}
             </button>
-          ) : null}
-        </div>
-
-        <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-oa-micro text-[var(--oa-ink-3)]">
-          <span data-testid="doc-excerpt-range" className="oa-tnum font-mono text-[var(--oa-ink-2)]">
-            引用定位：{rangeText}（原共 {String(docRef.totalUnits)} {unit}）
-          </span>
-          {docRef.truncated ? (
-            <>
-              <span>·</span>
-              <span data-testid="doc-excerpt-truncated">已按长度上限截断</span>
-            </>
-          ) : null}
-          <span>·</span>
-          <span className="oa-tnum font-mono">
-            版本 v{String(docRef.version)} · {docRef.sha256.slice(0, 8)}
-          </span>
-        </div>
+          </div>
+        ) : null}
       </div>
 
       {unavailableReason ? (
         <div
           data-testid="doc-excerpt-unavailable"
-          className={`rounded-[var(--oa-r-card)] border border-[var(--oa-warn-line)] bg-[var(--oa-warn-soft)] p-4 text-oa-meta`}
+          className="rounded-[var(--oa-r-card)] border border-[var(--oa-warn-line)] bg-[var(--oa-warn-soft)] p-4 text-oa-meta"
         >
           <div className="flex items-center gap-2 font-medium text-[var(--oa-ink-1)]">
             {versionChanged ? (
@@ -138,32 +241,90 @@ export function DocumentSourceView({
           </p>
         </div>
       ) : segments && segments.length > 0 ? (
-        <div data-testid="doc-excerpt-segments" className="space-y-3">
-          {segments.map((seg) => (
-            <section
-              key={seg.index}
-              data-testid={`doc-excerpt-segment-${String(seg.index)}`}
-              className={`rounded-[var(--oa-r-card)] border border-[var(--oa-rule)] p-4 ${wellSurface}`}
+        viewMode === "reading" && (isMarkdown || isCodeLike) ? (
+          <div
+            data-testid="doc-excerpt-segments"
+            className={`rounded-[var(--oa-r-card)] px-4 py-3.5 ${wellSurface}`}
+          >
+            <DocumentReaderErrorBoundary
+              fallbackText={joinedPlainText}
+              resetKey={`${docRef.assetId}:${String(docRef.startUnit)}-${String(docRef.endUnit)}:reading`}
             >
-              <div className="mb-2 flex items-center justify-between gap-2 border-b border-[var(--oa-rule)] pb-1.5 text-oa-micro text-[var(--oa-ink-3)]">
-                <span className="oa-tnum font-mono font-medium text-[var(--oa-gold)]">
-                  {seg.label}
-                </span>
-                <span className="oa-tnum font-mono">
-                  {String(seg.charCount)} 字
-                </span>
-              </div>
-              <div className="whitespace-pre-wrap text-oa-body leading-[1.78] text-[var(--oa-ink-1)]">
-                {seg.text}
-              </div>
-            </section>
-          ))}
-        </div>
+              <Suspense
+                fallback={
+                  <div className="whitespace-pre-wrap text-oa-body leading-[1.78] text-[var(--oa-ink-1)]">
+                    {joinedPlainText}
+                  </div>
+                }
+              >
+                <LazyRichDocumentRenderer
+                  content={richContent}
+                  isDocked={isDocked}
+                />
+              </Suspense>
+            </DocumentReaderErrorBoundary>
+          </div>
+        ) : viewMode === "reading" ? (
+          <div
+            data-testid="doc-excerpt-segments"
+            className={`space-y-4 rounded-[var(--oa-r-card)] px-4 py-4 ${wellSurface}`}
+          >
+            {segments.map((seg, idx) => (
+              <section
+                key={seg.index}
+                data-testid={`doc-excerpt-segment-${String(seg.index)}`}
+                className="space-y-1.5"
+              >
+                {docRef.unitKind === "page" ? (
+                  <div
+                    className={`flex items-center gap-2 text-oa-micro text-[var(--oa-ink-3)] ${
+                      idx > 0 ? "pt-2" : ""
+                    }`}
+                  >
+                    <span className="oa-tnum font-mono text-[var(--oa-gold)]">
+                      {seg.label}
+                    </span>
+                    <span className="h-px flex-1 bg-[var(--oa-rule)]" aria-hidden="true" />
+                  </div>
+                ) : null}
+                <div className="whitespace-pre-wrap text-oa-body leading-[1.82] text-[var(--oa-ink-1)]">
+                  {seg.text}
+                </div>
+              </section>
+            ))}
+          </div>
+        ) : (
+          <div
+            data-testid="doc-excerpt-segments"
+            className={`divide-y divide-[var(--oa-rule)] rounded-[var(--oa-r-card)] px-4 py-1 ${wellSurface}`}
+          >
+            {segments.map((seg) => (
+              <section
+                key={seg.index}
+                data-testid={`doc-excerpt-segment-${String(seg.index)}`}
+                className="space-y-1.5 py-3"
+              >
+                <div className="flex items-center justify-between gap-2 text-oa-micro text-[var(--oa-ink-3)]">
+                  <span className="oa-tnum font-mono font-medium text-[var(--oa-gold)]">
+                    {seg.label}
+                  </span>
+                  <span className="oa-tnum font-mono">
+                    {String(seg.charCount)} 字
+                  </span>
+                </div>
+                <div className="whitespace-pre-wrap font-mono text-oa-meta leading-[1.7] text-[var(--oa-ink-1)]">
+                  {seg.text}
+                </div>
+              </section>
+            ))}
+          </div>
+        )
       ) : (
         <div
-          className={`rounded-[var(--oa-r-card)] border border-[var(--oa-rule)] p-4 text-oa-meta text-[var(--oa-ink-3)] ${wellSurface}`}
+          data-testid="doc-excerpt-empty"
+          className={`rounded-[var(--oa-r-card)] p-4 text-oa-meta text-[var(--oa-ink-3)] ${wellSurface}`}
         >
-          该定位范围暂无可展示的文本内容。
+          该定位范围内无可显示的文本片段。
         </div>
       )}
     </div>
