@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { selectOrderedExecutions } from "../hooks/useSessionStreamMap.ts";
 import { MeridianReticle } from "../shared/Motifs.tsx";
 import { DelayedSkeleton, OaButton } from "../shared/Primitives.tsx";
+import { MessageImages } from "./ChatImages.tsx";
 import { SafeRpMarkdown } from "./SafeRpMarkdown.tsx";
 import { TurnRow } from "./TurnRow.tsx";
 import { SessionRecoveredExecutionsStrip, TurnExecutionList } from "./tools/InlineApprovalCard.tsx";
@@ -357,7 +358,10 @@ export function ChatTimeline(props: Props) {
               })}
 
               {/* Optimistic user message while turn SSE has not yet refetched */}
-              {showOptimisticUser && streamEntry?.optimisticUserText ? (
+              {showOptimisticUser &&
+              streamEntry &&
+              (streamEntry.optimisticUserText ||
+                streamEntry.optimisticUserAttachments?.length) ? (
                 <article
                   data-testid="optimistic-user-row"
                   className="relative grid grid-cols-[28px_minmax(0,1fr)] gap-x-4 pb-8"
@@ -377,17 +381,27 @@ export function ChatTimeline(props: Props) {
                         刚刚
                       </span>
                     </div>
-                    <SafeRpMarkdown
-                      content={
-                        isGeneral
-                          ? streamEntry.optimisticUserText
-                          : expandNameMacros(
-                              streamEntry.optimisticUserText,
-                              characterName,
-                              personaName,
-                            )
-                      }
-                    />
+                    {streamEntry.optimisticUserAttachments?.length ? (
+                      <MessageImages
+                        sessionId={streamEntry.sessionId}
+                        images={streamEntry.optimisticUserAttachments}
+                        hasText={Boolean(streamEntry.optimisticUserText)}
+                      />
+                    ) : null}
+                    {streamEntry.optimisticUserText ? (
+                      <SafeRpMarkdown
+                        content={
+                          isGeneral
+                            ? streamEntry.optimisticUserText
+                            : expandNameMacros(
+                                streamEntry.optimisticUserText,
+                                characterName,
+                                personaName,
+                              )
+                        }
+                        className="opacity-95"
+                      />
+                    ) : null}
                   </div>
                 </article>
               ) : null}

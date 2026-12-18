@@ -83,6 +83,26 @@ describe("buildTimelineRenderPlan", () => {
     );
     expect(afterUser.showOptimisticUser).toBe(false);
     expect(afterUser.overlayInsertIndex).toBe(6);
+
+    const imageOnly = buildTimelineRenderPlan(
+      ancestry,
+      makeStream({
+        kind: "turn",
+        userNodeId: "u4",
+        optimisticUserText: null,
+        optimisticUserAttachments: [
+          {
+            id: "img_" + "a".repeat(32),
+            mime: "image/png",
+            kind: "image",
+            width: 320,
+            height: 240,
+            bytes: 1024,
+          },
+        ],
+      }),
+    );
+    expect(imageOnly.showOptimisticUser).toBe(true);
   });
 
   it("replaces the last assistant node in place when swiping", () => {

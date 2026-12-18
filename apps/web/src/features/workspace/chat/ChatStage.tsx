@@ -200,7 +200,10 @@ export function ChatStage(props: ChatStageProps) {
           timelinePlan.continueTargetNodeId ?? streamEntry?.targetNodeId ?? null,
         hasLiveOverlayRow: showOverlayRow,
         optimisticUserText: showOptimisticUser
-          ? streamEntry?.optimisticUserText
+          ? (streamEntry?.optimisticUserText ??
+              (streamEntry?.optimisticUserAttachments?.length
+                ? "图片消息"
+                : null))
           : null,
       }),
     [
@@ -210,6 +213,7 @@ export function ChatStage(props: ChatStageProps) {
       personaName,
       showOptimisticUser,
       showOverlayRow,
+      streamEntry?.optimisticUserAttachments?.length,
       streamEntry?.optimisticUserText,
       streamEntry?.targetNodeId,
       timelinePlan.continueTargetNodeId,

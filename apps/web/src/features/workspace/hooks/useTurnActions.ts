@@ -1,7 +1,8 @@
-import type { SessionDetailDto } from "@parallax/shared";
+import type { ImageAttachment, SessionDetailDto } from "@parallax/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
 import { queryKeys } from "../../../lib/queryKeys.ts";
+import { getCachedImageAttachment } from "../chat/imageDrafts.ts";
 import { useAppToast } from "../shared/AppToastProvider.tsx";
 import type { StreamMapApi } from "./chatActionShared.ts";
 import { isTerminalExecutionStatus } from "./streamExecutionState.ts";
@@ -34,6 +35,19 @@ export function useTurnActions({
       }
       const note = args.directorsNote?.trim();
       const skillIds = args.skillIds?.filter((id) => id.trim().length > 0);
+      const optimisticUserAttachments: ImageAttachment[] = (
+        args.attachmentIds ?? []
+      ).map(
+        (id) =>
+          getCachedImageAttachment(id) ?? {
+            id,
+            mime: "image/png",
+            kind: "image",
+            width: 0,
+            height: 0,
+            bytes: 0,
+          },
+      );
       let verifiedRolledBack: boolean | undefined;
       const result = await stream.startStream({
         sessionId: args.sessionId,
@@ -45,7 +59,10 @@ export function useTurnActions({
           ...(note && note.length > 0 ? { directorsNote: note } : {}),
           ...(skillIds && skillIds.length > 0 ? { skillIds } : {}),
         },
-        optimisticUserText: trimmed || "图片消息",
+        optimisticUserText: trimmed || null,
+        ...(optimisticUserAttachments.length > 0
+          ? { optimisticUserAttachments }
+          : {}),
         onExecutionUpdate: (execution) => {
           if (
             execution.status === "pending_approval" ||

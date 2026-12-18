@@ -257,7 +257,43 @@ describe("ChatStage hero view contracts", () => {
     expect(screen.getByAltText("消息图片 1").getAttribute("src")).toContain(id);
     expect(screen.queryByLabelText("查看引用图片 2")).toBeNull();
     fireEvent.click(await screen.findByLabelText("查看引用图片 1"));
-    expect((await screen.findByTestId("doc-image-zoom-overlay")).querySelector("img")?.src).toContain(id);
+    const overlay = await screen.findByTestId("doc-image-zoom-overlay");
+    expect(screen.queryByTestId("doc-image-zoom-in")).toBeNull();
+    const zoomedImg = overlay.querySelector("img");
+    expect(zoomedImg?.src).toContain(id);
+    fireEvent.click(zoomedImg!);
+    expect(screen.getByTestId("doc-image-zoom-overlay")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("doc-image-zoom-backdrop"));
+    await waitFor(() => expect(screen.queryByTestId("doc-image-zoom-overlay")).toBeNull());
+  });
+
+  it("renders optimistic user images immediately while streaming without a placeholder label", () => {
+    const id = "img_" + "b".repeat(32);
+    renderChatStage({
+      streamEntry: {
+        sessionId: "s_1",
+        kind: "turn",
+        status: "streaming",
+        turnId: "t_img",
+        userNodeId: null,
+        assistantNodeId: null,
+        targetNodeId: null,
+        optimisticUserText: null,
+        optimisticUserAttachments: [
+          { id, mime: "image/png", kind: "image", width: 320, height: 180, bytes: 2048 },
+        ],
+        thinking: "",
+        content: "",
+        sceneBrief: null,
+        usedPrewarmedBrief: false,
+        activeToolLabel: null,
+        startedAtMs: 1_700_000_000_000,
+      },
+    });
+    const optimisticRow = screen.getByTestId("optimistic-user-row");
+    const img = optimisticRow.querySelector<HTMLImageElement>('img[alt="消息图片 1"]');
+    expect(img?.getAttribute("src")).toContain(id);
+    expect(optimisticRow.textContent).not.toContain("图片消息");
   });
 
   it("keeps stale rows visible but blocks actions during a session switch", () => {

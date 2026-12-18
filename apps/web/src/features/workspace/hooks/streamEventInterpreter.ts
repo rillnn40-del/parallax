@@ -1,4 +1,9 @@
-import type { CatalogTool, SseFrame, ToolExecution } from "@parallax/shared";
+import type {
+  CatalogTool,
+  ImageAttachment,
+  SseFrame,
+  ToolExecution,
+} from "@parallax/shared";
 import { SseStreamError } from "../../../lib/sse.ts";
 import {
   getLookupToolCategoryLabel,
@@ -54,6 +59,7 @@ export interface SessionStreamEntry {
   readonly targetNodeId: string | null;
   readonly baseTargetVersion?: number | null;
   readonly optimisticUserText: string | null;
+  readonly optimisticUserAttachments?: readonly ImageAttachment[];
   readonly thinking: string;
   readonly content: string;
   readonly sceneBrief: string | null;
@@ -72,6 +78,7 @@ export interface StartSessionStreamOptions {
   readonly targetNodeId?: string | null;
   readonly baseTargetVersion?: number | null;
   readonly optimisticUserText?: string | null;
+  readonly optimisticUserAttachments?: readonly ImageAttachment[];
   readonly watchdogMs?: number;
   readonly onDone?: (
     frame: Extract<SseFrame, { readonly type: "done" }>,
@@ -186,6 +193,9 @@ export function createInitialStreamInterpreterState(
       targetNodeId: options.targetNodeId ?? null,
       baseTargetVersion: options.baseTargetVersion ?? null,
       optimisticUserText: options.optimisticUserText ?? null,
+      ...(options.optimisticUserAttachments?.length
+        ? { optimisticUserAttachments: options.optimisticUserAttachments }
+        : {}),
       thinking: "",
       content: "",
       sceneBrief: null,

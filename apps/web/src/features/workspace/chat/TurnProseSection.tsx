@@ -124,7 +124,13 @@ export function TurnProseSection({
 
   return (
     <>
-      {node.attachments?.length ? <MessageImages sessionId={node.sessionId} images={node.attachments} /> : null}
+      {node.attachments?.length ? (
+        <MessageImages
+          sessionId={node.sessionId}
+          images={node.attachments}
+          hasText={expandedContent.trim().length > 0}
+        />
+      ) : null}
       <SafeRpMarkdown
         content={expandedContent}
         sources={sources}

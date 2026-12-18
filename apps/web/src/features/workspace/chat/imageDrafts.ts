@@ -16,8 +16,26 @@ interface Draft {
 
 // Only in-memory state, scoped across route changes. Successful uploads release the File.
 const drafts = new Map<string, readonly Draft[]>();
+const uploadedAttachments = new Map<string, ImageAttachment>();
+const MAX_CACHED_ATTACHMENTS = 64;
 const empty: readonly Draft[] = [];
 const listeners = new Set<() => void>();
+
+function rememberUploadedAttachment(image: ImageAttachment) {
+  uploadedAttachments.delete(image.id);
+  uploadedAttachments.set(image.id, image);
+  if (uploadedAttachments.size > MAX_CACHED_ATTACHMENTS) {
+    const oldestKey = uploadedAttachments.keys().next().value;
+    if (oldestKey !== undefined) {
+      uploadedAttachments.delete(oldestKey);
+    }
+  }
+}
+
+export function getCachedImageAttachment(id: string): ImageAttachment | undefined {
+  return uploadedAttachments.get(id);
+}
+
 function subscribe(listener: () => void) {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
@@ -28,6 +46,7 @@ function update(scopeKey: string, items: readonly Draft[]) {
   for (const listener of listeners) listener();
 }
 function removeRemote(session: string, id: string) {
+  uploadedAttachments.delete(id);
   void fetch(imageUrl(session, id), { method: "DELETE" }).catch(() => undefined);
 }
 
@@ -44,7 +63,10 @@ async function upload(session: string, scopeKey: string, item: Draft) {
     });
     const image = parseImageAttachment(await readApiJson(res));
     if (controller.signal.aborted) removeRemote(session, image.id);
-    else replace({ key: item.key, image });
+    else {
+      rememberUploadedAttachment(image);
+      replace({ key: item.key, image });
+    }
   } catch {
     if (!controller.signal.aborted) replace({ ...item, error: "上传失败，请检查图片格式、大小或网络" });
   }
