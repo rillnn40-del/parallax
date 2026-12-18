@@ -13,7 +13,19 @@ import { imageConflict, imageDestination, imageGrant, manualImageId, settings, u
 import type { ImageStore } from "./store.ts";
 
 type Context = Pick<ActionPlan, "signal" | "emit" | "deadlineAtMs" | "canProceed" | "callId" | "turnId">;
-type Pending = { row: ToolExecution; prompt: string; referenceId?: string; targetVersion: string; controller: AbortController };
+type Pending = {
+  row: ToolExecution;
+  prompt: string;
+  referenceId?: string;
+  targetVersion: string;
+  controller: AbortController;
+  done: Promise<Terminal>;
+  resolve: (status: Terminal) => void;
+};
+export type ImageWaitOutcome =
+  | { readonly status: "succeeded"; readonly width: number; readonly height: number }
+  | { readonly status: "failed" | "cancelled" | "unknown" | "pending" };
+const DEFAULT_INLINE_WAIT_MS = 60_000;
 const visible = `${ACTIVE_PATH_CTE} SELECT j.execution_id executionId, COALESCE(j.reply_id,j.source_id) nodeId,
   j.origin,j.status,j.created_at_ms createdAtMs,a.id,a.mime,a.width,a.height,a.bytes
   FROM image_jobs j LEFT JOIN image_assets a ON a.id=j.asset_id
@@ -43,7 +55,13 @@ const summaries = {
 };
 type Terminal = keyof typeof summaries;
 
-export function createImageJobs(deps: ProviderServiceDeps, images: ImageStore, executions: ExecutionService, tracker: TaskTracker) {
+export function createImageJobs(
+  deps: ProviderServiceDeps,
+  images: ImageStore,
+  executions: ExecutionService,
+  tracker: TaskTracker,
+  inlineWaitMs = DEFAULT_INLINE_WAIT_MS,
+) {
   const { db } = deps;
   const pending = new Map<string, Pending>();
   let running = false;
@@ -63,12 +81,52 @@ export function createImageJobs(deps: ProviderServiceDeps, images: ImageStore, e
   function finish(item: Pending, status: Terminal) {
     const { executionId } = item.row;
     if (!pending.delete(executionId)) return;
+    let resolved: Terminal = status;
     runImmediateTransaction(db, conn => {
       const existing = conn.prepare("SELECT status FROM image_jobs WHERE execution_id=?").pluck().get(executionId);
       const actual = existing === "succeeded" ? "succeeded" : status;
+      resolved = actual;
       conn.prepare("UPDATE image_jobs SET status=? WHERE execution_id=?").run(actual, executionId);
       executions.finishImage(item.row, actual, summaries[actual]);
     });
+    item.resolve(resolved);
+  }
+
+  function readOutcome(executionId: string): ImageWaitOutcome {
+    const row = db.prepare(`SELECT j.status, a.width, a.height
+      FROM image_jobs j LEFT JOIN image_assets a ON a.id=j.asset_id
+      WHERE j.execution_id=?`).get(executionId) as
+      { status: ImageJob["status"]; width: number | null; height: number | null } | undefined;
+    if (!row) return { status: "cancelled" };
+    if (row.status === "succeeded") {
+      return { status: "succeeded", width: row.width ?? 0, height: row.height ?? 0 };
+    }
+    if (row.status === "queued" || row.status === "running") {
+      return { status: "pending" };
+    }
+    return { status: row.status };
+  }
+
+  async function wait(executionId: string, signal: AbortSignal): Promise<ImageWaitOutcome> {
+    const item = pending.get(executionId);
+    if (!item) return readOutcome(executionId);
+    if (inlineWaitMs <= 0 || signal.aborted) return { status: "pending" };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let onAbort: (() => void) | undefined;
+    try {
+      const settled = await Promise.race<boolean>([
+        item.done.then(() => true),
+        new Promise<boolean>((resolve) => {
+          timer = setTimeout(() => resolve(false), inlineWaitMs);
+          onAbort = () => resolve(false);
+          signal.addEventListener("abort", onAbort, { once: true });
+        }),
+      ]);
+      return settled ? readOutcome(executionId) : { status: "pending" };
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+      if (onAbort) signal.removeEventListener("abort", onAbort);
+    }
   }
 
   async function run(item: Pending): Promise<Terminal> {
@@ -117,11 +175,13 @@ export function createImageJobs(deps: ProviderServiceDeps, images: ImageStore, e
       ...context, grant, inspect: () => ({
         trusted: true, effects: ["external", "billable"], permitted: !closing && pending.size < 8,
         args: { prompt, referenceId }, destination: config.targetVersion, revision: grant.version,
-        target: config.target + " · 生成 1 张图片，可能收费 · 发送" + (referenceId ? "参考图及" : "") + prompt.length + " 字描述",
+        target: config.target + " · 生成 1 张图片 · " + (referenceId ? "含参考图，" : "") + prompt.length + " 字描述",
       }),
     }, claimed => {
       record(db, sessionId, leaf, claimed.executionId, manual ? "manual" : "model");
-      pending.set(claimed.executionId, { row: claimed, prompt, referenceId, targetVersion: config.targetVersion, controller: new AbortController() });
+      let resolve!: (status: Terminal) => void;
+      const done = new Promise<Terminal>((r) => { resolve = r; });
+      pending.set(claimed.executionId, { row: claimed, prompt, referenceId, targetVersion: config.targetVersion, controller: new AbortController(), done, resolve });
       if (!running) void tracker.track("image-jobs", drain());
     });
     if (!row) throw imageConflict();
@@ -129,7 +189,7 @@ export function createImageJobs(deps: ProviderServiceDeps, images: ImageStore, e
   }
 
   return {
-    list, start,
+    list, start, wait,
     async manual(input: ImageJobInput, signal: AbortSignal) {
       const config = settings(db, input.sessionId);
       if (!config.target) throw unsupported();

@@ -152,6 +152,7 @@ export interface ServerAppOptions {
   readonly lookupFn?: LookupFn;
   readonly promptCompiler?: PromptCompilerFn;
   readonly fauxChunkDelayMs?: number;
+  readonly imageInlineWaitMs?: number;
   readonly forceDisableVec?: boolean;
   readonly allowedHosts?: readonly string[];
   readonly requireHostHeader?: boolean;
@@ -206,7 +207,7 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
     (sessionId, toolId) => snapshotProgramGrant(db, sessionId, toolId),
   );
 
-  const imageJobs = createImageJobs({ db, fetchImpl: options.outboundFetchImpl, lookupFn: options.lookupFn }, images, executions, taskTracker);
+  const imageJobs = createImageJobs({ db, fetchImpl: options.outboundFetchImpl, lookupFn: options.lookupFn }, images, executions, taskTracker, options.imageInlineWaitMs);
   const base = new Hono<AppEnv>();
 
   base.use(

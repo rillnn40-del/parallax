@@ -5,7 +5,6 @@ import { ActionTooltip } from "../shared/ActionTooltip.tsx";
 import { OaKbd } from "../shared/Primitives.tsx";
 import { workspaceStorage } from "../shared/storage.ts";
 import { useImageDrafts } from "./imageDrafts.ts";
-import { MediaPanel, MediaToggle } from "../media/SessionImages.tsx";
 import { ImagePicker, AttachmentStrip } from "./ChatImages.tsx";
 import { useImeGuard } from "../shared/useImeGuard.ts";
 
@@ -369,7 +368,6 @@ export function ComposerDock({
           }}
           className="rounded-[var(--oa-r-dock)] border border-[var(--oa-line-whisper)] bg-[var(--oa-lift)] px-4 pt-3 pb-2.5 shadow-[var(--oa-shadow-dock)] transition-[border-color] duration-[140ms] ease-[var(--motion-ease-default)] focus-within:border-[var(--oa-line-hover)]"
         >
-          <MediaPanel />
           {isRp && directorOpen ? (
             <div className="mb-2.5 flex items-center gap-2 border-b border-[var(--oa-rule)] pb-2">
               <Compass
@@ -539,7 +537,6 @@ export function ComposerDock({
           <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
             {/* Left chips: RP voice wrappers & director note (RP only) + assist + tools */}
             <div className="flex flex-wrap items-center gap-1">
-              <MediaToggle />
               <ImagePicker disabled={!sessionId || isStreaming} add={addImages} />
               {isRp ? (
                 <>

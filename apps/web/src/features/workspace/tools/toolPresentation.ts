@@ -25,6 +25,7 @@ const ARCHIVE_LOOKUP_STREAMING_LABELS: Readonly<Record<string, string>> = {
   search_archive: "正在检索档案…",
   read_entry: "正在精读条目…",
   read_skill: "正在查阅技能说明…",
+  generate_image: "正在生成图片…",
   auto_hybrid_lore: "正在关联世界书…",
   // Read-only compatibility mappings for legacy persisted traces
   search_lorebook: "正在翻阅世界书…",
@@ -41,6 +42,7 @@ const ARCHIVE_LOOKUP_CATEGORY_LABELS: Readonly<Record<string, string>> = {
   search_archive: "检索档案",
   read_entry: "精读条目",
   read_skill: "技能说明",
+  generate_image: "生成图片",
   auto_hybrid_lore: "自动联想",
   // Read-only compatibility mappings for legacy persisted traces
   search_lorebook: "世界书",

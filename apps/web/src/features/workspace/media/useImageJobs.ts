@@ -31,7 +31,7 @@ export function useImageJobs(sessionId: string, leaf: string | null, enabled: bo
       void client.invalidateQueries({ queryKey: queryKeys.sessionToolExecutions(sessionId) });
       return true;
     } catch {
-      toast.error("图片操作未确认", "请核对当前会话、模型和任务记录，避免重复付费。");
+      toast.error("绘图操作失败", "请检查绘图模型配置或稍后重试。");
       await client.invalidateQueries({ queryKey: ["image-jobs", sessionId] });
       return false;
     } finally {

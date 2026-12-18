@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { SessionWorkspacesSection } from "../../local-workspace/SessionWorkspacesSection.tsx";
+import { SessionImageToolSection } from "../../media/SessionImages.tsx";
 import { SessionProgramsSection } from "../../programs/SessionProgramsSection.tsx";
 import { useSessionWorkspaces } from "../../local-workspace/useWorkspaces.ts";
 import {
@@ -808,6 +809,12 @@ export function SessionToolsMenu({
               ) : null}
               </>
             )}
+
+            <SessionImageToolSection
+              sessionId={sessionId}
+              enabled={shouldLoad}
+              isStreaming={isStreaming}
+            />
 
             <SessionWorkspacesSection
               sessionId={sessionId}

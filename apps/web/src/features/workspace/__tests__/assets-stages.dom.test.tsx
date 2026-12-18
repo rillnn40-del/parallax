@@ -282,37 +282,43 @@ describe("Step R3 narrative asset drill-down views", () => {
     expect(await screen.findByText("上传头像")).toBeTruthy();
   });
 
-  it("opens a media panel, confirms cost once and reviews the result without another POST", async () => {
-    const session = makeSessionSummary();
-    const creations: unknown[] = [];
+  it("renders reply generated images cleanly without inline composer form and toggles image tool in tools menu", async () => {
+    const session = makeSessionSummary({ assistantProfile: "general" });
+    const prefSaves: unknown[] = [];
+    let allowModel = true;
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
       if (url.endsWith("/api/bootstrap")) return jsonResponse({ version: "1", devMode: true, characters: [makeCharacter()],
         personas: [makePersona()], sessions: [session], providers: [], slots: [], serverNowMs: NOW });
-      if (url.endsWith("/sessions/sess_1")) return jsonResponse(makeSessionDetail(session));
-      if (url.includes("/media/jobs")) {
-        if (init?.method === "POST") {
-          creations.push(JSON.parse(String(init.body)));
-          return jsonResponse({ executionId: "e1" }, 202);
-        }
-        return jsonResponse({ target: "本机绘图 / 画笔", targetVersion: "a".repeat(64), style: "", allowModel: false, canGrant: false,
-          items: creations.length ? [{ executionId: "e1", nodeId: "node_1", origin: "manual", status: "succeeded",
-            createdAtMs: NOW, image: { id: "img_" + "e".repeat(32), kind: "image", width: 40, height: 20, bytes: 120, mime: "image/png" } }] : [] });
+      if (url.endsWith("/sessions/sess_1")) return jsonResponse({ ...makeSessionDetail(session), hasImageJobs: true });
+      if (url.includes("/media/preferences") && init?.method === "PUT") {
+        const body = JSON.parse(String(init.body)) as { allowModel: boolean };
+        prefSaves.push(body);
+        allowModel = body.allowModel;
+        return jsonResponse({ target: "本机绘图 / 画笔", targetVersion: "b".repeat(64), style: "", allowModel, canGrant: true });
       }
+      if (url.includes("/media/jobs")) {
+        return jsonResponse({ target: "本机绘图 / 画笔", targetVersion: allowModel ? "a".repeat(64) : "b".repeat(64),
+          style: "", allowModel, canGrant: true,
+          items: [{ executionId: "e1", nodeId: "node_1", origin: "model", status: "succeeded",
+            createdAtMs: NOW, image: { id: "img_" + "e".repeat(32), kind: "image", width: 40, height: 20, bytes: 120, mime: "image/png" } }] });
+      }
+      if (url.includes("/api/tools/catalog")) return jsonResponse({ builtins: [], mcp: [] });
+      if (url.includes("/tool-policy")) return jsonResponse({ sessionId: "sess_1", approvalMode: "ask", version: 1, overrides: [], effective: [] });
+      if (url.includes("/workspaces")) return jsonResponse({ workspaces: [], overrides: [], activeWorkspaces: [] });
+      if (url.includes("/programs")) return jsonResponse({ programs: [], overrides: [] });
+      if (url.includes("/mcp/servers")) return jsonResponse({ servers: [] });
       return jsonResponse({ lorebooks: [], memories: [], tools: [], items: [] });
     });
     renderWorkspace("/app?view=chat&session=sess_1");
-    fireEvent.click(await screen.findByLabelText("会话图片"));
-    fireEvent.change(await screen.findByLabelText("图片描述"), { target: { value: "海上灯塔" } });
-    fireEvent.click(screen.getByText("生成图片"));
-    expect(creations).toHaveLength(0);
-    fireEvent.click(await screen.findByText("确认生成"));
-    await waitFor(() => expect(creations).toHaveLength(1));
-    expect(creations[0]).toMatchObject({ sessionId: "sess_1", nodeId: "node_1", confirmed: true, prompt: "海上灯塔" });
     await screen.findByTestId("image-job-e1");
-    fireEvent.click(screen.getByLabelText("会话图片"));
+    expect(screen.queryByLabelText("会话图片")).toBeNull();
     expect((await screen.findAllByText("下载")).length).toBeGreaterThan(0);
-    expect(creations).toHaveLength(1);
+    fireEvent.click(await screen.findByTestId("composer-tools-btn"));
+    await screen.findByTestId("session-image-tool-section");
+    fireEvent.click(screen.getByTestId("session-image-tool-off"));
+    await waitFor(() => expect(prefSaves).toHaveLength(1));
+    expect(prefSaves[0]).toMatchObject({ sessionId: "sess_1", allowModel: false });
   });
 
   it.each([

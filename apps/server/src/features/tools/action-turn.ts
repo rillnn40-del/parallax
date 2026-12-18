@@ -2,7 +2,7 @@ import { imageGrant } from "../media/policy.ts";
 import { imageAction } from "../media/tool.ts";
 import type { ImageJobs } from "../media/jobs.ts";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
-import type { ToolResultContent } from "@parallax/shared";
+import type { ImageSource, ToolResultContent } from "@parallax/shared";
 import type { SqliteDb } from "../../db/database.ts";
 import { McpDeclarationBudget } from "../mcp/declaration-budget.ts";
 import { argumentGuard } from "../mcp/arguments.ts";
@@ -30,7 +30,9 @@ import type { TurnResult } from "./results.ts";
 import type { ActionGrant } from "./policy.ts";
 
 type Capture = NonNullable<ReturnType<McpConnections["capture"]>>;
-type Context = Pick<ActionPlan, "emit" | "signal" | "deadlineAtMs">;
+type Context = Pick<ActionPlan, "emit" | "signal" | "deadlineAtMs"> & {
+  readonly getImageSources?: () => readonly ImageSource[] | undefined;
+};
 export interface ActionSource {
   imageJobs?: ImageJobs;
   executions: ExecutionService;
@@ -131,7 +133,14 @@ export function captureActions(source: ActionSource, sessionId: string, leaf: st
         : [];
     return {
       image: image && source.imageJobs && image.leaf === leaf
-        ? imageAction(source.imageJobs, image, { ...context, turnId, canProceed }, claimed) : undefined,
+        ? imageAction(
+            source.imageJobs,
+            image,
+            { ...context, turnId, canProceed },
+            claimed,
+            (index) => context.getImageSources?.()?.[index - 1]?.id,
+          )
+        : undefined,
       clock: clock && clockAction(clock, context, {
         onArgumentRejected: markArgumentRejected,
         onPolicyChanged: markPolicyChanged,

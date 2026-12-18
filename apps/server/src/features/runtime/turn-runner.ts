@@ -297,7 +297,14 @@ export class TurnRunner {
     const retryPolicy = createTurnRetryPolicy(mode);
     const mutedLoreIds = new Set(samplingParams.mutedLoreEntryIds ?? []);
     const enabled = mode === "turn" && !disableTools;
-    const actions = enabled ? args.actions?.prepare({ emit, signal: watchdog.signal, deadlineAtMs: watchdog.deadlineAtMs }) : undefined;
+    const actions = enabled
+      ? args.actions?.prepare({
+          emit,
+          signal: watchdog.signal,
+          deadlineAtMs: watchdog.deadlineAtMs,
+          getImageSources: () => imageSources,
+        })
+      : undefined;
     const turnTools = createTurnTools(
       retrievalRuntime,
       enabled ? this.deps.tools : undefined,

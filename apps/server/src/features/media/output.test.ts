@@ -13,7 +13,11 @@ import { parseSseTranscript } from "../runtime/sse-test-helpers.ts";
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const close of cleanups.splice(0)) await close(); });
 
-async function setup(modelTool = false) {
+async function setup(
+  modelTool = false,
+  toolArgs: Record<string, unknown> = { prompt: "海上灯塔" },
+  imageInlineWaitMs?: number,
+) {
   const dir = mkdtempSync(join(tmpdir(), "image-jobs-"));
   const dbPath = join(dir, "parallax.db");
   const calls: { url: string; init?: RequestInit }[] = [];
@@ -21,14 +25,14 @@ async function setup(modelTool = false) {
   const lookupFn = async () => [{ address: "93.184.216.34", family: 4 as const }];
   const ok = () => Response.json({ data: [{ b64_json: png.toString("base64") }] });
   const remote = { respond: async (_signal?: AbortSignal | null) => ok() };
-  const start = () => createServerRuntime({ dbPath, lookupFn, outboundFetchImpl: async (url, init) => {
+  const start = () => createServerRuntime({ dbPath, lookupFn, imageInlineWaitMs, outboundFetchImpl: async (url, init) => {
     calls.push({ url: String(url), init });
     if (modelTool && String(url).endsWith("/chat/completions")) {
-      const first = calls.length === 1;
+      const first = calls.filter(c => c.url.endsWith("/chat/completions")).length === 1;
       const chunk = { id: "chatcmpl-fixture", object: "chat.completion.chunk", model: "gpt-4o", created: 1,
         choices: [{ index: 0, delta: first
           ? { role: "assistant", tool_calls: [{ index: 0, id: "call_1", type: "function", function: {
-            name: "generate_image", arguments: JSON.stringify({ prompt: "海上灯塔" }) } }] }
+            name: "generate_image", arguments: JSON.stringify(toolArgs) } }] }
           : { role: "assistant", content: "已提交绘图请求" }, finish_reason: first ? "tool_calls" : "stop" }] };
       return new Response("data: " + JSON.stringify(chunk) + "\n\ndata: [DONE]\n\n", { headers: { "Content-Type": "text/event-stream" } });
     }
@@ -48,7 +52,7 @@ async function setup(modelTool = false) {
   bindSlot(db, "image", { modelId: "gpt-image-1", providerId: provider.id });
   const query = "?sessionId=" + sessionId;
   const list = async () => (await run.app.request("/api/media/jobs" + query)).json() as Promise<{
-    targetVersion: string; items: { executionId: string; nodeId: string; status: string; image?: { id: string } }[];
+    allowModel: boolean; targetVersion: string; items: { executionId: string; nodeId: string; status: string; image?: { id: string } }[];
   }>;
   const payload = { sessionId, nodeId, prompt: "测试海岛", requestId: randomUUID(), confirmed: true, targetVersion: (await list()).targetVersion };
   const avatar = "characters/" + card.id + "/avatar";
@@ -136,16 +140,36 @@ it("cancels queued jobs and ignores late completion after node deletion", async 
   expect((await h.list()).items).toEqual([]);
 });
 
-it("does not declare image generation before session consent", async () => {
-  const h = await setup();
+it("declares image generation by default in assistant sessions, suppresses it when disabled, and forwards referenceIndex to edits", async () => {
+  const h = await setup(false);
   bindSlot(h.run.db, "chat", { providerId: h.provider.id, modelId: "gpt-4o" });
-  const reply = await h.post("sessions/" + h.sessionId + "/turns", { content: "生成图片" });
-  expect(parseSseTranscript(await reply.text()).frames[0]?.type).toBe("meta");
+  expect((await h.list()).allowModel).toBe(true);
+  expect((await h.post("media/preferences", { sessionId: h.sessionId, targetVersion: h.payload.targetVersion,
+    allowModel: false, style: "" }, "PUT")).status).toBe(200);
+  const disabledReply = await h.post("sessions/" + h.sessionId + "/turns", { content: "生成图片" });
+  expect(parseSseTranscript(await disabledReply.text()).frames[0]?.type).toBe("meta");
   expect(String(h.calls[0]?.init?.body)).not.toContain("generate_image");
+
+  // Default-on assistant session with an attached image forwards referenceIndex: 1 to /images/edits
+  const hRef = await setup(true, { prompt: "水彩重绘", referenceIndex: 1 });
+  bindSlot(hRef.run.db, "chat", { providerId: hRef.provider.id, modelId: "gpt-4o" });
+  const uploaded = await hRef.run.app.request("/api/media" + hRef.query, {
+    method: "POST", headers: { "Content-Type": "image/png" }, body: new Uint8Array(hRef.png),
+  });
+  expect(uploaded.status).toBe(201);
+  const { id: attachedId } = await uploaded.json() as { id: string };
+  expect((await hRef.post("sessions/" + hRef.sessionId + "/tool-policy", { approvalMode: "auto", confirmAuto: true, expectedVersion: 0 }, "PATCH")).status).toBe(200);
+  const turn = await hRef.post("sessions/" + hRef.sessionId + "/turns", { content: "把这张图改成水彩", attachmentIds: [attachedId] });
+  expect(parseSseTranscript(await turn.text()).frames.at(-1)?.type).toBe("done");
+  // Fast image finishes inline before the assistant finishes replying
+  expect((await hRef.list()).items[0]?.status).toBe("succeeded");
+  const secondChatReq = hRef.calls.filter(c => c.url.endsWith("/chat/completions"))[1];
+  expect(String(secondChatReq?.init?.body)).toContain("图片已生成完成（16 × 12）");
+  expect(hRef.calls.some(c => c.url.includes("/images/edits"))).toBe(true);
 });
 
-it("gates image calls on approval, detaches after claim and binds the exact reply without replay", async () => {
-  const h = await setup(true);
+it("gates image calls on approval, detaches after inline wait timeout and binds the exact reply without replay", async () => {
+  const h = await setup(true, { prompt: "海上灯塔" }, 30);
   bindSlot(h.run.db, "chat", { providerId: h.provider.id, modelId: "gpt-4o" });
   let complete!: (res: Response) => void;
   h.remote.respond = () => new Promise(resolve => { complete = resolve; });

@@ -12,6 +12,7 @@ export const imageConflict = () => new AppError(409, "IMAGE_TARGET_CHANGED", "�
 export const unsupported = () => new AppError(400, "IMAGE_MODEL_UNAVAILABLE", "请先绑定支持图片生成的 OpenAI 兼容模型。");
 export const imageToolId = "media.generate";
 export const manualImageId = "media.manual";
+const DISABLED_TARGET = "__disabled__";
 
 export function imageDestination(db: SqliteDb) {
   const slot = resolveSlotProvider(db, "image");
@@ -35,7 +36,7 @@ export function settings(db: SqliteDb, sessionId: string) {
   return {
     target: slot?.label ?? null, canGrant, style: style?.style ?? "",
     targetVersion: hash([sessionId, slot?.id, pref?.version, style?.version]),
-    allowModel: !!slot && canGrant && pref?.target === slot.id,
+    allowModel: !!slot && canGrant && pref?.target !== DISABLED_TARGET,
   };
 }
 
@@ -55,7 +56,7 @@ export function savePreferences(db: SqliteDb, input: ImagePreferenceInput) {
         DO UPDATE SET style=excluded.style,version=version+1`).run(ctx.characterId, style);
     }
     conn.prepare(`INSERT INTO image_preferences VALUES(?,?,1) ON CONFLICT(session_id)
-      DO UPDATE SET target=excluded.target,version=version+1`).run(sessionId, allowModel ? slot!.id : null);
+      DO UPDATE SET target=excluded.target,version=version+1`).run(sessionId, allowModel ? slot!.id : DISABLED_TARGET);
     return settings(conn, sessionId);
   });
 }
@@ -63,8 +64,7 @@ export function savePreferences(db: SqliteDb, input: ImagePreferenceInput) {
 export function imageGrant(db: SqliteDb, sessionId: string, manual: boolean): ActionGrant | null {
   const ctx = getSessionToolContext(db, sessionId);
   if (!ctx?.leaf) return null;
-  if (!manual && (ctx.assistantProfile === "rp" ||
-    !db.prepare("SELECT 1 FROM image_preferences WHERE session_id=? AND target IS NOT NULL").get(sessionId))) return null;
+  if (!manual && ctx.assistantProfile === "rp") return null;
   const config = settings(db, sessionId);
   if (!config.target || (!manual && !config.allowModel)) return null;
   const approval = readApprovalMode(db, sessionId);
