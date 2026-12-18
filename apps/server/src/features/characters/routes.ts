@@ -40,11 +40,7 @@ export function createCharacterRoutes(deps: CharacterServiceDeps) {
   const importBodyLimit = bodyLimit({
     maxSize: MAX_CHARACTER_CARD_BYTES + MULTIPART_ENVELOPE_HEADROOM_BYTES,
     onError: () => {
-      throw new AppError(
-        413,
-        "PAYLOAD_TOO_LARGE",
-        "Character card file exceeds the 20 MB maximum size limit.",
-      );
+      throw new AppError(413, "PAYLOAD_TOO_LARGE", CHARACTER_CARD_TOO_LARGE_MSG);
     },
   });
 
@@ -67,22 +63,6 @@ export function createCharacterRoutes(deps: CharacterServiceDeps) {
       const contentType = (c.req.header("content-type") ?? "").toLowerCase();
 
       if (contentType.includes("multipart/form-data")) {
-        const contentLengthHeader = c.req.header("content-length");
-        if (contentLengthHeader !== null) {
-          const parsedLength = Number(contentLengthHeader);
-          if (
-            Number.isFinite(parsedLength) &&
-            parsedLength >
-              MAX_CHARACTER_CARD_BYTES + MULTIPART_ENVELOPE_HEADROOM_BYTES
-          ) {
-            throw new AppError(
-              413,
-              "PAYLOAD_TOO_LARGE",
-              "Character card file exceeds the 20 MB maximum size limit.",
-            );
-          }
-        }
-
         let formData: FormData;
         try {
           formData = await c.req.raw.formData();
@@ -108,11 +88,7 @@ export function createCharacterRoutes(deps: CharacterServiceDeps) {
         }
 
         if (fileEntry.size > MAX_CHARACTER_CARD_BYTES) {
-          throw new AppError(
-            413,
-            "PAYLOAD_TOO_LARGE",
-            "Character card file exceeds the 20 MB maximum size limit.",
-          );
+          throw new AppError(413, "PAYLOAD_TOO_LARGE", CHARACTER_CARD_TOO_LARGE_MSG);
         }
 
         const buffer = new Uint8Array(await fileEntry.arrayBuffer());

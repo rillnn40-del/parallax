@@ -26,13 +26,7 @@ import {
 } from "../navigation.ts";
 import { workspaceStorage } from "../shared/storage.ts";
 
-export interface UseWorkspaceNavigationOptions {
-  readonly initialFlashNodeId?: string | null;
-}
-
-export function useWorkspaceNavigation({
-  initialFlashNodeId = null,
-}: UseWorkspaceNavigationOptions = {}) {
+export function useWorkspaceNavigation() {
   const rawSearch = useSearch({ from: "/app" });
   const search = useMemo(
     () => parseWorkspaceSearch(rawSearch as Readonly<Record<string, unknown>>),
@@ -57,9 +51,7 @@ export function useWorkspaceNavigation({
   const [showMarginNotes, setShowMarginNotes] = useState<boolean>(() =>
     workspaceStorage.readShowMarginNotes(),
   );
-  const [flashNodeId, setFlashNodeId] = useState<string | null>(
-    initialFlashNodeId,
-  );
+  const [flashNodeId, setFlashNodeId] = useState<string | null>(null);
   const [pendingLorebookCharId, setPendingLorebookCharId] = useState<
     string | null
   >(null);

@@ -109,7 +109,6 @@ export {
   type ActorVisibleActiveMemorySummary,
   buildMemoryGraphPayload,
   buildUserFirstRetrievalQuery,
-  countActorVisibleActiveMemories,
   describeActorVisibleActiveMemories,
   hasPersistentActiveMemories,
   type MemoryMatchSource,
@@ -814,10 +813,12 @@ export async function updateMemory(
 
   // Re-embed outside transaction when content changed
   let nextEmbedding: EmbeddingResult | null | undefined;
+  let nextEmbeddingPending: number | undefined;
   if (contentChanged) {
+    const embeddingSlot = resolveEmbeddingSlot(deps);
     nextEmbedding = await requestEmbedding(
       nextContent,
-      resolveEmbeddingSlot(deps),
+      embeddingSlot,
       {
         fetchImpl: deps.fetchImpl,
         lookupFn: deps.lookupFn,
@@ -825,6 +826,10 @@ export async function updateMemory(
         taskType: "RETRIEVAL_DOCUMENT",
       },
     );
+    // Distinguish unbound slot (0) from transient embedding failure/timeout (1).
+    // Never retain stale mismatched vectors after content changes.
+    nextEmbeddingPending =
+      embeddingSlot !== null && nextEmbedding === null ? 1 : 0;
   }
 
   const vecAvailable =
@@ -892,6 +897,10 @@ export async function updateMemory(
           ? float32ToBuffer(nextEmbedding.vector)
           : null
         : current.embedding_blob;
+    const nextPending =
+      nextEmbeddingPending !== undefined
+        ? nextEmbeddingPending
+        : (current.embedding_pending ?? 0);
     const now = nextWriteTimestampMs();
 
     if (input.expectedVersion !== undefined) {
@@ -901,6 +910,7 @@ export async function updateMemory(
            SET content = ?, category = ?, salience = ?, is_global = ?, source_node_id = ?,
                epistemic_type = ?, holders_json = ?, is_loop_carryover = ?,
                embedding_model = ?, embedding_dim = ?, embedding_blob = ?,
+               embedding_pending = ?,
                version = version + 1, updated_at_ms = ?
            WHERE id = ? AND version = ?`,
         )
@@ -916,6 +926,7 @@ export async function updateMemory(
           nextEmbeddingModel,
           nextEmbeddingDim,
           nextEmbeddingBlob,
+          nextPending,
           now,
           memoryId,
           input.expectedVersion,
@@ -934,6 +945,7 @@ export async function updateMemory(
            SET content = ?, category = ?, salience = ?, is_global = ?, source_node_id = ?,
                epistemic_type = ?, holders_json = ?, is_loop_carryover = ?,
                embedding_model = ?, embedding_dim = ?, embedding_blob = ?,
+               embedding_pending = ?,
                version = version + 1, updated_at_ms = ?
            WHERE id = ?`,
         )
@@ -949,6 +961,7 @@ export async function updateMemory(
           nextEmbeddingModel,
           nextEmbeddingDim,
           nextEmbeddingBlob,
+          nextPending,
           now,
           memoryId,
         );
@@ -1337,7 +1350,7 @@ export async function reindexMemories(
         );
         const updateStmt = conn.prepare(
           `UPDATE memories
-           SET embedding_model = ?, embedding_dim = ?, embedding_blob = ?, updated_at_ms = ?
+           SET embedding_model = ?, embedding_dim = ?, embedding_blob = ?, embedding_pending = ?, updated_at_ms = ?
            WHERE id = ?`,
         );
         const deleteFtsStmt = conn.prepare(
@@ -1397,6 +1410,7 @@ export async function reindexMemories(
             item.embedding?.model ?? null,
             item.embedding?.dim ?? null,
             blob,
+            item.embedding !== null || resolved === null ? 0 : 1,
             now,
             current.id,
           );
@@ -1494,7 +1508,7 @@ export async function reindexMemories(
           );
           const updateStmt = conn.prepare(
             `UPDATE memories
-             SET embedding_model = ?, embedding_dim = ?, embedding_blob = ?, updated_at_ms = ?
+             SET embedding_model = ?, embedding_dim = ?, embedding_blob = ?, embedding_pending = 0, updated_at_ms = ?
              WHERE id = ?`,
           );
           const deleteFtsStmt = conn.prepare(

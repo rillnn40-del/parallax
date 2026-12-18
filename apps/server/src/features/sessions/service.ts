@@ -20,7 +20,7 @@ import * as v from "valibot";
 import type { SqliteDb } from "../../db/database.ts";
 import { runImmediateTransaction } from "../../db/database.ts";
 import { AppError } from "../../lib/errors.ts";
-import { createId } from "../../lib/ids.ts";
+import { createId, nextWriteTimestampMs } from "../../lib/ids.ts";
 import {
   getCharacterById,
 } from "../characters/service.ts";
@@ -100,9 +100,6 @@ export interface SessionServiceDeps
     sessionId: string,
   ) => void;
   readonly isSessionStreaming?: (sessionId: string) => boolean;
-  readonly abortSessionStream?: (sessionId: string) => boolean;
-  readonly isSleepPending?: (sessionId: string) => boolean;
-  readonly preemptSleep?: (sessionId: string) => void;
 }
 
 export interface SessionSummaryRow {
@@ -139,14 +136,7 @@ export const SESSION_SUMMARY_SELECT = `
   FROM sessions s
 `;
 
-let lastWriteTimestampMs = 0;
-
-export function nextWriteTimestampMs(): number {
-  const now = Date.now();
-  lastWriteTimestampMs =
-    now > lastWriteTimestampMs ? now : lastWriteTimestampMs + 1;
-  return lastWriteTimestampMs;
-}
+export { nextWriteTimestampMs };
 
 /** Reads the internal derived session-level small-book static prefix lock. */
 export function getSessionStaticLoreLock(

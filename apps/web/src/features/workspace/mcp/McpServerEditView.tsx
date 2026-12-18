@@ -789,7 +789,7 @@ function McpServerEditFormBody({
   );
   const connActionBlockedReason = !initialServer?.trusted
     ? "请先确认信任当前配置，再测试或连接服务"
-    : isDirty
+    : isSecurityConfigDirty
       ? "请先保存或放弃未保存改动，再操作服务连接"
       : undefined;
   const isConnPrimaryBusy =

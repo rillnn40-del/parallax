@@ -18,12 +18,10 @@ export function createToolBudgetGuards(options?: {
   readonly maxRounds?: number;
   readonly maxSearchCalls?: number;
   readonly maxReadCalls?: number;
-  readonly maxTotalCalls?: number;
 }): ToolBudgetGuards {
   const maxRounds = options?.maxRounds ?? DEFAULT_MAX_TOOL_ROUNDS;
   const maxSearchCalls = options?.maxSearchCalls ?? DEFAULT_MAX_SEARCH_CALLS;
   const maxReadCalls = options?.maxReadCalls ?? DEFAULT_MAX_READ_CALLS;
-  const explicitMaxTotal = options?.maxTotalCalls;
   let completedRounds = 0;
   let executedCalls = 0;
   let searchCalls = 0;
@@ -36,16 +34,6 @@ export function createToolBudgetGuards(options?: {
           block: true,
           reason: `已达本轮查档轮次上限（${String(maxRounds)} 轮），请立即基于已有信息撰写正文。`,
         };
-      }
-      if (explicitMaxTotal !== undefined) {
-        if (executedCalls >= explicitMaxTotal) {
-          return {
-            block: true,
-            reason: `已达本轮查档次数上限（${String(explicitMaxTotal)} 次），请立即基于已有信息撰写正文。`,
-          };
-        }
-        executedCalls += 1;
-        return undefined;
       }
       const toolName = ctx.toolCall.name;
       if (toolName === "search_archive") {
@@ -92,9 +80,7 @@ export function createToolBudgetGuards(options?: {
     },
     isBudgetExhausted: () =>
       completedRounds >= maxRounds ||
-      (explicitMaxTotal !== undefined
-        ? executedCalls >= explicitMaxTotal
-        : searchCalls >= maxSearchCalls && readCalls >= maxReadCalls),
+      (searchCalls >= maxSearchCalls && readCalls >= maxReadCalls),
     shouldStripTools: () => completedRounds > maxRounds,
     reset: () => {
       completedRounds = 0;

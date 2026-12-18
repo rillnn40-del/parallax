@@ -182,17 +182,11 @@ export function expandHistoryWithNativeToolExchanges(args: {
   readonly currentModel: Model<Api>;
   readonly declaredNames?: ReadonlySet<string>;
   readonly now?: number;
-  readonly maxFreshnessTurns?: number;
-  readonly foldBlockTurns?: number;
 }): {
   readonly messages: AgentMessage[];
   readonly toolResultMeta: Map<string, HistoricalToolResultMeta>;
-  readonly recentlyReadLoreIds: Set<string>;
 } {
   const now = args.now ?? Date.now();
-  const maxFreshnessTurns =
-    args.maxFreshnessTurns ?? DEFAULT_TOOL_FRESHNESS_TURNS;
-  const foldBlockTurns = args.foldBlockTurns ?? DEFAULT_TOOL_FOLD_BLOCK_TURNS;
   const nodeById = new Map(args.ancestry.map((node) => [node.id, node]));
   const {
     indexByNodeId: ancestryAssistantIndexById,
@@ -210,7 +204,6 @@ export function expandHistoryWithNativeToolExchanges(args: {
 
   const messages: AgentMessage[] = [];
   const toolResultMeta = new Map<string, HistoricalToolResultMeta>();
-  const recentlyReadLoreIds = new Set<string>();
   let historyAssistantIdx = 0;
 
   for (let i = 0; i < totalMessages; i += 1) {
@@ -297,21 +290,6 @@ export function expandHistoryWithNativeToolExchanges(args: {
               totalTurns,
             });
           }
-          if (
-            tr.toolName === "read_entry" &&
-            !tr.isError &&
-            !isHistoricalToolTurnExpired({
-              turnsAgo,
-              turnIndex,
-              totalTurns,
-              maxFreshnessTurns,
-              foldBlockTurns,
-            })
-          ) {
-            for (const id of entryIds) {
-              recentlyReadLoreIds.add(id);
-            }
-          }
           const resultMsg: ToolResultMessage = {
             role: "toolResult",
             toolCallId: tr.toolCallId,
@@ -345,7 +323,7 @@ export function expandHistoryWithNativeToolExchanges(args: {
     messages.push(assistantTextMsg);
   }
 
-  return { messages, toolResultMeta, recentlyReadLoreIds };
+  return { messages, toolResultMeta };
 }
 
 export function createRetrievalTransformContext(args: {

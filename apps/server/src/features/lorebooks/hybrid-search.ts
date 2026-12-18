@@ -160,11 +160,11 @@ function estimateEntryTokens(
 }
 
 /**
- * Zero-LLM three-way hybrid lorebook recall:
+ * Zero-LLM hybrid lorebook recall:
  * 1. Exact JS cosine similarity over `lorebook_entry_embeddings` (strict model + dim
  *    match, gated by absolute `minCosine` BEFORE RRF).
- * 2. SQLite `lorebook_entries_fts` trigram BM25 (`title` / `keys_text` weighted above `content`).
- * 3. Lightweight exact substring fallback covering 2-char CJK words missed by trigrams.
+ * 2. Multi-field BM25F + RSF via `zh-bm25f-hybrid` (`title` / `keys` weighted above `content`).
+ * 3. Lightweight exact substring fallback covering 2-char CJK words and aliases.
  */
 export async function hybridSearchLorebooks(
   deps: HybridLoreSearchDeps,

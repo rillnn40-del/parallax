@@ -59,8 +59,3 @@ jobs:
 
       - name: Audit 3D isolation & embedded server smoke test
         run: pnpm check:build
-
-      - name: Run Windows verify.ps1 gate
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify.ps1

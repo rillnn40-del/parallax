@@ -10,36 +10,6 @@
   --color-canvas: var(--oa-canvas);
   --color-ink: var(--oa-ink-1);
 
-  --color-oa-canvas: var(--oa-canvas);
-  --color-oa-rail: var(--oa-rail);
-  --color-oa-lift: var(--oa-lift);
-  --color-oa-field: var(--oa-field);
-  --color-oa-fill-soft: var(--oa-fill-soft);
-  --color-oa-fill: var(--oa-fill);
-  --color-oa-fill-strong: var(--oa-fill-strong);
-
-  --color-oa-ink-1: var(--oa-ink-1);
-  --color-oa-ink-2: var(--oa-ink-2);
-  --color-oa-ink-3: var(--oa-ink-3);
-  --color-oa-ink-4: var(--oa-ink-4);
-
-  --color-oa-gold: var(--oa-gold);
-  --color-oa-gold-dim: var(--oa-gold-dim);
-  --color-oa-gold-soft: var(--oa-gold-soft);
-  --color-oa-gold-line: var(--oa-gold-line);
-
-  --color-oa-cyan: var(--oa-cyan);
-  --color-oa-cyan-soft: var(--oa-cyan-soft);
-  --color-oa-cyan-line: var(--oa-cyan-line);
-
-  --color-oa-ok: var(--oa-ok);
-  --color-oa-ok-soft: var(--oa-ok-soft);
-  --color-oa-warn: var(--oa-warn);
-  --color-oa-warn-soft: var(--oa-warn-soft);
-  --color-oa-danger: var(--oa-danger);
-  --color-oa-danger-soft: var(--oa-danger-soft);
-  --color-oa-danger-line: var(--oa-danger-line);
-
   --text-oa-micro: var(--oa-text-micro);
   --text-oa-meta: var(--oa-text-meta);
   --text-oa-ctl: var(--oa-text-ctl);
@@ -73,7 +43,6 @@
   --oa-scrim: rgba(0, 0, 0, 0.66);
 
   /* 2. Hairlines: affordance-first */
-  --oa-rail-line: rgba(255, 255, 255, 0.045);
   --oa-rule: rgba(255, 255, 255, 0.055);
   --oa-line-whisper: rgba(255, 255, 255, 0.06);
   --oa-axis: rgba(255, 255, 255, 0.10);
@@ -126,11 +95,9 @@
   --oa-r-card: 12px;
   --oa-r-panel: 16px;
   --oa-r-dock: 20px;
-  --oa-r-pill: 999px;
 
   /* 10. Fixed z-index scale */
   --oa-z-base: 1;
-  --oa-z-sticky: 10;
   --oa-z-fade: 15;
   --oa-z-float: 22;
   --oa-z-scrim: 30;
@@ -149,7 +116,6 @@
 
   /* 12. Layout proportions & optical centering */
   --oa-rail-w: 272px;
-  --oa-rail-half: 136px;
 
   /* 13. Typography scale (comfortable desktop CJK reading — Scheme A+) */
   --oa-text-micro: 12px;

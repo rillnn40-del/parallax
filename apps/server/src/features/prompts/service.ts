@@ -9,7 +9,7 @@ import type {
 } from "@parallax/shared";
 import { type SqliteDb, runImmediateTransaction } from "../../db/database.ts";
 import { AppError } from "../../lib/errors.ts";
-import { createId } from "../../lib/ids.ts";
+import { createId, nextWriteTimestampMs } from "../../lib/ids.ts";
 
 export type { PromptBlockDto, PromptPresetDto };
 
@@ -125,15 +125,6 @@ export const BUILTIN_PRESET_TEMPLATES: ReadonlyArray<BuiltinPromptPresetTemplate
       blocks: buildStandardPresetBlocks(CONCISE_DIALOGUE_MAIN_SYSTEM),
     },
   ];
-
-let lastWriteTimestampMs = 0;
-
-function nextWriteTimestampMs(): number {
-  const now = Date.now();
-  lastWriteTimestampMs =
-    now > lastWriteTimestampMs ? now : lastWriteTimestampMs + 1;
-  return lastWriteTimestampMs;
-}
 
 function mapBlockRow(row: PromptBlockRow): PromptBlockDto {
   return {

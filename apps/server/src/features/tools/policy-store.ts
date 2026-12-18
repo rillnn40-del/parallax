@@ -26,7 +26,7 @@ export function policyWriter(db: SqliteDb, target: PolicyTarget, version: number
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(scope, owner_id, tool_id) DO UPDATE SET
       choice = excluded.choice, fingerprint = excluded.fingerprint, version = excluded.version,
-      exchange_fingerprint = NULL, local_read_only = excluded.local_read_only`);
+      local_read_only = excluded.local_read_only`);
   return (def: Pick<CatalogTool, "toolId" | "fingerprint">, choice: ToolChoice, readOnly = false) => {
     upsert.run(target.scope, target.scope === "global" ? "" : target.id,
       target.scope === "character" ? target.id : null, target.scope === "session" ? target.id : null,

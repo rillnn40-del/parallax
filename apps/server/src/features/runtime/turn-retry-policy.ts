@@ -19,7 +19,6 @@ export type FailOpenRetryDecision =
 
 export interface TurnRetryPolicy {
   readonly toolsDowngradeUsed: () => boolean;
-  readonly budgetDowngradeUsed: () => boolean;
   readonly emptyProseRetryUsed: () => boolean;
   readonly markToolCallEmitted: () => void;
   readonly markToolsDowngradeUsed: () => void;
@@ -81,7 +80,6 @@ export function createTurnRetryPolicy(mode: TurnMode): TurnRetryPolicy {
 
   return {
     toolsDowngradeUsed: () => toolsDowngradeUsed,
-    budgetDowngradeUsed: () => budgetDowngradeUsed,
     emptyProseRetryUsed: () => emptyProseRetryUsed,
     markToolCallEmitted: () => {
       anyToolCallEmitted = true;

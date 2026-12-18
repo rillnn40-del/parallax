@@ -23,8 +23,8 @@ import {
   useRef,
   useState,
 } from "react";
-import { formatCalibratedRelativeTime } from "../../../lib/api.ts";
 import { queryKeys } from "../../../lib/queryKeys.ts";
+import { RelativeTimestamp } from "../chat/RelativeTimestamp.tsx";
 import {
   type StreamExecutionRecord,
   toolExecutionToStreamRecord,
@@ -148,7 +148,6 @@ export function WorkbenchRecordsTab({
 
   const queryClient = useQueryClient();
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const nowMs = Date.now();
 
   useEffect(() => {
     setImmediate("");
@@ -628,11 +627,10 @@ export function WorkbenchRecordsTab({
                     </div>
 
                     <span className="oa-tnum shrink-0 pt-0.5 text-oa-micro text-[var(--oa-ink-4)]">
-                      {formatCalibratedRelativeTime(
-                        row.sortTimeMs,
-                        nowMs,
-                        serverOffsetMs,
-                      )}
+                      <RelativeTimestamp
+                        targetMs={row.sortTimeMs}
+                        serverOffsetMs={serverOffsetMs}
+                      />
                     </span>
                   </div>
 

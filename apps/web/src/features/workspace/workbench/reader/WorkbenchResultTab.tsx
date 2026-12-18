@@ -31,7 +31,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { formatCalibratedRelativeTime } from "../../../../lib/api.ts";
+import { RelativeTimestamp } from "../../chat/RelativeTimestamp.tsx";
 import { ActionTooltip } from "../../shared/ActionTooltip.tsx";
 import { ConfirmDialog } from "../../shared/ConfirmDialog.tsx";
 import {
@@ -211,7 +211,6 @@ export function WorkbenchResultTab({
     readonly src: string;
     readonly alt: string;
   } | null>(null);
-  const nowMs = Date.now();
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const contentHostRef = useRef<HTMLDivElement | null>(null);
@@ -471,11 +470,10 @@ export function WorkbenchResultTab({
                 ) : null}
                 <span>·</span>
                 <span className="oa-tnum">
-                  {formatCalibratedRelativeTime(
-                    detail.createdAtMs,
-                    nowMs,
-                    serverOffsetMs,
-                  )}
+                  <RelativeTimestamp
+                    targetMs={detail.createdAtMs}
+                    serverOffsetMs={serverOffsetMs}
+                  />
                 </span>
               </div>
             ) : null}

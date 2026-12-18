@@ -1,27 +1,28 @@
-import type {
-  CreateLorebookEntryInput,
-  CreateLorebookInput,
-  EmbeddedCharacterBook,
-  LorebookDto,
-  LorebookEntryDto,
-  LorebookSourceKind,
-  LorebookStaticPrefixMode,
-  SelectiveLogic,
-  UpdateLorebookEntryInput,
-  UpdateLorebookInput,
+import {
+  type CreateLorebookEntryInput,
+  type CreateLorebookInput,
+  type EmbeddedCharacterBook,
+  type LorebookDto,
+  type LorebookEntryDto,
+  type LorebookSourceKind,
+  type LorebookStaticPrefixMode,
+  MAX_LOREBOOK_IMPORT_BYTES,
+  type SelectiveLogic,
+  type UpdateLorebookEntryInput,
+  type UpdateLorebookInput,
 } from "@parallax/shared";
 import type { SqliteDb } from "../../db/database.ts";
 import { runImmediateTransaction } from "../../db/database.ts";
 import { AppError } from "../../lib/errors.ts";
 import { sanitizeExportFilename } from "../../lib/http-transfer.ts";
-import { createId } from "../../lib/ids.ts";
+import { createId, nextWriteTimestampMs } from "../../lib/ids.ts";
 import {
   parseStandaloneLorebookJson,
   serializeStWorldInfoJson,
 } from "../../lib/st-book-codec.ts";
 import { getCharacterById } from "../characters/service.ts";
 
-export const MAX_LOREBOOK_IMPORT_BYTES = 5 * 1024 * 1024;
+export { MAX_LOREBOOK_IMPORT_BYTES };
 /**
  * Default per-book token budget used when imported SillyTavern embedded
  * `character_book` or standalone World Info JSON omits `token_budget`.
@@ -81,15 +82,6 @@ interface LorebookEntryRow {
   sticky: number;
   created_at_ms: number;
   updated_at_ms: number;
-}
-
-let lastWriteTimestampMs = 0;
-
-function nextWriteTimestampMs(): number {
-  const now = Date.now();
-  lastWriteTimestampMs =
-    now > lastWriteTimestampMs ? now : lastWriteTimestampMs + 1;
-  return lastWriteTimestampMs;
 }
 
 function clampInt(

@@ -79,7 +79,7 @@ it("upgrades 0034 without changing bindings, sessions or foreign keys", () => {
     expect(getSessionDetail(db, s.session.id).ancestry[0]?.content).toBe("原来的消息");
     expect(db.pragma("foreign_keys", { simple: true })).toBe(1);
     expect(db.pragma("foreign_key_check")).toEqual([]);
-    expect(db.prepare("SELECT max(version) FROM schema_migrations").pluck().get()).toBe(35);
+    expect(db.prepare("SELECT max(version) FROM schema_migrations").pluck().get()).toBe(MIGRATIONS.at(-1)?.version);
   } finally { closeDatabase(db); }
 });
 

@@ -22,6 +22,7 @@ import {
 } from "./embeddings.ts";
 import {
   SPARSE_SEMANTIC_EDGE_MAX_NODES,
+  type SafeAssociativeEdge,
   deriveSafeSparseSemanticEdges,
   isMemoryVisibleToActor,
   querySafeAssociativeEdges,
@@ -41,6 +42,64 @@ import {
   resolveEmbeddingSlot,
   tryInitSqliteVec,
 } from "./vec-store.ts";
+
+const SPARSE_EDGE_CACHE_MAX_ENTRIES = 16;
+const sparseEdgeCacheByDb = new WeakMap<
+  SqliteDb,
+  Map<string, readonly SafeAssociativeEdge[]>
+>();
+
+function getCachedSafeSparseSemanticEdges(
+  db: SqliteDb,
+  candidates: ReadonlyArray<{
+    readonly id: string;
+    readonly embedding: Float32Array;
+    readonly blob: Buffer;
+  }>,
+  explicitEdges: readonly SafeAssociativeEdge[],
+): readonly SafeAssociativeEdge[] {
+  if (candidates.length < 2) {
+    return [];
+  }
+  const hash = createHash("sha256");
+  for (const item of candidates) {
+    hash.update(item.id);
+    hash.update("\0");
+    hash.update(item.blob);
+    hash.update("\0");
+  }
+  hash.update("|edges|");
+  for (const edge of explicitEdges) {
+    hash.update(edge.sourceMemoryId);
+    hash.update("\0");
+    hash.update(edge.targetMemoryId);
+    hash.update("\0");
+  }
+  const cacheKey = hash.digest("hex");
+
+  let dbCache = sparseEdgeCacheByDb.get(db);
+  if (dbCache === undefined) {
+    dbCache = new Map();
+    sparseEdgeCacheByDb.set(db, dbCache);
+  }
+  const hit = dbCache.get(cacheKey);
+  if (hit !== undefined) {
+    // Refresh LRU order.
+    dbCache.delete(cacheKey);
+    dbCache.set(cacheKey, hit);
+    return hit;
+  }
+
+  const derived = deriveSafeSparseSemanticEdges(candidates, explicitEdges);
+  dbCache.set(cacheKey, derived);
+  if (dbCache.size > SPARSE_EDGE_CACHE_MAX_ENTRIES) {
+    const oldestKey = dbCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      dbCache.delete(oldestKey);
+    }
+  }
+  return derived;
+}
 
 export interface RetrieveMemoriesOptions {
   readonly sessionId: string;
@@ -331,25 +390,6 @@ export function describeActorVisibleActiveMemories(
     fingerprint,
     persistentOrOutOfWindowFingerprint,
   };
-}
-
-/**
- * Pure read-only count of active (non-superseded) ancestry memories visible to the
- * Actor epistemic firewall (`holders` includes `"*"` or `"char"`).
- * Used by the Archivist Skip Gate so `holders: ["user"]` secrets never trigger lookups.
- */
-export function countActorVisibleActiveMemories(
-  db: SqliteDb,
-  sessionId: string,
-  characterId: string,
-  ancestryNodeIds: readonly string[],
-): number {
-  return describeActorVisibleActiveMemories(
-    db,
-    sessionId,
-    characterId,
-    ancestryNodeIds,
-  ).count;
 }
 
 function escapeFtsTerm(raw: string): string {
@@ -1108,6 +1148,7 @@ export async function retrieveAncestryMemories(
     const semanticCandidates: Array<{
       readonly id: string;
       readonly embedding: Float32Array;
+      readonly blob: Buffer;
     }> = [];
     for (const row of candidates) {
       if (row.embedding_blob === null) {
@@ -1117,13 +1158,18 @@ export async function retrieveAncestryMemories(
         cachedReadOnlyVecById.get(row.id) ??
         bufferToReadOnlyFloat32(row.embedding_blob);
       if (vec !== null && vec.length > 0) {
-        semanticCandidates.push({ id: row.id, embedding: vec });
+        semanticCandidates.push({
+          id: row.id,
+          embedding: vec,
+          blob: row.embedding_blob,
+        });
         if (semanticCandidates.length >= SPARSE_SEMANTIC_EDGE_MAX_NODES) {
           break;
         }
       }
     }
-    const sparseSemanticEdges = deriveSafeSparseSemanticEdges(
+    const sparseSemanticEdges = getCachedSafeSparseSemanticEdges(
+      deps.db,
       semanticCandidates,
       explicitEdges,
     );

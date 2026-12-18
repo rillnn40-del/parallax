@@ -12,6 +12,7 @@ import { branchReferencesMigration } from "./branch-references-migration.ts";
 import { skillsMigration } from "./skills-migration.ts";
 import { workspaceWritesMigration } from "./workspace-writes-migration.ts";
 import { speechMigration } from "./speech-migration.ts";
+import { p11StabilityMigration } from "./p11-stability-migration.ts";
 import { imageJobsMigration } from "./image-jobs-migration.ts";
 import { documentsMigration } from "./documents-migration.ts";
 import { mediaMigration } from "./media-migration.ts";
@@ -1052,6 +1053,7 @@ export const MIGRATIONS: readonly Migration[] = [
   imageJobsMigration,
   documentsMigration,
   speechMigration,
+  p11StabilityMigration,
 ];
 
 export function runMigrations(

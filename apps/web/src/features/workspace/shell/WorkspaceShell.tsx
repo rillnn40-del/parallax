@@ -95,15 +95,12 @@ export type { DirtyGuardHandler } from "./useWorkspaceDirtyGuard.ts";
 export interface WorkspaceShellProps {
   /** Optional dirty guard injection for testability before R2–R4 edit forms mount. */
   readonly dirtyGuardOverride?: DirtyGuardHandler | null;
-  /** Optional initial node flash target (e.g. jump-to-source tests). */
-  readonly initialFlashNodeId?: string | null;
 }
 
 export function WorkspaceShell({
   dirtyGuardOverride = null,
-  initialFlashNodeId = null,
 }: WorkspaceShellProps = {}) {
-  const nav = useWorkspaceNavigation({ initialFlashNodeId });
+  const nav = useWorkspaceNavigation();
   const { search, commitNavigate } = nav;
 
   const guard = useWorkspaceDirtyGuard({

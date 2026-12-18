@@ -122,13 +122,6 @@ function redactDiagnosticSecrets(raw: string, extraSecret?: string): string {
     );
 }
 
-export function redactDiagnosticText(
-  raw: string,
-  extraSecret?: string,
-): string {
-  return redactDiagnosticSecrets(raw, extraSecret).replace(/[\r\n\t]+/g, " ");
-}
-
 function sliceDiffExcerpt(text: string, offset: number): string {
   const safeOffset = Math.max(0, Math.min(text.length, offset));
   const start = Math.max(0, safeOffset - DIFF_EXCERPT_BEFORE_CHARS);

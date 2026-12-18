@@ -114,22 +114,6 @@ export function createLorebookRoutes(deps: LorebookRouteDeps) {
       const queryName = readOptionalTrimmed(c.req.query("name"));
 
       if (contentType.includes("multipart/form-data")) {
-        const contentLengthHeader = c.req.header("content-length");
-        if (contentLengthHeader !== null) {
-          const parsedLength = Number(contentLengthHeader);
-          if (
-            Number.isFinite(parsedLength) &&
-            parsedLength >
-              MAX_LOREBOOK_IMPORT_BYTES + MULTIPART_ENVELOPE_HEADROOM_BYTES
-          ) {
-            throw new AppError(
-              413,
-              "PAYLOAD_TOO_LARGE",
-              LOREBOOK_TOO_LARGE_MSG,
-            );
-          }
-        }
-
         let formData: FormData;
         try {
           formData = await c.req.raw.formData();

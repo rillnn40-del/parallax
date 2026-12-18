@@ -10,6 +10,7 @@ import * as sqliteVec from "sqlite-vec";
 import * as v from "valibot";
 import type { SqliteDb } from "../../db/database.ts";
 import { AppError } from "../../lib/errors.ts";
+import { nextWriteTimestampMs } from "../../lib/ids.ts";
 import type { FetchImpl, LookupFn } from "../../lib/outbound.ts";
 import type { TaskTracker } from "../../lib/task-tracker.ts";
 import { resolveSlotProvider } from "../providers/service.ts";
@@ -46,6 +47,7 @@ export interface MemoryRow {
   embedding_model: string | null;
   embedding_dim: number | null;
   embedding_blob: Buffer | null;
+  embedding_pending?: number;
   version: number;
   created_at_ms: number;
   updated_at_ms: number;
@@ -65,14 +67,7 @@ export interface MemoryEdgeRow {
 export const SQL_IN_LIMIT = 900;
 
 const VEC_LOADED_BY_DB = new WeakMap<SqliteDb, boolean>();
-let lastWriteTimestampMs = 0;
-
-export function nextWriteTimestampMs(): number {
-  const now = Date.now();
-  lastWriteTimestampMs =
-    now > lastWriteTimestampMs ? now : lastWriteTimestampMs + 1;
-  return lastWriteTimestampMs;
-}
+export { nextWriteTimestampMs };
 
 export function clampUnit(value: number, fallback: number): number {
   if (!Number.isFinite(value)) {
@@ -164,6 +159,7 @@ export function memoryRowToDto(
     ...(isSuperseded !== undefined ? { isSuperseded } : {}),
     embeddingModel: row.embedding_model,
     embeddingDim: row.embedding_dim,
+    ...(row.embedding_pending === 1 ? { embeddingPending: true } : {}),
     version: row.version,
     createdAtMs: row.created_at_ms,
     updatedAtMs: row.updated_at_ms,

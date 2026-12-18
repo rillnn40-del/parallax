@@ -218,7 +218,7 @@ describe("S2 migration 0010, pre-migration backup, and orphan-free triggers", ()
            ('ent_g2', 'lbk_global', 'u3', '防波堤栈桥', '["木栈桥"]', '[]', '退潮时会露出锈蚀的系缆桩。', 1, 0, 0, 0, 0, 0, 0, 0, 0, 90, 'after_char', NULL, 0, ?, ?)`,
       ).run(now, now, now, now, now, now);
 
-      runMigrations(db);
+      runMigrations(db, MIGRATIONS.filter((m) => m.version <= 35));
 
       const modeRow = db
         .prepare("SELECT static_prefix_mode FROM lorebooks WHERE id = 'lbk_char'")
@@ -293,6 +293,21 @@ describe("S2 migration 0010, pre-migration backup, and orphan-free triggers", ()
       deleteCharacter(db, "char_1");
       expect(db.prepare("SELECT COUNT(*) AS n FROM lorebook_entries_fts").get()).toEqual({ n: 0 });
       expect(db.prepare("SELECT COUNT(*) AS n FROM lorebook_entry_embeddings").get()).toEqual({ n: 0 });
+
+      // Upgrading to migration 0036 drops unused lorebook_entries_fts and all 5 triggers cleanly.
+      runMigrations(db);
+      expect(
+        db
+          .prepare("SELECT name FROM sqlite_master WHERE name = 'lorebook_entries_fts'")
+          .all(),
+      ).toHaveLength(0);
+      expect(
+        db
+          .prepare(
+            "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE '%lore%fts%' OR name LIKE 'trg_lorebook_entries_after_%'",
+          )
+          .all(),
+      ).toHaveLength(0);
     } finally {
       closeDatabase(db);
     }

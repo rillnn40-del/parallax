@@ -6,6 +6,9 @@
   "files": [
     "src/**/*.ts",
     "!src/**/*.test.ts",
+    "!src/**/*-benchmark.ts",
+    "!src/**/*-test-helpers.ts",
+    "!src/**/__fixtures__/**",
     "assets/skills/**"
   ],
   "exports": {

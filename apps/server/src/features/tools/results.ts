@@ -41,8 +41,10 @@ export function invalidateEditedResultsInTx(db: SqliteDb, sessionId: string, nod
   invalidateEditedDocumentCitationsInTx(db, sessionId, nodeId);
 }
 
-// Do traversal, permission checks, decoding and hashing outside the write lock.
-// No yield on this connection; fence intervening WAL commits by other writers.
+// Run traversal, permission checks, decoding and hashing outside the write lock to keep
+// BEGIN IMMEDIATE < 5ms. Because another connection/process could commit between validation
+// and lock acquisition, compare `PRAGMA main.data_version` inside BEGIN IMMEDIATE and fail
+// closed with 409 TOOL_RESULT_CONFLICT if the database changed underneath us.
 function writeChecked<T>(db: SqliteDb, validate: () => T, write: (conn: SqliteDb, checked: T) => void) {
   try {
     const version = db.pragma("main.data_version", { simple: true });

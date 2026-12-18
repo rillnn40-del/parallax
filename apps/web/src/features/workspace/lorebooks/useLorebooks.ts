@@ -1,11 +1,12 @@
-import type {
-  CreateLorebookEntryInput,
-  CreateLorebookInput,
-  LorebookDto,
-  LorebookEntryDto,
-  SelectiveLogic,
-  UpdateLorebookEntryInput,
-  UpdateLorebookInput,
+import {
+  MAX_LOREBOOK_IMPORT_BYTES,
+  type CreateLorebookEntryInput,
+  type CreateLorebookInput,
+  type LorebookDto,
+  type LorebookEntryDto,
+  type SelectiveLogic,
+  type UpdateLorebookEntryInput,
+  type UpdateLorebookInput,
 } from "@parallax/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useRef, useState } from "react";
@@ -23,7 +24,7 @@ import { useAppToast } from "../shared/AppToastProvider.tsx";
 import { triggerBlobDownload } from "../shared/Primitives.tsx";
 import type { SearchScope } from "../shared/ScopedSearchInput.tsx";
 
-export const MAX_LOREBOOK_IMPORT_BYTES = 5 * 1024 * 1024;
+export { MAX_LOREBOOK_IMPORT_BYTES };
 export const LOREBOOK_PAGE_SIZE = 30;
 export const LOREBOOK_COMPACT_THRESHOLD = 10;
 
@@ -300,8 +301,8 @@ export function useLorebooks(options?: UseLorebooksOptions) {
 
   const patchBookInCache = useCallback(
     (lorebookId: string, updater: (book: LorebookDto) => LorebookDto) => {
-      queryClient.setQueryData<LorebooksListResponse>(
-        queryKeys.lorebooks(null),
+      queryClient.setQueriesData<LorebooksListResponse>(
+        { queryKey: queryKeys.lorebooksRoot() },
         (prev) => {
           if (!prev) {
             return prev;
@@ -596,7 +597,9 @@ export function useLorebooks(options?: UseLorebooksOptions) {
           entries: book.entries.map((e) => (e.id === entryId ? updated : e)),
         }));
         onIndexActivityRef.current?.(lorebookId, "background");
-        await invalidateLorebooks();
+        await queryClient.invalidateQueries({
+          queryKey: queryKeys.promptInspectorRoot(),
+        });
         toast.success("已保存词条改动");
         return { ok: true, entry: updated };
       } catch (err) {
@@ -608,7 +611,7 @@ export function useLorebooks(options?: UseLorebooksOptions) {
         return { ok: false, message: msg };
       }
     },
-    [invalidateLorebooks, patchBookInCache, toast],
+    [patchBookInCache, queryClient, toast],
   );
 
   const toggleEntryEnabledOptimistic = useCallback(

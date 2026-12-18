@@ -184,29 +184,17 @@ export class ThinkStreamSplitter {
  * Strips all `<think>`, `<thought>`, and `<thinking>` blocks (case-insensitive,
  * multiline), orphan leading close tags (including preceding implicit thinking),
  * unclosed trailing open blocks, and stray closing tags.
- * Guarantees 100% of prior turns' thinking is removed from inter-turn history.
+ * Reuses `ThinkStreamSplitter` directly so streaming and inter-turn history
+ * cleaning stay 100% consistent (including stray closing tags after visible prose).
  */
 export function stripThinkTags(text: string): string {
-  let working = text;
-  while (true) {
-    const firstTag = /<(\/?)(think|thought|thinking)>/i.exec(working);
-    if (!firstTag || firstTag[1] !== "/") {
-      break;
+  const splitter = new ThinkStreamSplitter();
+  const chunks = [...splitter.push(text), ...splitter.flush()];
+  let out = "";
+  for (const chunk of chunks) {
+    if (chunk.kind === "text") {
+      out += chunk.delta;
     }
-    working = working.slice(firstTag.index + firstTag[0].length);
   }
-
-  const withoutClosed = working.replace(
-    /<(think|thought|thinking)>[\s\S]*?<\/\1>/gi,
-    "",
-  );
-  const withoutUnclosed = withoutClosed.replace(
-    /<(?:think|thought|thinking)>[\s\S]*$/i,
-    "",
-  );
-  const withoutStrayClose = withoutUnclosed.replace(
-    /<\/(?:think|thought|thinking)>/gi,
-    "",
-  );
-  return withoutStrayClose.trim();
+  return out.trim();
 }

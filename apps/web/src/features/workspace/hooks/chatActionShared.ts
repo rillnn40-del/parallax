@@ -53,16 +53,10 @@ export function useSessionCacheHelpers() {
     [queryClient],
   );
 
-  const invalidateSessionQueries = useCallback(
-    async (sessionId: string) => {
-      await Promise.all([
+  const invalidateSessionSecondaryQueries = useCallback(
+    (sessionId: string) =>
+      Promise.all([
         queryClient.invalidateQueries({ queryKey: queryKeys.usage() }),
-        queryClient.invalidateQueries({
-          queryKey: queryKeys.sessionDetail(sessionId),
-        }),
-        queryClient.invalidateQueries({
-          queryKey: queryKeys.sessionDocumentsRoot(sessionId),
-        }),
         queryClient.invalidateQueries({
           queryKey: queryKeys.sessionMemories(sessionId),
         }),
@@ -81,9 +75,20 @@ export function useSessionCacheHelpers() {
         queryClient.invalidateQueries({
           queryKey: queryKeys.bootstrap(),
         }),
+      ]),
+    [queryClient],
+  );
+
+  const invalidateSessionQueries = useCallback(
+    async (sessionId: string) => {
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.sessionDetail(sessionId),
+        }),
+        invalidateSessionSecondaryQueries(sessionId),
       ]);
     },
-    [queryClient],
+    [invalidateSessionSecondaryQueries, queryClient],
   );
 
   const refreshSessionAfterStream = useCallback(
@@ -91,29 +96,9 @@ export function useSessionCacheHelpers() {
       await queryClient.invalidateQueries({
         queryKey: queryKeys.sessionDetail(sessionId),
       });
-      void Promise.all([
-        queryClient.invalidateQueries({ queryKey: queryKeys.usage() }),
-        queryClient.invalidateQueries({
-          queryKey: queryKeys.sessionMemories(sessionId),
-        }),
-        queryClient.invalidateQueries({
-          queryKey: queryKeys.sessionDocumentsRoot(sessionId),
-        }),
-        queryClient.invalidateQueries({
-          queryKey: queryKeys.sessionToolPolicy(sessionId),
-        }),
-        queryClient.invalidateQueries({
-          queryKey: queryKeys.sessionToolExecutions(sessionId),
-        }),
-        queryClient.resetQueries({
-          queryKey: queryKeys.sessionToolResults(sessionId),
-        }),
-        queryClient.invalidateQueries({
-          queryKey: queryKeys.bootstrap(),
-        }),
-      ]);
+      void invalidateSessionSecondaryQueries(sessionId);
     },
-    [queryClient],
+    [invalidateSessionSecondaryQueries, queryClient],
   );
 
   return {

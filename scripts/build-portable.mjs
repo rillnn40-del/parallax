@@ -106,18 +106,437 @@ function assertZeroSymlinks(rootDir) {
   }
 }
 
-function removeMatchingFiles(rootDir, predicate) {
+function removeMatchingEntries(rootDir, filePredicate, dirPredicate = () => false) {
   const stack = [rootDir];
   while (stack.length > 0) {
     const current = stack.pop();
     for (const entry of readdirSync(current, { withFileTypes: true })) {
       const fullPath = join(current, entry.name);
       if (entry.isDirectory()) {
-        stack.push(fullPath);
-      } else if (entry.isFile() && predicate(entry.name, fullPath)) {
+        if (dirPredicate(entry.name, fullPath)) {
+          rmSync(fullPath, { recursive: true, force: true });
+        } else {
+          stack.push(fullPath);
+        }
+      } else if (entry.isFile() && filePredicate(entry.name, fullPath)) {
         rmSync(fullPath, { force: true });
       }
     }
+  }
+}
+
+function isDevOrEvalFileName(name) {
+  return (
+    name.endsWith(".test.ts") ||
+    name.endsWith("-benchmark.ts") ||
+    name.endsWith("-test-helpers.ts") ||
+    name.startsWith("eval-")
+  );
+}
+
+function assertNoDevOrEvalFiles(serverDir) {
+  const forbidden = [];
+  const stack = [serverDir];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      const fullPath = join(current, entry.name);
+      const rel = relative(serverDir, fullPath).replaceAll("\\", "/");
+      if (entry.isDirectory()) {
+        if (entry.name === "node_modules") {
+          continue;
+        }
+        if (entry.name === "__fixtures__" || entry.name === "test" || entry.name === "scripts") {
+          forbidden.push(rel);
+          continue;
+        }
+        stack.push(fullPath);
+      } else if (entry.isFile() && isDevOrEvalFileName(entry.name)) {
+        forbidden.push(rel);
+      }
+    }
+  }
+  if (forbidden.length > 0) {
+    throw new Error(
+      `Portable server bundle contains dev/test/eval files: ${forbidden.join(", ")}`,
+    );
+  }
+}
+
+function parseLockfileServerGraph() {
+  const lockText = readFileSync(join(REPO_ROOT, "pnpm-lock.yaml"), "utf8");
+  const lines = lockText.split(/\r?\n/);
+
+  /** @type {Map<string, string>} Direct server/shared prod deps: name -> clean version */
+  const directProdDeps = new Map();
+  /** @type {string[]} Root snapshot keys for BFS */
+  const rootSnapshotKeys = [];
+  /** @type {Map<string, string[]>} snapshotKey -> child snapshotKeys */
+  const snapshotEdges = new Map();
+
+  let section = null;
+  let currentImporter = null;
+  let currentDepGroup = null;
+  let currentDepName = null;
+  let currentSnapshot = null;
+  let currentSnapshotGroup = null;
+
+  const stripQuotes = (s) => s.replace(/^['"]|['"]$/g, "");
+  const stripPeers = (key) => {
+    const idx = key.indexOf("(");
+    return idx === -1 ? key : key.slice(0, idx);
+  };
+
+  for (const line of lines) {
+    if (line.length === 0 || line.startsWith("#")) {
+      continue;
+    }
+    if (!line.startsWith(" ")) {
+      section = line.startsWith("importers:")
+        ? "importers"
+        : line.startsWith("snapshots:")
+          ? "snapshots"
+          : null;
+      currentImporter = null;
+      currentDepGroup = null;
+      currentDepName = null;
+      currentSnapshot = null;
+      currentSnapshotGroup = null;
+      continue;
+    }
+
+    if (section === "importers") {
+      const importerMatch = /^  ([^ ].*?):\s*$/.exec(line);
+      if (importerMatch) {
+        currentImporter = stripQuotes(importerMatch[1]);
+        currentDepGroup = null;
+        currentDepName = null;
+        continue;
+      }
+      if (currentImporter !== "apps/server" && currentImporter !== "packages/shared") {
+        continue;
+      }
+      const groupMatch = /^    ([A-Za-z]+):\s*$/.exec(line);
+      if (groupMatch) {
+        currentDepGroup = groupMatch[1];
+        currentDepName = null;
+        continue;
+      }
+      if (currentDepGroup !== "dependencies") {
+        continue;
+      }
+      const depMatch = /^      ([^ ].*?):\s*$/.exec(line);
+      if (depMatch) {
+        currentDepName = stripQuotes(depMatch[1]);
+        continue;
+      }
+      const verMatch = /^        version:\s+(.+?)\s*$/.exec(line);
+      if (verMatch && currentDepName) {
+        const rawVer = stripQuotes(verMatch[1]);
+        if (!rawVer.startsWith("link:") && !rawVer.startsWith("file:")) {
+          directProdDeps.set(currentDepName, stripPeers(rawVer));
+          rootSnapshotKeys.push(`${currentDepName}@${rawVer}`);
+        }
+      }
+    } else if (section === "snapshots") {
+      const snapMatch = /^  ([^ ].*?):\s*(\{\})?\s*$/.exec(line);
+      if (snapMatch) {
+        currentSnapshot = stripQuotes(snapMatch[1]);
+        currentSnapshotGroup = null;
+        if (!snapshotEdges.has(currentSnapshot)) {
+          snapshotEdges.set(currentSnapshot, []);
+        }
+        continue;
+      }
+      if (!currentSnapshot) {
+        continue;
+      }
+      const groupMatch = /^    ([A-Za-z]+):\s*$/.exec(line);
+      if (groupMatch) {
+        currentSnapshotGroup = groupMatch[1];
+        continue;
+      }
+      if (
+        currentSnapshotGroup !== "dependencies" &&
+        currentSnapshotGroup !== "optionalDependencies"
+      ) {
+        continue;
+      }
+      const edgeMatch = /^      ([^:]+?):\s+(.+?)\s*$/.exec(line);
+      if (edgeMatch) {
+        const depName = stripQuotes(edgeMatch[1].trim());
+        const depVer = stripQuotes(edgeMatch[2].trim());
+        const headBeforeParen = stripPeers(depVer);
+        const childKey = headBeforeParen.includes("@")
+          ? depVer
+          : `${depName}@${depVer}`;
+        snapshotEdges.get(currentSnapshot).push(childKey);
+      }
+    }
+  }
+
+  // BFS over pnpm-lock.yaml snapshots to obtain the exact reachable closure of @parallax/server + @parallax/shared.
+  const visitedSnapshots = new Set();
+  const reachablePackageIds = new Set();
+  const queue = [...rootSnapshotKeys];
+  while (queue.length > 0) {
+    const key = queue.pop();
+    if (visitedSnapshots.has(key)) {
+      continue;
+    }
+    visitedSnapshots.add(key);
+    reachablePackageIds.add(stripPeers(key));
+    const children = snapshotEdges.get(key) ?? [];
+    for (const child of children) {
+      if (!visitedSnapshots.has(child)) {
+        queue.push(child);
+      }
+    }
+  }
+
+  return { directProdDeps, reachablePackageIds };
+}
+
+function pruneUnreachableWorkspacePackages(nodeModulesDir, reachablePackageIds) {
+  for (const entry of readdirSync(nodeModulesDir, { withFileTypes: true })) {
+    if (!entry.isDirectory() || entry.name.startsWith(".")) {
+      continue;
+    }
+    const fullPath = join(nodeModulesDir, entry.name);
+    if (entry.name.startsWith("@")) {
+      for (const scoped of readdirSync(fullPath, { withFileTypes: true })) {
+        const pkgDir = join(fullPath, scoped.name);
+        if (lstatSync(pkgDir).isSymbolicLink()) {
+          rmSync(pkgDir, { recursive: true, force: true });
+          continue;
+        }
+        if (!scoped.isDirectory()) {
+          continue;
+        }
+        const pkgJsonPath = join(pkgDir, "package.json");
+        if (!existsSync(pkgJsonPath)) {
+          continue;
+        }
+        const pkg = JSON.parse(readFileSync(pkgJsonPath, "utf8"));
+        const id = `${String(pkg.name ?? "")}@${String(pkg.version ?? "")}`;
+        if (!reachablePackageIds.has(id)) {
+          rmSync(pkgDir, { recursive: true, force: true });
+        }
+      }
+      if (readdirSync(fullPath).length === 0) {
+        rmSync(fullPath, { recursive: true, force: true });
+      }
+    } else {
+      if (lstatSync(fullPath).isSymbolicLink()) {
+        rmSync(fullPath, { recursive: true, force: true });
+        continue;
+      }
+      const pkgJsonPath = join(fullPath, "package.json");
+      if (!existsSync(pkgJsonPath)) {
+        continue;
+      }
+      const pkg = JSON.parse(readFileSync(pkgJsonPath, "utf8"));
+      const id = `${String(pkg.name ?? "")}@${String(pkg.version ?? "")}`;
+      if (!reachablePackageIds.has(id)) {
+        rmSync(fullPath, { recursive: true, force: true });
+      }
+    }
+  }
+}
+
+function collectInstalledPackageJsonDirs(nodeModulesDir) {
+  /** @type {Array<{ name: string; version: string; relPath: string }>} */
+  const found = [];
+  const stack = [nodeModulesDir];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      if (!entry.isDirectory()) {
+        continue;
+      }
+      const fullPath = join(current, entry.name);
+      if (entry.name.startsWith("@")) {
+        for (const scoped of readdirSync(fullPath, { withFileTypes: true })) {
+          if (!scoped.isDirectory()) {
+            continue;
+          }
+          const pkgDir = join(fullPath, scoped.name);
+          const pkgJsonPath = join(pkgDir, "package.json");
+          if (existsSync(pkgJsonPath)) {
+            const pkg = JSON.parse(readFileSync(pkgJsonPath, "utf8"));
+            if (pkg.name && pkg.version) {
+              found.push({
+                name: String(pkg.name),
+                version: String(pkg.version),
+                relPath: relative(nodeModulesDir, pkgDir).replaceAll("\\", "/"),
+              });
+            }
+          }
+          const nestedNm = join(pkgDir, "node_modules");
+          if (existsSync(nestedNm)) {
+            stack.push(nestedNm);
+          }
+        }
+      } else {
+        const pkgJsonPath = join(fullPath, "package.json");
+        if (existsSync(pkgJsonPath)) {
+          const pkg = JSON.parse(readFileSync(pkgJsonPath, "utf8"));
+          if (pkg.name && pkg.version) {
+            found.push({
+              name: String(pkg.name),
+              version: String(pkg.version),
+              relPath: relative(nodeModulesDir, fullPath).replaceAll("\\", "/"),
+            });
+          }
+        }
+        const nestedNm = join(fullPath, "node_modules");
+        if (existsSync(nestedNm)) {
+          stack.push(nestedNm);
+        }
+      }
+    }
+  }
+  return found;
+}
+
+function assertLockfilePinnedDeploy(stageNodeModules, directProdDeps, reachablePackageIds) {
+  if (directProdDeps.size === 0 || reachablePackageIds.size === 0) {
+    throw new Error("Failed to parse dependency graph from pnpm-lock.yaml.");
+  }
+
+  const drifts = [];
+  for (const [depName, expectedVersion] of directProdDeps) {
+    const pkgPath = join(stageNodeModules, ...depName.split("/"), "package.json");
+    if (!existsSync(pkgPath)) {
+      drifts.push(`missing direct dependency ${depName}@${expectedVersion}`);
+      continue;
+    }
+    const actualVersion = String(JSON.parse(readFileSync(pkgPath, "utf8")).version ?? "");
+    if (actualVersion !== expectedVersion) {
+      drifts.push(
+        `${depName}: deployed ${actualVersion} !== pnpm-lock.yaml ${expectedVersion}`,
+      );
+    }
+  }
+
+  for (const installed of collectInstalledPackageJsonDirs(stageNodeModules)) {
+    if (installed.name === "@parallax/shared") {
+      continue;
+    }
+    const key = `${installed.name}@${installed.version}`;
+    if (!reachablePackageIds.has(key)) {
+      drifts.push(
+        `unpinned or web-only package ${key} (at ${installed.relPath}) not in @parallax/server lockfile closure`,
+      );
+    }
+  }
+
+  if (drifts.length > 0) {
+    throw new Error(
+      `Portable deploy drifted from pnpm-lock.yaml:\n  - ${drifts.join("\n  - ")}`,
+    );
+  }
+}
+
+function stageServerWithFrozenLockfile(stageDir, directProdDeps, reachablePackageIds) {
+  const stageWorkspace = `${stageDir}-workspace`;
+  rmSync(stageWorkspace, { recursive: true, force: true });
+  mkdirSync(join(stageWorkspace, "apps", "server"), { recursive: true });
+  mkdirSync(join(stageWorkspace, "apps", "web"), { recursive: true });
+  mkdirSync(join(stageWorkspace, "packages", "shared"), { recursive: true });
+
+  for (const rootFile of ["package.json", "pnpm-workspace.yaml", "pnpm-lock.yaml"]) {
+    copyFileSync(join(REPO_ROOT, rootFile), join(stageWorkspace, rootFile));
+  }
+  copyFileSync(
+    join(REPO_ROOT, "apps", "server", "package.json"),
+    join(stageWorkspace, "apps", "server", "package.json"),
+  );
+  copyFileSync(
+    join(REPO_ROOT, "apps", "web", "package.json"),
+    join(stageWorkspace, "apps", "web", "package.json"),
+  );
+  copyFileSync(
+    join(REPO_ROOT, "packages", "shared", "package.json"),
+    join(stageWorkspace, "packages", "shared", "package.json"),
+  );
+
+  try {
+    runChecked(
+      "pnpm",
+      [
+        "install",
+        "--prod",
+        "--frozen-lockfile",
+        "--offline",
+        "--filter",
+        "@parallax/server...",
+      ],
+      {
+        cwd: stageWorkspace,
+        shell: IS_WIN,
+        env: {
+          ...process.env,
+          npm_config_node_linker: "hoisted",
+        },
+      },
+    );
+
+    mkdirSync(stageDir, { recursive: true });
+    copyFileSync(
+      join(REPO_ROOT, "apps", "server", "package.json"),
+      join(stageDir, "package.json"),
+    );
+    cpSync(join(REPO_ROOT, "apps", "server", "src"), join(stageDir, "src"), {
+      recursive: true,
+    });
+    if (existsSync(join(REPO_ROOT, "apps", "server", "assets"))) {
+      cpSync(
+        join(REPO_ROOT, "apps", "server", "assets"),
+        join(stageDir, "assets"),
+        { recursive: true },
+      );
+    }
+
+    const stageNodeModules = join(stageDir, "node_modules");
+    cpSync(join(stageWorkspace, "node_modules"), stageNodeModules, {
+      recursive: true,
+      verbatimSymlinks: true,
+    });
+
+    // Merge any server-scoped nested overrides (skipping workspace symlinks).
+    const serverScopedNm = join(stageWorkspace, "apps", "server", "node_modules");
+    if (existsSync(serverScopedNm)) {
+      for (const entry of readdirSync(serverScopedNm, { withFileTypes: true })) {
+        if (entry.name.startsWith(".")) {
+          continue;
+        }
+        const srcEntry = join(serverScopedNm, entry.name);
+        if (entry.name.startsWith("@") && entry.isDirectory()) {
+          for (const scoped of readdirSync(srcEntry, { withFileTypes: true })) {
+            const scopedSrc = join(srcEntry, scoped.name);
+            if (lstatSync(scopedSrc).isSymbolicLink()) {
+              continue;
+            }
+            const scopedDest = join(stageNodeModules, entry.name, scoped.name);
+            rmSync(scopedDest, { recursive: true, force: true });
+            mkdirSync(join(stageNodeModules, entry.name), { recursive: true });
+            cpSync(scopedSrc, scopedDest, { recursive: true });
+          }
+        } else if (!lstatSync(srcEntry).isSymbolicLink()) {
+          const destEntry = join(stageNodeModules, entry.name);
+          rmSync(destEntry, { recursive: true, force: true });
+          cpSync(srcEntry, destEntry, { recursive: true });
+        }
+      }
+    }
+
+    pruneUnreachableWorkspacePackages(stageNodeModules, reachablePackageIds);
+    prunePortableNodeModules(stageNodeModules);
+    buildCompiledSharedIntoNodeModules(stageNodeModules);
+    assertLockfilePinnedDeploy(stageNodeModules, directProdDeps, reachablePackageIds);
+  } finally {
+    rmSync(stageWorkspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 120 });
   }
 }
 
@@ -170,7 +589,7 @@ function prunePortableNodeModules(nodeModulesDir) {
   }
 
   // Strip TypeScript declaration files & sourcemaps not needed at runtime.
-  removeMatchingFiles(nodeModulesDir, (name) => {
+  removeMatchingEntries(nodeModulesDir, (name) => {
     return (
       name.endsWith(".d.ts") ||
       name.endsWith(".d.mts") ||
@@ -258,49 +677,41 @@ function writeWindowsLaunchers(bundleDir) {
     'if (-not [string]::IsNullOrWhiteSpace($HostAddress)) { $env:PARALLAX_HOST = $HostAddress.Trim() }',
     'if (-not [string]::IsNullOrWhiteSpace($DataDir)) { $env:PARALLAX_DATA_DIR = $DataDir.Trim() }',
     "",
-    "$dotenv = @{}",
-    '$envFile = Join-Path $RootDir ".env"',
-    "if (Test-Path -LiteralPath $envFile) {",
-    "  foreach ($line in (Get-Content -LiteralPath $envFile -Encoding UTF8)) {",
-    '    if ($line -match "^\\s*([A-Za-z_][A-Za-z0-9_]*)\\s*=\\s*(.*?)\\s*$") {',
-    "      $k = $Matches[1]",
-    '      $v = $Matches[2].Trim([char]34, [char]39)',
-    "      $dotenv[$k] = $v",
+    'Write-Host "==> Parallax 正在启动（监听地址由服务端实际绑定结果决定）" -ForegroundColor Cyan',
+    'Write-Host "==> 按 Ctrl+C 安全停止服务（数据默认保存在 data\\parallax.db）" -ForegroundColor DarkGray',
+    "",
+    "$psi = New-Object System.Diagnostics.ProcessStartInfo",
+    "$psi.FileName = $NodeExe",
+    '$psi.Arguments = "`"$ServerEntry`""',
+    "$psi.WorkingDirectory = $RootDir",
+    "$psi.UseShellExecute = $false",
+    "$psi.RedirectStandardOutput = $true",
+    "$psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8",
+    "",
+    "$proc = New-Object System.Diagnostics.Process",
+    "$proc.StartInfo = $psi",
+    "$browserOpened = $false",
+    "[void]$proc.Start()",
+    "try {",
+    "  while ($null -ne ($line = $proc.StandardOutput.ReadLine())) {",
+    "    Write-Host $line",
+    '    if (-not $NoBrowser -and -not $browserOpened -and $line -match "^\\[parallax-server\\] listening on (http://[^\\s]+)") {',
+    "      $browserOpened = $true",
+    "      $listenUrl = $Matches[1]",
+    '      $browserOrigin = $listenUrl -replace "^http://(0\\.0\\.0\\.0|\\[::\\]|::):", "http://127.0.0.1:"',
+    '      Start-Process "$browserOrigin/app"',
     "    }",
     "  }",
-    "}",
-    "",
-    '$effectiveHost = if ($env:PARALLAX_HOST) { $env:PARALLAX_HOST } elseif ($dotenv.ContainsKey("PARALLAX_HOST") -and $dotenv["PARALLAX_HOST"]) { $dotenv["PARALLAX_HOST"] } else { "127.0.0.1" }',
-    '$effectivePort = if ($env:PARALLAX_PORT) { $env:PARALLAX_PORT } elseif ($dotenv.ContainsKey("PARALLAX_PORT") -and $dotenv["PARALLAX_PORT"]) { $dotenv["PARALLAX_PORT"] } else { "3001" }',
-    '$healthUrl = "http://${effectiveHost}:${effectivePort}/api/healthz"',
-    '$appUrl = "http://${effectiveHost}:${effectivePort}/app"',
-    "",
-    'Write-Host "==> Parallax 正在启动 ($appUrl)" -ForegroundColor Cyan',
-    'Write-Host "==> 按 Ctrl+C 安全停止服务（数据保存在 data\\parallax.db）" -ForegroundColor DarkGray',
-    "",
-    "$browserTask = $null",
-    "if (-not $NoBrowser) {",
-    "  $browserTask = [powershell]::Create()",
-    "  [void]$browserTask.AddScript({",
-    "    param($hUrl, $aUrl)",
-    "    for ($i = 0; $i -lt 60; $i++) {",
-    "      Start-Sleep -Milliseconds 250",
-    "      try {",
-    "        $res = Invoke-WebRequest -UseBasicParsing -Uri $hUrl -TimeoutSec 2",
-    "        if ($res.StatusCode -eq 200) {",
-    "          Start-Process $aUrl",
-    "          break",
-    "        }",
-    "      } catch {}",
-    "    }",
-    "  }).AddArgument($healthUrl).AddArgument($appUrl)",
-    "  $null = $browserTask.BeginInvoke()",
-    "}",
-    "",
-    "try {",
-    '  & "$NodeExe" "$ServerEntry"',
+    "  $proc.WaitForExit()",
+    "  $exitCode = $proc.ExitCode",
     "} finally {",
-    "  if ($browserTask) { $browserTask.Dispose() }",
+    "  if (-not $proc.HasExited) {",
+    "    try { $proc.Kill() } catch {}",
+    "  }",
+    "  $proc.Dispose()",
+    "}",
+    "if ($exitCode -ne 0) {",
+    "  exit $exitCode",
     "}",
     "",
   ].join("\r\n");
@@ -492,10 +903,10 @@ async function cleanRoomSmokeTest(archivePath, bundleDirName) {
       );
     }
 
-    // Write a root .env inside extracted bundle to prove auto-loading works end-to-end.
+    // Write a root .env with inline comments & quoted values to prove server env-loader works end-to-end.
     writeFileSync(
       join(extractedBundle, ".env"),
-      `PARALLAX_HOST=127.0.0.1\nPARALLAX_PORT=${String(port)}\nPARALLAX_DATA_DIR=./data\n`,
+      `PARALLAX_HOST="127.0.0.1" # loopback\nPARALLAX_PORT=${String(port)} # ephemeral test port\nPARALLAX_DATA_DIR=./data\n`,
       "utf8",
     );
 
@@ -631,6 +1042,70 @@ async function cleanRoomSmokeTest(archivePath, bundleDirName) {
     } finally {
       await stopChild(child);
     }
+
+    if (IS_WIN) {
+      const ps1Path = join(extractedBundle, "start-parallax.ps1");
+      const psLogs = [];
+      const psChild = spawn(
+        "powershell",
+        [
+          "-NoProfile",
+          "-ExecutionPolicy",
+          "Bypass",
+          "-File",
+          ps1Path,
+          "-NoBrowser",
+        ],
+        {
+          cwd: extractedBundle,
+          env: {
+            ...minimalEnv,
+            PATH: `${join(process.env["SystemRoot"] ?? "C:\\Windows", "System32")};${join(process.env["SystemRoot"] ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0")}`,
+          },
+          stdio: ["ignore", "pipe", "pipe"],
+        },
+      );
+      psChild.stdout.on("data", (d) => psLogs.push(d.toString("utf8")));
+      psChild.stderr.on("data", (d) => psLogs.push(d.toString("utf8")));
+      try {
+        let psHealthy = false;
+        const psDeadline = Date.now() + 20_000;
+        while (Date.now() < psDeadline) {
+          if (psChild.exitCode !== null) {
+            throw new Error(
+              `start-parallax.ps1 exited prematurely (code=${String(psChild.exitCode)}).\n${psLogs.join("")}`,
+            );
+          }
+          try {
+            const res = await fetch(`${baseUrl}/api/healthz`);
+            if (res.ok) {
+              psHealthy = true;
+              break;
+            }
+          } catch {
+            // Wait for PowerShell launcher to start bundled node.exe.
+          }
+          await delay(200);
+        }
+        if (!psHealthy) {
+          throw new Error(
+            `start-parallax.ps1 did not become healthy on ${baseUrl}.\n${psLogs.join("")}`,
+          );
+        }
+        if (!psLogs.join("").includes(`[parallax-server] listening on http://127.0.0.1:${String(port)}`)) {
+          throw new Error(
+            `start-parallax.ps1 output missing authoritative listening URL.\n${psLogs.join("")}`,
+          );
+        }
+      } finally {
+        if (psChild.pid !== undefined) {
+          spawnSync("taskkill", ["/T", "/F", "/PID", String(psChild.pid)], {
+            stdio: "ignore",
+          });
+        }
+        await delay(250);
+      }
+    }
   } finally {
     rmSync(extractRoot, {
       recursive: true,
@@ -658,26 +1133,20 @@ async function main() {
   rmSync(stageDir, { recursive: true, force: true });
 
   process.stdout.write(
-    `[build:portable] Deploying production server deps for ${PLATFORM_TAG}-${ARCH_TAG}...\n`,
+    `[build:portable] Staging lockfile-pinned server deps for ${PLATFORM_TAG}-${ARCH_TAG}...\n`,
   );
-  runPnpm(
-    ["--filter", "@parallax/server", "deploy", "--prod", "--legacy", stageRel],
-    { npm_config_node_linker: "hoisted" },
+  const { directProdDeps, reachablePackageIds } = parseLockfileServerGraph();
+  stageServerWithFrozenLockfile(stageDir, directProdDeps, reachablePackageIds);
+
+  // Strip server-only dev/test/benchmark/fixture files from staged server directory.
+  removeMatchingEntries(
+    join(stageDir, "src"),
+    (name) => isDevOrEvalFileName(name),
+    (dirName) => dirName === "__fixtures__",
   );
 
-  // Strip server-only dev/test files from staged server directory.
-  for (const drop of ["scripts", "tsconfig.json"]) {
-    const p = join(stageDir, drop);
-    if (existsSync(p)) {
-      rmSync(p, { recursive: true, force: true });
-    }
-  }
-  removeMatchingFiles(join(stageDir, "src"), (name) => name.endsWith(".test.ts"));
-
-  const stageNodeModules = join(stageDir, "node_modules");
-  prunePortableNodeModules(stageNodeModules);
-  buildCompiledSharedIntoNodeModules(stageNodeModules);
   assertZeroSymlinks(stageDir);
+  assertNoDevOrEvalFiles(stageDir);
 
   // Assemble final portable directory layout matching apps/server/src/index.ts paths.
   mkdirSync(join(bundleDir, "app", "runtime"), { recursive: true });

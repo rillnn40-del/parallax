@@ -68,9 +68,7 @@ export function createSessionRoutes(deps: SessionServiceDeps) {
     })
     .get("/:id", (c) => {
       const sessionId = c.req.param("id");
-      const detail = getSessionDetail(deps.db, sessionId, {
-        sleepPending: deps.isSleepPending?.(sessionId) ?? false,
-      });
+      const detail = getSessionDetail(deps.db, sessionId);
       if (hasImageJobs(deps.db, detail.session.id)) detail.hasImageJobs = true;
       return c.json(withLatestUsage(deps.db, detail), 200);
     })
@@ -99,25 +97,17 @@ export function createSessionRoutes(deps: SessionServiceDeps) {
     .patch("/:id", jsonValidator(UpdateSessionInputSchema), (c) => {
       const sessionId = c.req.param("id");
       const input = c.req.valid("json");
-      if (
-        input.samplingParams?.executionMode === "classic" ||
-        input.samplingParams?.executionMode === null
-      ) {
-        deps.preemptSleep?.(sessionId);
-      }
       const updated = updateSession(deps.db, sessionId, input);
       return c.json(updated, 200);
     })
     .delete("/:id", (c) => {
       const sessionId = c.req.param("id");
-      deps.preemptSleep?.(sessionId);
       assertSessionNotStreaming(deps, sessionId);
       deleteSession(deps.db, sessionId, deps);
       return c.body(null, 204);
     })
     .post("/:id/select-branch", jsonValidator(SelectBranchInputSchema), (c) => {
       const sessionId = c.req.param("id");
-      deps.preemptSleep?.(sessionId);
       assertSessionNotStreaming(deps, sessionId);
       const input = c.req.valid("json");
       const detail = selectBranch(deps.db, sessionId, input.nodeId);
@@ -129,7 +119,6 @@ export function createSessionRoutes(deps: SessionServiceDeps) {
       jsonValidator(SwitchGreetingInputSchema),
       (c) => {
         const sessionId = c.req.param("id");
-        deps.preemptSleep?.(sessionId);
         assertSessionNotStreaming(deps, sessionId);
         const input = c.req.valid("json");
         const detail = switchGreeting(
@@ -161,7 +150,6 @@ export function createSessionRoutes(deps: SessionServiceDeps) {
       jsonValidator(EditMessageNodeInputSchema),
       (c) => {
         const sessionId = c.req.param("id");
-        deps.preemptSleep?.(sessionId);
         assertSessionNotStreaming(deps, sessionId);
         const input = c.req.valid("json");
         const updated = editMessageNode(
@@ -190,7 +178,6 @@ export function createSessionRoutes(deps: SessionServiceDeps) {
     )
     .delete("/:id/messages/:nodeId", (c) => {
       const sessionId = c.req.param("id");
-      deps.preemptSleep?.(sessionId);
       assertSessionNotStreaming(deps, sessionId);
       const result = deleteMessageNode(
         deps.db,

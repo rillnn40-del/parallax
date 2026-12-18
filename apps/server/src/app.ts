@@ -40,13 +40,12 @@ import {
   syncEmbeddedCharacterBookInTx,
 } from "./features/lorebooks/service.ts";
 import { createMemoryRoutes } from "./features/memory/routes.ts";
+import { createMemoryMaintenanceScheduler } from "./features/memory/scheduler.ts";
 import {
   type MemoryServiceDeps,
   cloneLoopForkMemoriesInTx,
   cloneSessionAncestryMemoriesInTx,
-  extractMemoriesForConfirmedNode,
   isNodeMemoryExtracting,
-  maybeDistillEpisodeSummary,
   purgeCharacterMemoryVecInTx,
   purgeNodeNonGlobalMemoriesInTx,
   purgeSessionMemoryVecInTx,
@@ -251,97 +250,12 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
 
   const shutdownAbortController = new AbortController();
 
-  const memoryQueueBySession = new Map<string, Promise<void>>();
-  const queuedMemoryTasksBySession = new Map<string, number>();
-  const MAX_TRACKED_FAILED_NODES_PER_SESSION = 8;
-  const MAX_AUTO_RETRY_ATTEMPTS_PER_NODE = 3;
-  // Tracks `sessionId -> (nodeId -> autoRetryAttemptsUsed)` for transient #5b rollbacks.
-  const retryableFailedNodesBySession = new Map<string, Map<string, number>>();
-
-  const recordFailedMemoryNode = (
-    sessionId: string,
-    nodeId: string,
-    isAutoRetry: boolean,
-  ): void => {
-    let sessionFailures = retryableFailedNodesBySession.get(sessionId);
-    if (!sessionFailures) {
-      sessionFailures = new Map<string, number>();
-      retryableFailedNodesBySession.set(sessionId, sessionFailures);
-    }
-    const prevAttempts = sessionFailures.get(nodeId);
-    const nextAttempts = isAutoRetry ? (prevAttempts ?? 0) + 1 : 0;
-    // Refresh insertion order for bounded FIFO eviction
-    sessionFailures.delete(nodeId);
-    sessionFailures.set(nodeId, nextAttempts);
-    while (sessionFailures.size > MAX_TRACKED_FAILED_NODES_PER_SESSION) {
-      const oldestKey = sessionFailures.keys().next().value;
-      if (oldestKey === undefined) {
-        break;
-      }
-      sessionFailures.delete(oldestKey);
-    }
-  };
-
-  const clearFailedMemoryNodes = (
-    sessionId: string,
-    nodeIds?: readonly string[],
-  ): void => {
-    if (!nodeIds) {
-      retryableFailedNodesBySession.delete(sessionId);
-      return;
-    }
-    const sessionFailures = retryableFailedNodesBySession.get(sessionId);
-    if (!sessionFailures) {
-      return;
-    }
-    for (const id of nodeIds) {
-      sessionFailures.delete(id);
-    }
-    if (sessionFailures.size === 0) {
-      retryableFailedNodesBySession.delete(sessionId);
-    }
-  };
-
-  const pickNextRetryableFailedNode = (
-    sessionId: string,
-    excludeNodeId: string,
-  ): string | null => {
-    const sessionFailures = retryableFailedNodesBySession.get(sessionId);
-    if (!sessionFailures || sessionFailures.size === 0) {
-      return null;
-    }
-    const ancestry = resolveAncestry(db, sessionId, excludeNodeId);
-    for (let i = ancestry.length - 1; i >= 0; i -= 1) {
-      const node = ancestry[i];
-      if (!node || node.id === excludeNodeId || node.role !== "assistant") {
-        continue;
-      }
-      const attempts = sessionFailures.get(node.id);
-      if (attempts === undefined) {
-        continue;
-      }
-      if (node.memoryExtractedAt !== null) {
-        sessionFailures.delete(node.id);
-        continue;
-      }
-      if (attempts < MAX_AUTO_RETRY_ATTEMPTS_PER_NODE) {
-        return node.id;
-      }
-    }
-    if (sessionFailures.size === 0) {
-      retryableFailedNodesBySession.delete(sessionId);
-    }
-    return null;
-  };
-
-  const decrementQueuedMemoryTask = (sessionId: string): void => {
-    const prev = queuedMemoryTasksBySession.get(sessionId) ?? 0;
-    if (prev <= 1) {
-      queuedMemoryTasksBySession.delete(sessionId);
-    } else {
-      queuedMemoryTasksBySession.set(sessionId, prev - 1);
-    }
-  };
+  const memoryScheduler = createMemoryMaintenanceScheduler({
+    db,
+    taskTracker,
+    shutdownSignal: shutdownAbortController.signal,
+    getMemoryDeps: () => memoryDeps,
+  });
 
   const memoryDeps: MemoryServiceDeps = {
     db,
@@ -352,105 +266,7 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
     forceDisableVec: options.forceDisableVec,
     taskTracker,
     shutdownSignal: shutdownAbortController.signal,
-    getQueuedExtractionCount: (sessionId) =>
-      queuedMemoryTasksBySession.get(sessionId) ?? 0,
-  };
-
-  const scheduleMemoryMaintenance = (
-    sessionId: string,
-    confirmedNodeId: string,
-    options?: { readonly allowCompensatingRetry?: boolean },
-  ): void => {
-    const allowCompensatingRetry = options?.allowCompensatingRetry === true;
-    queuedMemoryTasksBySession.set(
-      sessionId,
-      (queuedMemoryTasksBySession.get(sessionId) ?? 0) + 1,
-    );
-    let dequeued = false;
-    const markDequeued = () => {
-      if (dequeued) {
-        return;
-      }
-      dequeued = true;
-      decrementQueuedMemoryTask(sessionId);
-    };
-
-    const previous = memoryQueueBySession.get(sessionId) ?? Promise.resolve();
-    let queued!: Promise<void>;
-    queued = previous
-      .catch(() => undefined)
-      .then(async () => {
-        if (shutdownAbortController.signal.aborted) {
-          markDequeued();
-          return;
-        }
-        // Start synchronously so in-flight counter increments before dequeuing (zero blip / double-count).
-        const extractPromise = extractMemoriesForConfirmedNode(
-          memoryDeps,
-          sessionId,
-          confirmedNodeId,
-          shutdownAbortController.signal,
-        );
-        markDequeued();
-        let primaryFailed = false;
-        try {
-          const result = await extractPromise;
-          if (result.failed === true) {
-            primaryFailed = true;
-            recordFailedMemoryNode(sessionId, confirmedNodeId, false);
-          } else if (!result.skipped) {
-            clearFailedMemoryNodes(sessionId, [confirmedNodeId]);
-          }
-        } catch (err) {
-          if (!shutdownAbortController.signal.aborted) {
-            primaryFailed = true;
-            recordFailedMemoryNode(sessionId, confirmedNodeId, false);
-          }
-          throw err;
-        }
-        if (shutdownAbortController.signal.aborted) {
-          return;
-        }
-        if (allowCompensatingRetry && !primaryFailed) {
-          const retryNodeId = pickNextRetryableFailedNode(
-            sessionId,
-            confirmedNodeId,
-          );
-          if (retryNodeId !== null) {
-            try {
-              const retryResult = await extractMemoriesForConfirmedNode(
-                memoryDeps,
-                sessionId,
-                retryNodeId,
-                shutdownAbortController.signal,
-              );
-              if (retryResult.failed === true) {
-                recordFailedMemoryNode(sessionId, retryNodeId, true);
-              } else if (!retryResult.skipped) {
-                clearFailedMemoryNodes(sessionId, [retryNodeId]);
-              }
-            } catch {
-              if (!shutdownAbortController.signal.aborted) {
-                recordFailedMemoryNode(sessionId, retryNodeId, true);
-              }
-            }
-          }
-        }
-        if (shutdownAbortController.signal.aborted) {
-          return;
-        }
-        await maybeDistillEpisodeSummary(memoryDeps, sessionId, {
-          signal: shutdownAbortController.signal,
-        });
-      })
-      .finally(() => {
-        markDequeued();
-        if (memoryQueueBySession.get(sessionId) === queued) {
-          memoryQueueBySession.delete(sessionId);
-        }
-      });
-    memoryQueueBySession.set(sessionId, queued);
-    void taskTracker.track(`memory:${sessionId}:${confirmedNodeId}`, queued);
+    getQueuedExtractionCount: memoryScheduler.getQueuedExtractionCount,
   };
 
   const loreIndexDeps: LorebookIndexDeps = {
@@ -513,11 +329,11 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
       invalidateEditedImageJobsInTx(conn, sessionId, nodeId);
     },
     onNodeStarred: (sessionId: string, nodeId: string) => {
-      clearFailedMemoryNodes(sessionId, [nodeId]);
-      scheduleMemoryMaintenance(sessionId, nodeId);
+      memoryScheduler.clearFailedNodes(sessionId, [nodeId]);
+      memoryScheduler.schedule(sessionId, nodeId);
     },
     onBeforeDeleteSessionInTx: (conn: SqliteDb, sessionId: string) => {
-      clearFailedMemoryNodes(sessionId);
+      memoryScheduler.clearFailedNodes(sessionId);
       wirePrefixDiagnostics.delete(sessionId);
       loreHistoryReuseStore.deleteSession(sessionId);
       purgeSessionMemoryVecInTx(
@@ -531,7 +347,7 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
       sessionId: string,
       nodeIds: readonly string[],
     ) => {
-      clearFailedMemoryNodes(sessionId, nodeIds);
+      memoryScheduler.clearFailedNodes(sessionId, nodeIds);
       purgeNodeNonGlobalMemoriesInTx(
         conn,
         sessionId,
@@ -540,9 +356,9 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
       );
     },
     shouldRetryFailedNodeExtraction: (sessionId: string, nodeId: string) =>
-      retryableFailedNodesBySession.get(sessionId)?.has(nodeId) ?? false,
+      memoryScheduler.hasRetryableFailedNode(sessionId, nodeId),
     onNodeMemoryInvalidated: (sessionId: string, nodeId: string) => {
-      scheduleMemoryMaintenance(sessionId, nodeId);
+      memoryScheduler.schedule(sessionId, nodeId);
     },
     isNodeExtracting: (nodeId: string) => isNodeMemoryExtracting(db, nodeId),
     onAfterForkInTx: (
@@ -575,9 +391,6 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
     },
     isSessionStreaming: (sessionId: string) =>
       turnRunner.isSessionActive(sessionId),
-    abortSessionStream: (sessionId: string) =>
-      turnRunner.abortSession(sessionId),
-    isSleepPending: () => false,
   };
 
   const runtimeStore: RuntimeSessionStore = {
@@ -770,7 +583,7 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
       ) {
         return;
       }
-      scheduleMemoryMaintenance(sessionId, confirmedAssistantNodeId, {
+      memoryScheduler.schedule(sessionId, confirmedAssistantNodeId, {
         allowCompensatingRetry: true,
       });
     },

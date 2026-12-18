@@ -136,7 +136,7 @@ export function publishProgramRunRecord(
 
     conn
       .prepare(
-        `INSERT OR REPLACE INTO program_run_records (
+        `INSERT INTO program_run_records (
           execution_id, session_id, source_node_id, program_id, program_name,
           mode, outcome, exit_code, duration_ms, output_text, truncated,
           title, ref_number, ref_end, access_digest, created_at_ms

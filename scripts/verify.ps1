@@ -66,41 +66,13 @@ Write-Host "==> [4/5] Running Vitest suite..." -ForegroundColor Cyan
 & pnpm test
 if ($LASTEXITCODE -ne 0) { throw "pnpm test failed with exit code $LASTEXITCODE" }
 
-# 5. Production build + deterministic 3D isolation & bundle check
-Write-Host "==> [5/5] Running production build & 3D boundary audit..." -ForegroundColor Cyan
+# 5. Production build + deterministic 3D isolation & embedded server smoke test
+Write-Host "==> [5/5] Running production build, 3D boundary audit & embedded server smoke test..." -ForegroundColor Cyan
 & pnpm build
 if ($LASTEXITCODE -ne 0) { throw "pnpm build failed with exit code $LASTEXITCODE" }
 
-$webSrcDir = Join-Path $RepoRoot "apps\web\src"
-$threeImportPattern = '(?:from\s+["''](?:three|@react-three/)|import\s*\(\s*["''](?:three|@react-three/))'
-$webFiles = Get-ChildItem -LiteralPath $webSrcDir -Recurse -File -Include *.ts, *.tsx
-foreach ($file in $webFiles) {
-  $rel = $file.FullName.Substring($webSrcDir.Length).TrimStart("\", "/").Replace("\", "/")
-  $isAllowed3dZone = $rel.StartsWith("features/landing-3d/") -or $rel.StartsWith("features/memory-3d/")
-  if (-not $isAllowed3dZone) {
-    $content = [System.IO.File]::ReadAllText($file.FullName)
-    if ($content -match $threeImportPattern) {
-      throw "[3D Boundary Violation] Forbidden three/@react-three import in apps/web/src/$rel. Allowed only in features/landing-3d/** and features/memory-3d/**."
-    }
-  }
-}
-
-$distIndex = Join-Path $RepoRoot "apps\web\dist\index.html"
-if (-not (Test-Path -LiteralPath $distIndex)) {
-  throw "Missing build output: $distIndex"
-}
-$indexHtml = [System.IO.File]::ReadAllText($distIndex)
-$scriptMatches = [regex]::Matches($indexHtml, '<script[^>]+src=["'']([^"'']+\.js)["'']')
-foreach ($m in $scriptMatches) {
-  $assetRel = $m.Groups[1].Value.TrimStart("/")
-  $assetPath = Join-Path (Join-Path $RepoRoot "apps\web\dist") ($assetRel.Replace("/", "\"))
-  if (Test-Path -LiteralPath $assetPath) {
-    $jsContent = [System.IO.File]::ReadAllText($assetPath)
-    if ($jsContent.Contains("WebGLRenderer") -and $jsContent.Contains("PerspectiveCamera")) {
-      throw "[3D Bundle Leak] Entry bundle $assetRel contains Three.js runtime symbols! /app initial load must remain 0 KB Three.js."
-    }
-  }
-}
-Write-Host "==> [5/5] 3D source & entry-chunk isolation verified." -ForegroundColor Green
+& pnpm check:build
+if ($LASTEXITCODE -ne 0) { throw "pnpm check:build failed with exit code $LASTEXITCODE" }
+Write-Host "==> [5/5] 3D source/entry-chunk isolation & embedded server smoke test verified." -ForegroundColor Green
 
 Write-Host "==> [PASS] All Parallax verification gates succeeded." -ForegroundColor Green

@@ -31,6 +31,9 @@ export {
   MessageRoleSchema,
 } from "./message-contracts.ts";
 
+export const MAX_CHARACTER_CARD_BYTES = 20 * 1024 * 1024;
+export const MAX_LOREBOOK_IMPORT_BYTES = 5 * 1024 * 1024;
+
 const FiniteCoordSchema = v.pipe(
   v.number(),
   v.finite("3D coordinate must be a finite number"),
@@ -781,6 +784,7 @@ export const MemoryItemDtoSchema = v.object({
   isSuperseded: v.optional(v.boolean()),
   embeddingModel: v.nullable(v.string()),
   embeddingDim: v.nullable(v.number()),
+  embeddingPending: v.optional(v.boolean()),
   version: v.pipe(v.number(), v.integer(), v.minValue(1)),
   createdAtMs: v.number(),
   updatedAtMs: v.number(),

@@ -21,3 +21,16 @@ export function createId(prefix: string): string {
   const randHex = randomBytes(6).toString("hex");
   return `${prefix}_${timeHex}${seqHex}${randHex}`;
 }
+
+let lastWriteTimestampMs = 0;
+
+/**
+ * Monotonically increasing write timestamp in milliseconds, ensuring same-millisecond
+ * sequential SQLite writes preserve strict ordering without clock ties.
+ */
+export function nextWriteTimestampMs(): number {
+  const now = Date.now();
+  lastWriteTimestampMs =
+    now > lastWriteTimestampMs ? now : lastWriteTimestampMs + 1;
+  return lastWriteTimestampMs;
+}

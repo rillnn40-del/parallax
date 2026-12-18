@@ -259,6 +259,12 @@ export function createRequestSecurityMiddleware(options: {
     }
 
     await next();
+    if (
+      c.req.path.startsWith("/api/") &&
+      !c.res.headers.has("cache-control")
+    ) {
+      c.res.headers.set("Cache-Control", "private, no-store");
+    }
   };
 }
 

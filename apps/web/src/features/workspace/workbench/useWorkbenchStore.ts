@@ -101,11 +101,12 @@ export function useWorkbenchStore(activeSessionId: string | null) {
   const setMaximized = useCallback((maximized: boolean) => {
     setState((prev) => {
       if (maximized) {
-        if (prev.sizeTier === "maximized") {
+        if (prev.isOpen && prev.sizeTier === "maximized") {
           return prev;
         }
         return {
           ...prev,
+          isOpen: true,
           sizeTier: "maximized",
           restoreTier: prev.sizeTier === "split" ? "split" : "docked",
         };

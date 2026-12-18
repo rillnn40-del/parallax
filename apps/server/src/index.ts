@@ -71,11 +71,16 @@ function handleShutdown(signal: string): void {
   forceTimer.unref();
 
   let shutdownStarted = false;
+  let closeFallback: ReturnType<typeof setTimeout> | undefined;
   const finalizeShutdown = () => {
     if (shutdownStarted) {
       return;
     }
     shutdownStarted = true;
+    if (closeFallback) {
+      clearTimeout(closeFallback);
+      closeFallback = undefined;
+    }
     void runtime.shutdown(8_000).finally(() => {
       clearTimeout(forceTimer);
       process.exit(0);
@@ -87,7 +92,7 @@ function handleShutdown(signal: string): void {
     server.closeIdleConnections();
   }
   // Guarantee task drain & WAL checkpoint run even if a lingering client socket stalls server.close().
-  const closeFallback = setTimeout(finalizeShutdown, 2_000);
+  closeFallback = setTimeout(finalizeShutdown, 2_000);
   closeFallback.unref();
 }
 

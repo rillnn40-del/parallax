@@ -1,7 +1,8 @@
-import type {
-  CharacterDto,
-  CreateCharacterInput,
-  UpdateCharacterInput,
+import {
+  MAX_CHARACTER_CARD_BYTES,
+  type CharacterDto,
+  type CreateCharacterInput,
+  type UpdateCharacterInput,
 } from "@parallax/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useState } from "react";
@@ -18,7 +19,7 @@ import { queryKeys } from "../../../lib/queryKeys.ts";
 import { useAppToast } from "../shared/AppToastProvider.tsx";
 import { triggerBlobDownload } from "../shared/Primitives.tsx";
 
-export const MAX_CHARACTER_CARD_BYTES = 20 * 1024 * 1024;
+export { MAX_CHARACTER_CARD_BYTES };
 
 const VALID_CHAR_EXT_RE = /\.(png|json)$/i;
 const VALID_CHAR_MIME_SET = new Set([
