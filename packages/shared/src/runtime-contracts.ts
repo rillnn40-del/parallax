@@ -1,6 +1,7 @@
 import { ToolApprovalRequiredFrameSchema, ToolApprovalResolvedFrameSchema, ToolExecutionUpdateFrameSchema } from "./tool-execution-contracts.ts";
 import * as v from "valibot";
 import { estimateTokens } from "./tokens.ts";
+import { DocumentIdsSchema } from "./document-contracts.ts";
 import { AttachmentIdsSchema } from "./media-contracts.ts";
 import { TurnSkillIdListSchema } from "./skill-contracts.ts";
 import { ToolRetrievalArmSchema } from "./tool-contracts.ts";
@@ -402,12 +403,13 @@ export const StaticLoreLockSchema = v.strictObject({
 
 export const SendTurnInputSchema = v.pipe(v.object({
   attachmentIds: v.optional(AttachmentIdsSchema),
+  documentIds: v.optional(DocumentIdsSchema),
   content: v.pipe(v.string(), v.trim(), v.maxLength(100_000)),
   parentNodeId: v.optional(v.nullable(v.string())),
   directorsNote: v.optional(v.pipe(v.string(), v.maxLength(2000))),
   skillIds: v.optional(TurnSkillIdListSchema),
   rollbackOnPreChunkFailure: v.optional(v.boolean()),
-}), v.check(input => Boolean(input.content || input.attachmentIds?.length)));
+}), v.check(input => Boolean(input.content || input.attachmentIds?.length || input.documentIds?.length)));
 
 export const SwipeTurnInputSchema = v.object({
   targetNodeId: v.optional(v.string()),

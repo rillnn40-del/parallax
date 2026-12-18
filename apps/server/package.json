@@ -29,6 +29,8 @@
     "hono": "^4.13.23",
     "ipaddr.js": "^2.5.0",
     "jsonrepair": "3.15.0",
+    "mammoth": "1.13.1",
+    "pdfjs-dist": "6.5.438",
     "png-chunk-text": "^1.0.0",
     "png-chunks-extract": "^1.0.0",
     "re2js": "^2.10.0",

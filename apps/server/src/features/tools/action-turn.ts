@@ -19,6 +19,9 @@ import {
   captureProgramTurn,
   createProgramActionTool,
 } from "../programs/tools.ts";
+import type { StagedDocumentCitation } from "../documents/citations.ts";
+import type { ResolvedTurnDocument } from "../documents/store.ts";
+import { prepareTurnDocuments } from "../documents/tools.ts";
 import { branchReferenceBase, commitReplyScope } from "./branch-references.ts";
 import { boundProviderSecretMatcher } from "../providers/service.ts";
 import { resultTitle } from "./result-title.ts";
@@ -49,6 +52,9 @@ export interface ActionSource {
   programs?: {
     publishRun: (staged: StagedProgramRun, sourceNodeId: string) => void;
   };
+  documents?: {
+    publishCitation: (staged: StagedDocumentCitation, sourceNodeId: string) => void;
+  };
 }
 const destination = (chat: ResolvedChatProvider | null) => chat && JSON.stringify([
   chat.provider.id, chat.provider.kind, chat.provider.baseUrl, chat.modelId, chat.provider.useOutboundProxy,
@@ -57,7 +63,8 @@ const destination = (chat: ResolvedChatProvider | null) => chat && JSON.stringif
 /** Capture only on a fresh user send, before compilation. Neither reconnect nor a new grant can
  * introduce tools into the existing generation. Project private results only at model conversion. */
 export function captureActions(source: ActionSource, sessionId: string, leaf: string, turnId: string,
-  chat: ResolvedChatProvider, current: () => ResolvedChatProvider | null, active: () => boolean) {
+  chat: ResolvedChatProvider, current: () => ResolvedChatProvider | null, active: () => boolean,
+  documentSelections?: readonly ResolvedTurnDocument[]) {
   const initial = destination(chat)!;
   const canProceed = () => active() && destination(current()) === initial;
   const external: { turn: ActionTurn; capture: Capture }[] = [];
@@ -79,13 +86,27 @@ export function captureActions(source: ActionSource, sessionId: string, leaf: st
     : null;
   const base = branchReferenceBase(source.db, sessionId, leaf);
   const image = source.imageJobs ? imageGrant(source.db, sessionId, false) : null;
-  const hasActions = Boolean(image || clock || external.length || workspaceCapture || programCapture);
-  if (!hasActions && !base) return undefined;
   const results = new ModelResults(base);
   const pending: TurnResult[] = [];
   const pendingCitations: StagedWorkspaceCitation[] = [];
   const pendingChanges: StagedWorkspaceChange[] = [];
   const pendingProgramRuns: StagedProgramRun[] = [];
+  const pendingDocumentCitations: StagedDocumentCitation[] = [];
+  const documentRuntime =
+    documentSelections && documentSelections.length > 0
+      ? prepareTurnDocuments({
+          sessionId,
+          turnId,
+          selections: documentSelections,
+          results,
+          stageCitation: (citation) => pendingDocumentCitations.push(citation),
+          canProceed,
+        })
+      : null;
+  const hasActions = Boolean(
+    image || clock || external.length || workspaceCapture || programCapture || documentRuntime,
+  );
+  if (!hasActions && !base) return undefined;
   const diagnostics = new Set<string>();
   let rejected = 0;
   let anyArgumentsRejected = false;
@@ -162,6 +183,7 @@ export function captureActions(source: ActionSource, sessionId: string, leaf: st
           stop: () => { stopped = true; },
         })),
       workspace: workspaceTools,
+      documents: documentRuntime?.tools ?? [],
       program: programCapture && source.programs
         ? createProgramActionTool({
             db: source.db,
@@ -207,12 +229,17 @@ export function captureActions(source: ActionSource, sessionId: string, leaf: st
       if (run.refNumber !== undefined) run.refEnd = originalLength;
       try { source.programs?.publishRun(run, sourceNodeId); } catch { failed = true; }
     }
+    for (const docCitation of pendingDocumentCitations.splice(0)) {
+      if (docCitation.refNumber !== undefined) docCitation.refEnd = originalLength;
+      try { source.documents?.publishCitation(docCitation, sourceNodeId); } catch { failed = true; }
+    }
     // Never replay a completed action or skip later results after a local failure.
     if (failed) return "TOOL_RESULT_WRITE_FAILED" as const;
   };
   return {
     prepare,
     publish,
+    documentPromptBlock: documentRuntime?.promptBlock,
     argumentsRejected: () => rejected > 0 || anyArgumentsRejected,
     policyChanged: () => policyChanged,
   };

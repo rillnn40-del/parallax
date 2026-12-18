@@ -20,6 +20,12 @@ import {
   readProgramRunDetail,
   visibleProgramRunSummaries,
 } from "../programs/run-records.ts";
+import {
+  invalidateEditedDocumentCitationsInTx,
+  isDocumentCitationExecution,
+  readDocumentCitationDetail,
+  visibleDocumentCitationSummaries,
+} from "../documents/citations.ts";
 import { preparePublication, requireResult, visibleResults, type TurnResult } from "./result-visibility.ts";
 
 export type { TurnResult } from "./result-visibility.ts";
@@ -32,6 +38,7 @@ export function invalidateEditedResultsInTx(db: SqliteDb, sessionId: string, nod
   db.prepare(`DELETE FROM tool_results WHERE session_id=? AND (source_node_id=? OR source_node_id IN
     (SELECT id FROM message_nodes WHERE session_id=? AND parent_id=? AND role='assistant'))`)
     .run(sessionId, nodeId, sessionId, nodeId);
+  invalidateEditedDocumentCitationsInTx(db, sessionId, nodeId);
 }
 
 // Do traversal, permission checks, decoding and hashing outside the write lock.
@@ -111,6 +118,13 @@ export function listResults(db: SqliteDb, sessionId: string, query: v.InferOutpu
         candidates.push(summary);
         if (++runs > query.limit) break;
       }
+      let docs = 0;
+      for (const summary of visibleDocumentCitationSummaries(db, sessionId, { cursor: query.cursor })) {
+        const doc = summary.docRef!;
+        if (!accepts(summary, doc.filename + " " + doc.format)) continue;
+        candidates.push(summary);
+        if (++docs > query.limit) break;
+      }
     }
     candidates.sort(newestFirst);
     const items = candidates.slice(0, query.limit);
@@ -130,6 +144,7 @@ export function resultOverview(db: SqliteDb, sessionId: string): ToolResultOverv
       ...visibleWorkspaceCitationSummaries(db, sessionId),
       ...visibleWorkspaceChangeSummaries(db, sessionId),
       ...visibleProgramRunSummaries(db, sessionId),
+      ...visibleDocumentCitationSummaries(db, sessionId),
     ].sort(newestFirst);
     const references: ToolResultSummary[] = [];
     let pinnedCount = 0;
@@ -149,7 +164,18 @@ export function resultOverview(db: SqliteDb, sessionId: string): ToolResultOverv
     const counts = db.prepare<[string], Pick<ToolResultOverview, "recordCount" | "attentionCount">>(`
       SELECT count(*) recordCount, count(*) FILTER (WHERE status IN ('pending_approval','unknown')) attentionCount
       FROM tool_executions WHERE session_id=?`).get(sessionId)!;
-    return { sessionId, ...counts, visibleResultCount: mcpIds.size + fileCount, pinnedCount, references, serverNowMs: Date.now() };
+    const docCitationCount = db.prepare<[string], { c: number }>(
+      "SELECT count(*) AS c FROM document_citations WHERE session_id=?",
+    ).get(sessionId)!.c;
+    return {
+      sessionId,
+      recordCount: counts.recordCount + docCitationCount,
+      attentionCount: counts.attentionCount,
+      visibleResultCount: mcpIds.size + fileCount,
+      pinnedCount,
+      references,
+      serverNowMs: Date.now(),
+    };
   })();
 }
 
@@ -158,6 +184,7 @@ export async function getResult(
   sessionId: string,
   executionId: string,
   containsSecret?: (text: string) => boolean,
+  verifyDocumentAsset?: (assetId: string, bytes: number, sha256: string) => Promise<boolean>,
 ) {
   const mcpDetail = db.transaction(() => visibleResults(db, sessionId, executionId)[0] ?? null)();
   if (mcpDetail) return mcpDetail;
@@ -168,15 +195,23 @@ export async function getResult(
   if (isProgramRunExecution(db, sessionId, executionId)) {
     return readProgramRunDetail(db, sessionId, executionId);
   }
+  if (isDocumentCitationExecution(db, sessionId, executionId)) {
+    return readDocumentCitationDetail(db, sessionId, executionId, verifyDocumentAsset);
+  }
   throw new AppError(404, "TOOL_RESULT_NOT_FOUND", "No visible tool result.");
 }
 
 export function changeResult(db: SqliteDb, sessionId: string, executionId: string, action: "pin" | "unpin" | "delete") {
-  if (isWorkspaceCitationExecution(db, sessionId, executionId) || isWorkspaceChangeExecution(db, sessionId, executionId) || isProgramRunExecution(db, sessionId, executionId)) {
+  if (
+    isWorkspaceCitationExecution(db, sessionId, executionId) ||
+    isWorkspaceChangeExecution(db, sessionId, executionId) ||
+    isProgramRunExecution(db, sessionId, executionId) ||
+    isDocumentCitationExecution(db, sessionId, executionId)
+  ) {
     throw new AppError(
       409,
       "TOOL_RESULT_UNAVAILABLE",
-      "工作区文件引用直接按本机文件读取，不支持收藏或删除正文。",
+      "该来源引用直接绑定原始文件或文档，不支持收藏或删除正文。",
     );
   }
   writeChecked(db, () => requireResult(db, sessionId, executionId), (conn, detail) => {

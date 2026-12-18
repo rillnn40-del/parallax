@@ -80,4 +80,8 @@ export const queryKeys = {
   sessionSkillsRoot: () => ["skills", "session"] as const,
   sessionSkills: (sessionId: string | null) =>
     ["skills", "session", sessionId] as const,
+  sessionDocumentsRoot: (sessionId: string | null) =>
+    ["documents", "session", sessionId] as const,
+  sessionDocuments: (sessionId: string | null, activeLeafId: string | null) =>
+    ["documents", "session", sessionId, activeLeafId ?? "root"] as const,
 } as const;

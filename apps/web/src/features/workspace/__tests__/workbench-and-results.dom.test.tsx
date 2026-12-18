@@ -767,7 +767,9 @@ class P46WorkbenchBackend {
                   ? (item.content.diffText ?? "")
                   : item.content.kind === "program_run"
                     ? (item.content.outputText ?? "")
-                    : (item.content.text ?? "");
+                    : item.content.kind === "document_excerpt"
+                      ? (item.content.segments?.map((s) => s.text).join("\n") ?? "")
+                      : (item.content.text ?? "");
             return (
               item.toolDisplayName.toLowerCase().includes(needle) ||
               text.toLowerCase().includes(needle)

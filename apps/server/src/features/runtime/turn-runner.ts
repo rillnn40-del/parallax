@@ -72,6 +72,7 @@ import {
   defaultPromptCompiler,
 } from "./turn-input.ts";
 import type { ImageStore } from "../media/store.ts";
+import type { DocumentStore, ResolvedTurnDocument } from "../documents/store.ts";
 import { addImageInput, supportsImages, unsupportedImages } from "./image-input.ts";
 import { compileOrAbort } from "./turn-compile.ts";
 import { type TurnTimeouts, createTurnWatchdog } from "./turn-watchdog.ts";
@@ -109,11 +110,17 @@ export interface RuntimeSessionStore {
   getCharacterById(characterId: string, profile?: AssistantProfile): CharacterDto | null;
   getPersonaById(personaId: string | null): UserPersonaDto | null;
   checkImages?(sessionId: string, parentId: string | null, ids: readonly string[]): void;
+  resolveDocuments?(
+    sessionId: string,
+    parentId: string | null,
+    ids: readonly string[],
+  ): ResolvedTurnDocument[];
   appendUserNode(
     sessionId: string,
     parentId: string | null,
     content: string,
     ids?: readonly string[],
+    documentIds?: readonly string[],
   ): MessageNodeDto;
   appendAssistantNode(
     sessionId: string,
@@ -143,6 +150,7 @@ export interface ResolvedChatProvider {
 
 export interface TurnRunnerDeps extends TurnTimeouts {
   readonly images?: ImageStore;
+  readonly documents?: DocumentStore;
   readonly writeUsage?: UsageWriter;
   readonly store: RuntimeSessionStore;
   readonly resolveChatProvider: () => ResolvedChatProvider | null;
@@ -319,6 +327,7 @@ export class TurnRunner {
       enabled ? args.turnSkills?.tool : undefined,
       actions?.program,
       actions?.image,
+      actions?.documents,
     );
     const { declarations, declaredNames } = turnTools;
     let liveReasoningEffort = samplingParams.reasoningEffort;
@@ -584,6 +593,13 @@ export class TurnRunner {
       }
       this.deps.store.checkImages(sessionId, parentId, input.attachmentIds);
     }
+    const documentSelections = input.documentIds?.length
+      ? this.deps.store.resolveDocuments
+        ? this.deps.store.resolveDocuments(sessionId, parentId, input.documentIds)
+        : (() => {
+            throw new AppError(400, "DOCUMENT_UNAVAILABLE", "当前环境未启用文档输入。");
+          })()
+      : [];
     const parentIndex =
       parentId !== null
         ? resources.detail.ancestry.findIndex((node) => node.id === parentId)
@@ -625,6 +641,7 @@ export class TurnRunner {
         parentId,
         input.content,
         input.attachmentIds,
+        input.documentIds,
       );
 
       let confirmedEmitted = false;
@@ -686,14 +703,38 @@ export class TurnRunner {
       const ancestryForPrompt = this.deps.store.getSessionDetail(sessionId).ancestry;
       let actions: ReturnType<typeof captureActions> | undefined;
       let turnSkills: TurnSkillsRuntime | null = null;
-      const compiled = await compileOrAbort(stream, logOutcome, () => {
+      const compiled = await compileOrAbort(stream, logOutcome, async () => {
         // An explicit parent may have been off the old branch. Never synthesize its path.
         if (ancestryForPrompt.at(-1)?.id !== userNode.id) {
           throw new AppError(500, "STREAM_EXECUTION_ERROR", "Active branch changed after append.");
         }
+        if (documentSelections.length > 0 && this.deps.documents) {
+          for (const sel of documentSelections) {
+            const ok = await this.deps.documents.verifyAssetIntegrity(
+              sel.document.assetId,
+              sel.document.bytes,
+              sel.document.sha256,
+            );
+            if (!ok) {
+              throw new AppError(
+                410,
+                "DOCUMENT_UNAVAILABLE",
+                `文档「${sel.document.filename}」源文件已丢失或校验失败，请重新上传。`,
+              );
+            }
+          }
+        }
         if (!isSingularity && this.deps.actions) {
-          actions = captureActions(this.deps.actions, sessionId, userNode.id, turnId,
-            resources.resolvedProvider, this.deps.resolveChatProvider, canProceed);
+          actions = captureActions(
+            this.deps.actions,
+            sessionId,
+            userNode.id,
+            turnId,
+            resources.resolvedProvider,
+            this.deps.resolveChatProvider,
+            canProceed,
+            documentSelections,
+          );
         }
         if (
           !isSingularity &&
@@ -713,6 +754,7 @@ export class TurnRunner {
           directorsNote: input.directorsNote,
           staticSkillsBlock: turnSkills?.staticSkillsBlock,
           explicitSkillsBlock: turnSkills?.explicitSkillsBlock,
+          attachedDocumentsBlock: actions?.documentPromptBlock,
           mode: "turn",
           targetModelId: resources.resolvedProvider.modelId,
           modelContextWindow: resolveKnownModelContextWindow(

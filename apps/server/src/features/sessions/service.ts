@@ -29,6 +29,11 @@ import { cloneSession } from "./fork-clone.ts";
 import { type MessageNodeRow, messageNodeRowToDto, mergeMessageNodeMetadata, parseMessageNodeMetadataJson, parseWorldStateSnapshotJson } from "./node-codec.ts";
 import { fetchSiblingIds, resolveAncestryRows } from "./ancestry.ts";
 import { attachInTx, withImages, restoreDraftsInTx } from "./attachments.ts";
+import {
+  attachDocumentsInTx,
+  restoreDocumentDraftsInTx,
+  withDocuments,
+} from "../documents/store.ts";
 export { type MessageNodeRow, parseWorldStateSnapshotJson } from "./node-codec.ts";
 export { resolveAncestry, resolveAncestryRows } from "./ancestry.ts";
 export { type ExportedSessionPayload, exportSessionJson, exportSessionJsonl } from "./export.ts";
@@ -875,6 +880,7 @@ export function deleteMessageNode(
 
     if (options?.restoreActiveLeafId !== undefined) {
       restoreDraftsInTx(conn, sessionId, nodeId, options.restoreActiveLeafId);
+      restoreDocumentDraftsInTx(conn, sessionId, nodeId, options.restoreActiveLeafId);
     }
     // Foreign key ON DELETE CASCADE removes the entire descendant subtree atomically.
     conn
@@ -947,6 +953,7 @@ function appendMessageNodeInternal(
   metadata: MessageNodeMetadata,
   greetingIndex: number | null,
   ids: readonly string[] = [],
+  documentIds: readonly string[] = [],
 ): MessageNodeDto {
   return runImmediateTransaction(db, (conn) => {
     assertSessionExists(conn, sessionId);
@@ -990,6 +997,7 @@ function appendMessageNodeInternal(
       );
 
     attachInTx(conn, sessionId, parentId, nodeId, ids);
+    attachDocumentsInTx(conn, sessionId, parentId, nodeId, documentIds);
     setActiveLeafInTx(conn, sessionId, nodeId, now, { parentId, assistant: role === "assistant" });
 
     const inserted = conn
@@ -997,7 +1005,9 @@ function appendMessageNodeInternal(
       .get(nodeId) as MessageNodeRow;
     const siblingIds = fetchSiblingIds(conn, sessionId, parentId);
     const dto = messageNodeRowToDto(inserted, siblingIds);
-    return ids.length ? withImages(conn, [dto])[0]! : dto;
+    if (ids.length) withImages(conn, [dto]);
+    if (documentIds.length) withDocuments(conn, [dto]);
+    return dto;
   });
 }
 
@@ -1007,6 +1017,7 @@ export function appendUserNode(
   parentId: string | null,
   content: string,
   ids: readonly string[] = [],
+  documentIds: readonly string[] = [],
 ): MessageNodeDto {
   return appendMessageNodeInternal(
     db,
@@ -1017,6 +1028,7 @@ export function appendUserNode(
     {},
     null,
     ids,
+    documentIds,
   );
 }
 

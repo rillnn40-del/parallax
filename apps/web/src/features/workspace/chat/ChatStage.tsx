@@ -69,6 +69,7 @@ export interface ChatStageProps {
     directorsNote: string,
     skillIds?: readonly string[],
     attachmentIds?: readonly string[],
+    documentIds?: readonly string[],
   ) => Promise<{
     readonly ok: boolean;
     readonly aborted?: boolean;

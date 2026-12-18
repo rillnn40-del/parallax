@@ -1,18 +1,11 @@
 import {
-  EpistemicTypeSchema,
   type MemoryCategory,
-  MemoryCategorySchema,
-  type MemoryHolder,
-  MemoryHoldersSchema,
   type MemoryItemDto,
   type MessageNodeDto,
-  expandNameMacros,
 } from "@parallax/shared";
-import * as v from "valibot";
 import { type SqliteDb, runImmediateTransaction } from "../../db/database.ts";
 import { AppError } from "../../lib/errors.ts";
 import { createId } from "../../lib/ids.ts";
-import { getCharacterById, listPersonas } from "../characters/service.ts";
 import { decodeStructuredJsonObject } from "../runtime/json-guard.ts";
 import {
   type SingleTurnResponseFormat,
@@ -50,28 +43,53 @@ import {
   normalizeForSimilarity,
   sortStagedMemoryOpsForConsolidation,
 } from "./consolidation.ts";
-import { queryActorRestrictedTurnNodeIds } from "./epistemic-ppr.ts";
+import {
+  ExtractedMemoriesPayloadSchema,
+  type LenientMemoryDecodeResult,
+  RawMemoriesEnvelopeSchema,
+  decodeLenientMemoryOps,
+} from "./extraction-decode.ts";
+import { buildHeuristicOps } from "./extraction-heuristics.ts";
+import {
+  buildDeterministicEpisodeSummary,
+  buildEpisodeSummarySystemPrompt,
+  formatExpandedVisibleNodeContent,
+  logMemoryDiagnostic,
+  resolveSessionMacroNames,
+  sanitizeInlineSpeakerLabel,
+  sanitizeMemoryFailureReason,
+  truncateTurnSnippetSafe,
+  withExpandedNodeMacros,
+} from "./extraction-visible.ts";
 import {
   type ResolvedSlotProvider,
   bufferToFloat32,
   requestEmbedding,
 } from "./embeddings.ts";
-import { querySupersededMemoryIds } from "./epistemic-ppr.ts";
+import {
+  queryActorRestrictedTurnNodeIds,
+  querySupersededMemoryIds,
+} from "./epistemic-ppr.ts";
 import {
   extractKeywordTokens,
   queryAncestryMemoryRows,
 } from "./retrieval.ts";
 import {
   type MemoryServiceDeps,
-  clampUnit,
   nextWriteTimestampMs,
   normalizeMemoryHolders,
   parseEpistemicType,
   parseMemoryHoldersJson,
-  parseStrictMemoryHolders,
   resolveEmbeddingSlot,
   resolveMemorySlot,
 } from "./vec-store.ts";
+
+export {
+  ExtractedMemoriesPayloadSchema,
+  type LenientMemoryDecodeResult,
+  buildEpisodeSummarySystemPrompt,
+  decodeLenientMemoryOps,
+};
 
 export interface MemoryExtractionResult {
   readonly skipped: boolean;
@@ -98,225 +116,6 @@ export interface DistillEpisodeSummaryResult {
   readonly distilled: boolean;
   readonly boundaryNodeId: string | null;
   readonly summary: string | null;
-}
-
-interface ExtractedCandidate {
-  readonly content: string;
-  readonly category: MemoryCategory;
-  readonly salience: number;
-  readonly fromUser: boolean;
-}
-
-function createDefaultHolders(): MemoryHolder[] {
-  return ["*"];
-}
-
-const MemoryActionSchema = v.picklist(["add", "update", "supersede", "skip"]);
-
-const ExtractedMemoryOpItemSchema = v.pipe(
-  v.object({
-    action: v.optional(MemoryActionSchema, "add"),
-    targetMemoryId: v.optional(
-      v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(128)),
-    ),
-    extraTargetMemoryIds: v.optional(
-      v.pipe(
-        v.array(v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(128))),
-        v.maxLength(16),
-      ),
-    ),
-    content: v.optional(v.pipe(v.string(), v.trim(), v.maxLength(400)), ""),
-    category: v.optional(MemoryCategorySchema, "episodic"),
-    salience: v.optional(
-      v.pipe(v.number(), v.finite(), v.minValue(0), v.maxValue(1)),
-      0.65,
-    ),
-    epistemicType: v.optional(EpistemicTypeSchema, "fact"),
-    holders: v.optional(MemoryHoldersSchema, createDefaultHolders),
-  }),
-  v.check(
-    (item) =>
-      item.action === "skip" || stripThinkTags(item.content).trim().length >= 2,
-    "Non-skip memory operations require content of at least 2 characters.",
-  ),
-);
-
-export const ExtractedMemoriesPayloadSchema = v.object({
-  memories: v.array(ExtractedMemoryOpItemSchema),
-});
-
-const RawMemoriesEnvelopeSchema = v.object({
-  memories: v.array(v.unknown()),
-});
-
-const MEMORY_CONTENT_MAX_CHARS = 400;
-const MEMORY_TARGET_ID_MAX_CHARS = 128;
-const MAX_RAW_MEMORY_ITEMS_SCANNED_MULTIPLIER = 4;
-
-export interface LenientMemoryDecodeResult {
-  readonly ops: StagedMemoryOp[];
-  readonly skippedMalformedCount: number;
-  readonly invalidHoldersCount: number;
-  readonly normalizedCategoryCount: number;
-  readonly normalizedEpistemicCount: number;
-}
-
-function readOptionalMemoryId(raw: unknown): string | undefined {
-  if (typeof raw !== "string") {
-    return undefined;
-  }
-  const trimmed = raw.trim();
-  if (trimmed.length === 0 || trimmed.length > MEMORY_TARGET_ID_MAX_CHARS) {
-    return undefined;
-  }
-  return trimmed;
-}
-
-/**
- * Element-by-element lenient decoder for remote consolidation ops.
- * - Unknown `category` falls back to `classifyMemoryCategory(content)` (default `"episodic"`).
- * - Unknown `epistemicType` falls back to `"fact"`.
- * - Out-of-range `salience` is clamped to `[0, 1]`.
- * - Missing/short content or invalid `action` skips only that entry.
- * - `holders` is strictly **fail-closed**: any present invalid value skips the entry
- *   without ever widening visibility to `["*"]`.
- */
-export function decodeLenientMemoryOps(
-  rawItems: readonly unknown[],
-  maxOps = MAX_CONSOLIDATION_OPS_PER_TURN,
-): LenientMemoryDecodeResult {
-  const safeMaxOps = Math.max(0, Math.floor(maxOps));
-  const scanCap = safeMaxOps * MAX_RAW_MEMORY_ITEMS_SCANNED_MULTIPLIER;
-  const ops: StagedMemoryOp[] = [];
-  let skippedMalformedCount = 0;
-  let invalidHoldersCount = 0;
-  let normalizedCategoryCount = 0;
-  let normalizedEpistemicCount = 0;
-
-  for (const raw of rawItems.slice(0, scanCap)) {
-    if (ops.length >= safeMaxOps) {
-      break;
-    }
-    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-      skippedMalformedCount += 1;
-      continue;
-    }
-    const record = raw as Record<string, unknown>;
-    let action: "add" | "update" | "supersede" | "skip" = "add";
-    if (record.action !== undefined) {
-      const parsedAction = v.safeParse(MemoryActionSchema, record.action);
-      if (!parsedAction.success) {
-        skippedMalformedCount += 1;
-        continue;
-      }
-      action = parsedAction.output;
-    }
-
-    const rawSalience =
-      typeof record.salience === "number" ? record.salience : 0.65;
-    const salience = clampUnit(rawSalience, 0.65);
-    const targetMemoryId = readOptionalMemoryId(record.targetMemoryId);
-
-    if (action === "skip") {
-      ops.push({
-        action: "skip",
-        ...(targetMemoryId ? { targetMemoryId } : {}),
-        salience,
-      });
-      continue;
-    }
-
-    if (typeof record.content !== "string") {
-      skippedMalformedCount += 1;
-      continue;
-    }
-    const content = stripThinkTags(record.content)
-      .trim()
-      .slice(0, MEMORY_CONTENT_MAX_CHARS)
-      .trim();
-    if (content.length < 2) {
-      skippedMalformedCount += 1;
-      continue;
-    }
-
-    const holders = parseStrictMemoryHolders(record.holders);
-    if (holders === null) {
-      skippedMalformedCount += 1;
-      invalidHoldersCount += 1;
-      continue;
-    }
-
-    let category: MemoryCategory = "episodic";
-    if (record.category !== undefined) {
-      const parsedCategory = v.safeParse(MemoryCategorySchema, record.category);
-      if (parsedCategory.success) {
-        category = parsedCategory.output;
-      } else {
-        category = classifyMemoryCategory(content);
-        normalizedCategoryCount += 1;
-      }
-    }
-
-    let epistemicType: "fact" | "belief" | "lie" = "fact";
-    if (record.epistemicType !== undefined) {
-      const parsedEpistemic = v.safeParse(
-        EpistemicTypeSchema,
-        record.epistemicType,
-      );
-      if (parsedEpistemic.success) {
-        epistemicType = parsedEpistemic.output;
-      } else {
-        epistemicType = "fact";
-        normalizedEpistemicCount += 1;
-      }
-    }
-
-    if (action === "update" || action === "supersede") {
-      const primaryTarget = targetMemoryId ?? "";
-      const extraTargets: string[] = [];
-      const seenExtra = new Set<string>(primaryTarget ? [primaryTarget] : []);
-      if (Array.isArray(record.extraTargetMemoryIds)) {
-        for (const rawId of record.extraTargetMemoryIds.slice(0, 16)) {
-          const cleanId = readOptionalMemoryId(rawId);
-          if (!cleanId || seenExtra.has(cleanId)) {
-            continue;
-          }
-          seenExtra.add(cleanId);
-          extraTargets.push(cleanId);
-          if (extraTargets.length >= MAX_EXTRA_SUPERSEDE_TARGETS) {
-            break;
-          }
-        }
-      }
-      ops.push({
-        action,
-        targetMemoryId: primaryTarget,
-        ...(extraTargets.length > 0 ? { extraTargetMemoryIds: extraTargets } : {}),
-        content,
-        category,
-        salience,
-        epistemicType,
-        holders,
-      });
-    } else {
-      ops.push({
-        action: "add",
-        content,
-        category,
-        salience,
-        epistemicType,
-        holders,
-      });
-    }
-  }
-
-  return {
-    ops,
-    skippedMalformedCount,
-    invalidHoldersCount,
-    normalizedCategoryCount,
-    normalizedEpistemicCount,
-  };
 }
 
 const inFlightExtractionNodes = new WeakMap<SqliteDb, Map<string, number>>();
@@ -390,386 +189,10 @@ export function getPendingExtractionCount(
   return Math.max(0, inFlight + queued);
 }
 
-function classifyMemoryCategory(text: string): MemoryCategory {
-  if (
-    /(信任|好感|约定|承诺|答应|朋友|同伴|恋人|背叛|仇敌|感谢|关系|凭证|trust|promise|ally|bond|friend|betray|love)/i.test(
-      text,
-    )
-  ) {
-    return "relationship";
-  }
-  if (
-    /(星门|观测台|地点|进入|来到|解锁|开启|关闭|警报|天气|子夜|夜晚|风暴|舱室|航道|局势|location|entered|opened|gate|storm|station|unlocked)/i.test(
-      text,
-    )
-  ) {
-    return "world_state";
-  }
-  if (
-    /(钥匙|胸针|怀表|密码|暗码|秘密|日志|身份|名字|物品|规则|发现|得知|携带|拥有|key|secret|password|name|brooch|artifact|fact)/i.test(
-      text,
-    )
-  ) {
-    return "fact";
-  }
-  return "episodic";
-}
-
 const MEMORY_REMOTE_MAX_TOKENS = 2_048;
 const MEMORY_REMOTE_TIMEOUT_MS = 30_000;
 const EPISODE_NODE_CHAR_LIMIT = 900;
 const EPISODE_SUMMARY_CHAR_LIMIT = 900;
-
-const QUOTE_OPEN_TO_CLOSE: Readonly<Record<string, string>> = {
-  "“": "”",
-  "‘": "’",
-  "「": "」",
-  "『": "』",
-  "《": "》",
-  "（": "）",
-  "(": ")",
-};
-const SENTENCE_DELIMITERS = new Set(["。", "！", "？", "!", "?"]);
-const DIALOGUE_OPEN_QUOTES = new Set(["“", "「", "『", '"']);
-
-function splitQuoteAwareSentences(raw: string): string[] {
-  const results: string[] = [];
-  let current = "";
-  const quoteStack: string[] = [];
-
-  const flushCurrent = () => {
-    const normalized = current.replace(/\s+/g, " ").trim();
-    if (normalized.length >= 6) {
-      results.push(normalized);
-    }
-    current = "";
-  };
-
-  for (let i = 0; i < raw.length; i += 1) {
-    const ch = raw[i]!;
-    if (ch === "\n" || ch === "\r") {
-      quoteStack.length = 0;
-      flushCurrent();
-      continue;
-    }
-
-    const topExpectedClose = quoteStack.at(-1);
-    if (ch === '"') {
-      current += ch;
-      if (topExpectedClose === '"') {
-        quoteStack.pop();
-        const prevChar = i > 0 ? raw[i - 1]! : "";
-        const nextChar = raw.slice(i + 1).trimStart()[0] ?? "";
-        if (
-          quoteStack.length === 0 &&
-          SENTENCE_DELIMITERS.has(prevChar) &&
-          (nextChar.length === 0 || DIALOGUE_OPEN_QUOTES.has(nextChar))
-        ) {
-          flushCurrent();
-        }
-      } else {
-        quoteStack.push('"');
-      }
-      continue;
-    }
-
-    const pairedClose = QUOTE_OPEN_TO_CLOSE[ch];
-    if (pairedClose !== undefined) {
-      quoteStack.push(pairedClose);
-      current += ch;
-      continue;
-    }
-
-    if (topExpectedClose !== undefined && ch === topExpectedClose) {
-      quoteStack.pop();
-      current += ch;
-      const prevChar = i > 0 ? raw[i - 1]! : "";
-      if (quoteStack.length === 0 && SENTENCE_DELIMITERS.has(prevChar)) {
-        const nextChar = raw.slice(i + 1).trimStart()[0] ?? "";
-        if (nextChar.length === 0 || DIALOGUE_OPEN_QUOTES.has(nextChar)) {
-          flushCurrent();
-        }
-      }
-      continue;
-    }
-
-    if (quoteStack.length === 0 && SENTENCE_DELIMITERS.has(ch)) {
-      current += ch;
-      flushCurrent();
-      continue;
-    }
-
-    current += ch;
-  }
-
-  flushCurrent();
-  return results;
-}
-
-function buildHeuristicCandidate(
-  text: string,
-  fromUser: boolean,
-  starred: boolean,
-): ExtractedCandidate {
-  const truncated = text.slice(0, 240);
-  const category = classifyMemoryCategory(truncated);
-  let salience = 0.64;
-  if (category === "relationship" || category === "fact") {
-    salience += 0.1;
-  }
-  if (starred) {
-    salience += 0.12;
-  }
-  if (!fromUser) {
-    salience += 0.04;
-  }
-  return {
-    content: truncated,
-    category,
-    salience: clampUnit(salience, 0.7),
-    fromUser,
-  };
-}
-
-function extractHeuristicMemories(
-  parentUserNode: MessageNodeDto | null,
-  confirmedNode: MessageNodeDto,
-): ExtractedCandidate[] {
-  const cleanAssistant = stripThinkTags(confirmedNode.content).trim();
-  const cleanUser = parentUserNode
-    ? stripThinkTags(parentUserNode.content).trim()
-    : "";
-
-  const assistantSegments = splitQuoteAwareSentences(cleanAssistant);
-  const userSegments = splitQuoteAwareSentences(cleanUser);
-
-  const results: ExtractedCandidate[] = [];
-  const seenNormalized = new Set<string>();
-
-  const tryPush = (text: string, fromUser: boolean): boolean => {
-    const truncated = text.slice(0, 240);
-    const dedupeKey = truncated.normalize("NFKC").toLowerCase();
-    if (seenNormalized.has(dedupeKey)) {
-      return false;
-    }
-    seenNormalized.add(dedupeKey);
-    results.push(
-      buildHeuristicCandidate(truncated, fromUser, confirmedNode.starred),
-    );
-    return true;
-  };
-
-  // Reserve at least 1 of the 3 candidate slots for the user turn when present
-  const initialAssistantCap = userSegments.length > 0 ? 2 : 3;
-  let assistantAdded = 0;
-  for (const seg of assistantSegments) {
-    if (assistantAdded >= initialAssistantCap) {
-      break;
-    }
-    if (tryPush(seg, false)) {
-      assistantAdded += 1;
-    }
-  }
-
-  for (const seg of userSegments) {
-    if (results.length >= 3) {
-      break;
-    }
-    tryPush(seg, true);
-  }
-
-  // Fill any remaining headroom from assistant segments
-  for (const seg of assistantSegments) {
-    if (results.length >= 3) {
-      break;
-    }
-    tryPush(seg, false);
-  }
-
-  if (results.length === 0) {
-    const fallback = (cleanAssistant || cleanUser).replace(/\s+/g, " ").trim();
-    if (fallback.length >= 2) {
-      results.push({
-        content: fallback.slice(0, 240),
-        category: classifyMemoryCategory(fallback),
-        salience: confirmedNode.starred ? 0.8 : 0.6,
-        fromUser: cleanAssistant.length === 0 && cleanUser.length > 0,
-      });
-    }
-  }
-
-  return results;
-}
-
-const MEMORY_TURN_SNIPPET_MAX_CHARS = 3_200;
-const MEMORY_TURN_SNIPPET_HEAD_CHARS = 2_000;
-const MEMORY_TURN_SNIPPET_TAIL_CHARS = 1_200;
-
-const KNOWN_MEMORY_REASONS = new Set<string>([
-  "ok",
-  "json_repaired",
-  "lenient_ops_adjusted",
-  "invalid_target_memory_id",
-  "truncated_length",
-  "unbalanced_json",
-  "empty_output",
-  "missing_json_object",
-  "invalid_json",
-  "schema_mismatch",
-  "timeout",
-  "upstream_error",
-  "aborted",
-  "summary_too_short",
-]);
-
-function isHighSurrogate(code: number): boolean {
-  return code >= 0xd800 && code <= 0xdbff;
-}
-
-function isLowSurrogate(code: number): boolean {
-  return code >= 0xdc00 && code <= 0xdfff;
-}
-
-function truncateTurnSnippetSafe(raw: string): string {
-  if (raw.length <= MEMORY_TURN_SNIPPET_MAX_CHARS) {
-    return raw;
-  }
-  let headEnd = Math.min(raw.length, MEMORY_TURN_SNIPPET_HEAD_CHARS);
-  if (
-    headEnd > 0 &&
-    headEnd < raw.length &&
-    isHighSurrogate(raw.charCodeAt(headEnd - 1)) &&
-    isLowSurrogate(raw.charCodeAt(headEnd))
-  ) {
-    headEnd -= 1;
-  }
-  let tailStart = Math.max(0, raw.length - MEMORY_TURN_SNIPPET_TAIL_CHARS);
-  if (
-    tailStart > 0 &&
-    tailStart < raw.length &&
-    isHighSurrogate(raw.charCodeAt(tailStart - 1)) &&
-    isLowSurrogate(raw.charCodeAt(tailStart))
-  ) {
-    tailStart += 1;
-  }
-  return `${raw.slice(0, headEnd)}\n…[中段省略]…\n${raw.slice(tailStart)}`;
-}
-
-function sanitizeMemoryFailureReason(raw: string): MemoryStewardFailureReason {
-  const trimmed = raw.trim();
-  switch (trimmed) {
-    case "truncated_length":
-    case "unbalanced_json":
-    case "empty_output":
-    case "missing_json_object":
-    case "invalid_json":
-    case "schema_mismatch":
-    case "timeout":
-    case "upstream_error":
-    case "aborted":
-      return trimmed;
-    default:
-      if (/^empty_output(?:_|$)/.test(trimmed)) {
-        return "empty_output";
-      }
-      if (/timed?\s*out|timeout/i.test(trimmed)) {
-        return "timeout";
-      }
-      return "upstream_error";
-  }
-}
-
-function sanitizeMemoryLogReason(raw: string): string {
-  const trimmed = raw.trim();
-  if (KNOWN_MEMORY_REASONS.has(trimmed)) {
-    return trimmed;
-  }
-  return sanitizeMemoryFailureReason(trimmed);
-}
-
-interface MemoryLogMeta {
-  readonly level?: "info" | "warning";
-  readonly sessionId?: string;
-  readonly nodeId?: string;
-  readonly stopReason?: string;
-  readonly inputTokens?: number;
-  readonly outputTokens?: number;
-  readonly latencyMs?: number;
-  readonly repaired?: boolean;
-  readonly downgradedFrom?: SingleTurnResponseFormat | null;
-  readonly validationPath?: string | null;
-  readonly action?: "update" | "supersede";
-  readonly opsCount?: number;
-  readonly createdCount?: number;
-  readonly supersededCount?: number;
-  readonly skippedOpsCount?: number;
-  readonly skippedMalformedCount?: number;
-  readonly invalidHoldersCount?: number;
-  readonly normalizedCategoryCount?: number;
-  readonly normalizedEpistemicCount?: number;
-  readonly wrote?: boolean;
-}
-
-function logMemoryDiagnostic(
-  operation: "extract" | "episode_summary",
-  resolved: ResolvedSlotProvider | null,
-  reason: string,
-  meta: MemoryLogMeta = {},
-): void {
-  const modelId = resolved
-    ? resolved.modelId.trim() || resolved.provider.defaultModel.trim()
-    : undefined;
-  const record = JSON.stringify({
-    component: "memory-extraction",
-    operation,
-    ...(meta.sessionId !== undefined ? { sessionId: meta.sessionId } : {}),
-    ...(meta.nodeId !== undefined ? { nodeId: meta.nodeId } : {}),
-    ...(resolved ? { providerId: resolved.provider.id } : {}),
-    sourceSlot: "memory",
-    ...(resolved ? { providerKind: resolved.provider.kind } : {}),
-    ...(modelId !== undefined ? { modelId } : {}),
-    reason: sanitizeMemoryLogReason(reason),
-    ...(meta.stopReason !== undefined ? { stopReason: meta.stopReason } : {}),
-    ...(meta.inputTokens !== undefined ? { inputTokens: meta.inputTokens } : {}),
-    ...(meta.outputTokens !== undefined
-      ? { outputTokens: meta.outputTokens }
-      : {}),
-    ...(meta.latencyMs !== undefined ? { latencyMs: meta.latencyMs } : {}),
-    ...(meta.repaired !== undefined ? { repaired: meta.repaired } : {}),
-    ...(meta.downgradedFrom !== undefined
-      ? { downgradedFrom: meta.downgradedFrom }
-      : {}),
-    ...(meta.validationPath !== undefined
-      ? { validationPath: meta.validationPath }
-      : {}),
-    ...(meta.action !== undefined ? { action: meta.action } : {}),
-    ...(meta.opsCount !== undefined ? { opsCount: meta.opsCount } : {}),
-    ...(meta.createdCount !== undefined
-      ? { createdCount: meta.createdCount }
-      : {}),
-    ...(meta.supersededCount !== undefined
-      ? { supersededCount: meta.supersededCount }
-      : {}),
-    ...(meta.skippedOpsCount !== undefined
-      ? { skippedOpsCount: meta.skippedOpsCount }
-      : {}),
-    ...(meta.skippedMalformedCount !== undefined
-      ? { skippedMalformedCount: meta.skippedMalformedCount }
-      : {}),
-    ...(meta.invalidHoldersCount !== undefined
-      ? { invalidHoldersCount: meta.invalidHoldersCount }
-      : {}),
-    ...(meta.normalizedCategoryCount !== undefined
-      ? { normalizedCategoryCount: meta.normalizedCategoryCount }
-      : {}),
-    ...(meta.normalizedEpistemicCount !== undefined
-      ? { normalizedEpistemicCount: meta.normalizedEpistemicCount }
-      : {}),
-    ...(meta.wrote !== undefined ? { wrote: meta.wrote } : {}),
-  });
-  const level = meta.level ?? "warning";
-  process.stderr.write(`[parallax-server] ${level}: ${record}\n`);
-}
 
 async function completeSingleTurnTextBounded(
   req: SingleTurnTextRequest & { readonly timeoutMs: number },
@@ -1070,44 +493,6 @@ async function callRemoteEpisodeSummaryCompletion(
     });
   }
   return null;
-}
-
-function buildHeuristicOps(
-  parentUserNode: MessageNodeDto | null,
-  confirmedNode: MessageNodeDto,
-): StagedMemoryOp[] {
-  return extractHeuristicMemories(parentUserNode, confirmedNode).map(
-    (candidate) => ({
-      action: "add",
-      content: candidate.content,
-      category: candidate.category,
-      salience: candidate.salience,
-      epistemicType: "fact",
-      holders: candidate.fromUser ? ["user"] : ["*"],
-    }),
-  );
-}
-
-function resolveSessionMacroNames(
-  db: SqliteDb,
-  characterId: string,
-  personaId: string | null,
-): { readonly charName: string; readonly userName: string } {
-  const charName = getCharacterById(db, characterId)?.name.trim() || "Assistant";
-  const persona = personaId
-    ? (listPersonas(db).find((item) => item.id === personaId) ?? null)
-    : null;
-  const userName = persona?.name.trim() || "User";
-  return { charName, userName };
-}
-
-function withExpandedNodeMacros(
-  node: MessageNodeDto,
-  charName: string,
-  userName: string,
-): MessageNodeDto {
-  const expanded = expandNameMacros(node.content, charName, userName);
-  return expanded === node.content ? node : { ...node, content: expanded };
 }
 
 /**
@@ -1667,68 +1052,6 @@ export async function extractMemoriesForConfirmedNode(
   } finally {
     untrackInFlightExtractionNode(deps.db, sessionId, confirmedNodeId);
   }
-}
-
-function sanitizeInlineSpeakerLabel(raw: string, fallback: string): string {
-  const clean = raw.replace(/\s+/g, " ").trim();
-  return clean.length > 0 ? clean : fallback;
-}
-
-function formatExpandedVisibleNodeContent(
-  node: MessageNodeDto,
-  charName: string,
-  userName: string,
-): string {
-  // Strip assistant `<think>` BEFORE expanding macros (mirrors compiler-history.ts).
-  const visible =
-    node.role === "assistant"
-      ? stripThinkTags(node.content).trim()
-      : node.content.trim();
-  return expandNameMacros(visible, charName, userName).trim();
-}
-
-function buildDeterministicEpisodeSummary(
-  chunk: readonly MessageNodeDto[],
-  userName = "玩家",
-  charName = "角色",
-): string {
-  const safeUser = sanitizeInlineSpeakerLabel(userName, "玩家");
-  const safeChar = sanitizeInlineSpeakerLabel(charName, "角色");
-  const highlights: string[] = [];
-  for (const node of chunk) {
-    const clean = formatExpandedVisibleNodeContent(node, charName, userName)
-      .replace(/\s+/g, " ")
-      .trim();
-    if (clean.length === 0) {
-      continue;
-    }
-    const snippet = clean.length > 48 ? `${clean.slice(0, 48)}…` : clean;
-    const roleLabel = node.role === "user" ? safeUser : safeChar;
-    highlights.push(`${roleLabel}：${snippet}`);
-    if (highlights.length >= 4) {
-      break;
-    }
-  }
-  const joined = highlights.join("；");
-  return joined.length > 0
-    ? joined.slice(0, 360)
-    : "本阶段剧情已推进并完成节点归档。";
-}
-
-export function buildEpisodeSummarySystemPrompt(
-  safeCharLabel: string,
-  safeUserLabel: string,
-): string {
-  const charJson = JSON.stringify(safeCharLabel);
-  const userJson = JSON.stringify(safeUserLabel);
-  return [
-    `Summarize this roleplay segment as a cohesive narrative checkpoint strictly from ${charJson}'s epistemic perspective (~200–350 Chinese characters if the transcript is Chinese, or ~140–240 English words if English) in the transcript's primary language.`,
-    `Include ONLY events ${charJson} directly witnessed, heard, participated in, or privately did/thought.`,
-    `Cover: (1) stated time/location and who is present or departing, (2) key plot beats, decisions, and causal sequence known to ${charJson}, (3) concrete items, clues, numbers, promises, or unresolved hooks known to ${charJson} (if ${charJson} lied or kept a secret from ${userJson}, briefly distinguish ${charJson}'s private truth from the spoken cover story), and (4) meaningful emotional or relationship shifts (briefly noting any key spoken revelation).`,
-    `Epistemic privacy rule: STRICTLY OMIT any solo actions, inner thoughts, concealed items, document/receipt/code numbers, names, or off-screen scenes of ${userJson} (or other absent parties) that occurred while ${charJson} was absent, asleep, looking away, or otherwise unable to perceive them—do NOT hint that ${userJson} hid something or kept a secret.`,
-    `Always preserve the exact player name ${userJson} and named characters (including ${charJson}) instead of replacing them with anonymous labels like "对方" or "熟人".`,
-    `Stay strictly grounded in locations and facts stated in the transcript—do not invent or swap locations, fabricate facts, or add meta commentary. Output plain text only.`,
-  ].join(" ");
 }
 
 /**

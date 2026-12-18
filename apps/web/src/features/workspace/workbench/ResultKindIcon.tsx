@@ -21,6 +21,8 @@ export function ResultKindIcon({
       return <FileDiff className={className} aria-hidden="true" />;
     case "program_run":
       return <Terminal className={className} aria-hidden="true" />;
+    case "document_excerpt":
+      return <FileText className={className} aria-hidden="true" />;
     case "unavailable":
       return <FileWarning className={className} aria-hidden="true" />;
     default:

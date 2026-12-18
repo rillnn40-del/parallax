@@ -7,6 +7,9 @@ import { supportsImages } from "./features/runtime/image-input.ts";
 import { createImageJobs, invalidateEditedImageJobsInTx } from "./features/media/jobs.ts";
 import { createImageStore } from "./features/media/store.ts";
 import { mediaRoutes } from "./features/media/routes.ts";
+import { publishDocumentCitation } from "./features/documents/citations.ts";
+import { documentRoutes, sessionDocumentRoutes } from "./features/documents/routes.ts";
+import { createDocumentStore, resolveTurnDocumentSelections } from "./features/documents/store.ts";
 import { checkDrafts } from "./features/sessions/attachments.ts";
 import { runMigrations } from "./db/migrations.ts";
 import {
@@ -180,6 +183,7 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
 
   runMigrations(db);
   const images = createImageStore(db);
+  const documents = createDocumentStore(db);
   if (legacyEnrichedIndexPath) {
     importLegacyEnrichedLoreIndexIfPresent(db, legacyEnrichedIndexPath);
   }
@@ -222,7 +226,10 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
   base.use("/api/*", createApiBodyLimitMiddleware());
   base.use("/api/*", async (c, next) => {
     await next();
-    if (c.req.method === "DELETE" && c.res.ok) images.sweep();
+    if (c.req.method === "DELETE" && c.res.ok) {
+      images.sweep();
+      documents.sweep();
+    }
   });
 
   base.notFound((c) => createNotFoundResponse(c));
@@ -578,8 +585,10 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
       return listPersonas(db).find((p) => p.id === personaId) ?? null;
     },
     checkImages: (sessionId, parentId, ids) => checkDrafts(db, sessionId, parentId, ids),
-    appendUserNode: (sessionId, parentId, content, ids) =>
-      appendUserNode(db, sessionId, parentId, content, ids),
+    resolveDocuments: (sessionId, parentId, ids) =>
+      resolveTurnDocumentSelections(db, sessionId, parentId, ids),
+    appendUserNode: (sessionId, parentId, content, ids, documentIds) =>
+      appendUserNode(db, sessionId, parentId, content, ids, documentIds),
     appendAssistantNode: (
       sessionId,
       parentId,
@@ -670,6 +679,7 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
     writeUsage: row => recordUsage(db, row),
     store: runtimeStore,
     images,
+    documents,
     resolveTurnSkills: ({ session, explicitSkillIds }) =>
       prepareTurnSkills({
         config: skillStoreConfig,
@@ -692,6 +702,10 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
       programs: {
         publishRun: (staged, sourceNodeId) =>
           publishProgramRunRecord(db, staged, sourceNodeId),
+      },
+      documents: {
+        publishCitation: (staged, sourceNodeId) =>
+          publishDocumentCitation(db, staged, sourceNodeId),
       },
     },
     resolveChatProvider: () => resolveSlotProvider(db, "chat"),
@@ -796,7 +810,15 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
     })
     .route("/api", createUsageRoutes(db))
     .route("/api", createToolRoutes(db, executions, mcp))
-    .route("/api", createResultRoutes(db, text => boundProviderSecretMatcher(db)(text)))
+    .route(
+      "/api",
+      createResultRoutes(
+        db,
+        (text) => boundProviderSecretMatcher(db)(text),
+        (assetId, bytes, sha256) =>
+          documents.verifyAssetIntegrity(assetId, bytes, sha256),
+      ),
+    )
     .route(
       "/api",
       createWorkspaceRoutes({
@@ -892,7 +914,9 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
       }),
     )
     .route("/api/media", mediaRoutes(images, taskTracker, imageJobs, db))
+    .route("/api/documents", documentRoutes(documents, taskTracker))
     .route("/api/sessions", createSessionRoutes(sessionDeps))
+    .route("/api/sessions", sessionDocumentRoutes(documents, taskTracker))
     .route("/api/sessions", createRuntimeRoutes(turnRunner, { taskTracker }))
     .route(
       "/api",
@@ -987,7 +1011,10 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
       const abortBudgetMs = Math.max(50, drainTimeoutMs - naturalBudgetMs);
       drained = await taskTracker.drain(abortBudgetMs);
     }
-    if (drained.remaining === 0) images.close();
+    if (drained.remaining === 0) {
+      images.close();
+      documents.close();
+    }
     if (ownsDb) {
       if (drained.remaining === 0) {
         closeDatabase(db);

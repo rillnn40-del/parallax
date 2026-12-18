@@ -1,6 +1,7 @@
 import type { MessageNodeDto } from "@parallax/shared";
 import type { SqliteDb } from "../../db/database.ts";
 import { type MessageNodeRow, messageNodeRowToDto } from "./node-codec.ts";
+import { withDocuments } from "../documents/store.ts";
 import { withImages } from "./attachments.ts";
 
 export function fetchSiblingIds(
@@ -101,7 +102,16 @@ export function resolveAncestry(
     sessionId,
     targetLeafId,
   );
-  return withImages(db, chain.map((row) =>
-    messageNodeRowToDto(row, siblingIdsByParent.get(row.parent_id) ?? [row.id]),
-  ));
+  return withDocuments(
+    db,
+    withImages(
+      db,
+      chain.map((row) =>
+        messageNodeRowToDto(
+          row,
+          siblingIdsByParent.get(row.parent_id) ?? [row.id],
+        ),
+      ),
+    ),
+  );
 }

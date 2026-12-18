@@ -117,7 +117,7 @@ export function ChatComposer(props: Props) {
         canSend={canSend && !props.isSwitchingSession}
         chatSupportsImages={props.chatSupportsImages}
         disabledReason={sendDisabledReason}
-        onSend={async (content, note, attachmentIds) => {
+        onSend={async (content, note, attachmentIds, documentIds) => {
           autoFollowRef.current = false;
           setShowScrollBottom(false);
           window.requestAnimationFrame(() => {
@@ -140,12 +140,24 @@ export function ChatComposer(props: Props) {
           if (snapshotSkillIds.length > 0) {
             setSelectedSkillIds([]);
           }
-          const sendResult = await onSendTurn(
-            content,
-            isRp ? note : "",
-            snapshotSkillIds.length > 0 ? snapshotSkillIds : undefined,
-            ...(attachmentIds?.length ? [attachmentIds] : []),
-          );
+          const skillArg =
+            snapshotSkillIds.length > 0 ? snapshotSkillIds : undefined;
+          const sendResult = documentIds?.length
+            ? await onSendTurn(
+                content,
+                isRp ? note : "",
+                skillArg,
+                attachmentIds?.length ? attachmentIds : undefined,
+                documentIds,
+              )
+            : attachmentIds?.length
+              ? await onSendTurn(
+                  content,
+                  isRp ? note : "",
+                  skillArg,
+                  attachmentIds,
+                )
+              : await onSendTurn(content, isRp ? note : "", skillArg);
           if (
             canMountAssistantMenus &&
             sendResult.rolledBack === true &&

@@ -61,7 +61,13 @@ export function useSessionCacheHelpers() {
           queryKey: queryKeys.sessionDetail(sessionId),
         }),
         queryClient.invalidateQueries({
+          queryKey: queryKeys.sessionDocumentsRoot(sessionId),
+        }),
+        queryClient.invalidateQueries({
           queryKey: queryKeys.sessionMemories(sessionId),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.sessionDocumentsRoot(sessionId),
         }),
         queryClient.invalidateQueries({
           queryKey: queryKeys.sessionToolPolicy(sessionId),
@@ -89,6 +95,9 @@ export function useSessionCacheHelpers() {
         queryClient.invalidateQueries({ queryKey: queryKeys.usage() }),
         queryClient.invalidateQueries({
           queryKey: queryKeys.sessionMemories(sessionId),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.sessionDocumentsRoot(sessionId),
         }),
         queryClient.invalidateQueries({
           queryKey: queryKeys.sessionToolPolicy(sessionId),

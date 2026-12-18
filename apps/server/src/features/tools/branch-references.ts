@@ -9,23 +9,25 @@ import { ACTIVE_PATH_CTE, activeResultSources } from "../sessions/branches.ts";
 import { visibleWorkspaceCitationSummaries } from "../workspace/citations.ts";
 import { visibleWorkspaceChangeSummaries } from "../workspace/change-records.ts";
 import { visibleProgramRunSummaries } from "../programs/run-records.ts";
+import { visibleDocumentCitationSummaries } from "../documents/citations.ts";
 import { visibleResults } from "./result-visibility.ts";
 
 // Existing rows (including temporarily inaccessible files) and permanent reservations
 // both count. A sibling has no effect and a deletion cannot recycle a published number.
 export function branchReferenceBase(db: SqliteDb, sessionId: string, leaf: string) {
-  const row = db.prepare<[string, string, string, string, string, string, string, string], { last: number }>(`
+  const row = db.prepare<[string, string, string, string, string, string, string, string, string], { last: number }>(`
     ${ACTIVE_PATH_CTE}
     SELECT max(
       coalesce((SELECT max(r.ref_number) FROM path p JOIN tool_results r ON r.source_node_id=p.id WHERE r.session_id=?),0),
       coalesce((SELECT max(c.ref_number) FROM path p JOIN workspace_file_citations c ON c.source_node_id=p.id WHERE c.session_id=?),0),
       coalesce((SELECT max(w.ref_number) FROM path p JOIN workspace_change_records w ON w.source_node_id=p.id WHERE w.session_id=?),0),
       coalesce((SELECT max(pr.ref_number) FROM path p JOIN program_run_records pr ON pr.source_node_id=p.id WHERE pr.session_id=?),0),
+      coalesce((SELECT max(dc.ref_number) FROM path p JOIN document_citations dc ON dc.source_node_id=p.id WHERE dc.session_id=?),0),
       coalesce((SELECT max(s.last_ref) FROM path p JOIN reply_reference_scopes s ON s.node_id=p.id),0)
     ) AS last
     WHERE EXISTS (SELECT 1 FROM path WHERE parent IS NULL)
       AND EXISTS (SELECT 1 FROM sessions WHERE id=? AND active_leaf_id=?)`)
-    .get(sessionId, sessionId, sessionId, sessionId, sessionId, sessionId, sessionId, leaf);
+    .get(sessionId, sessionId, sessionId, sessionId, sessionId, sessionId, sessionId, sessionId, leaf);
   if (!row || !Number.isSafeInteger(row.last)) throw new AppError(409, "TOOL_RESULT_CONFLICT", "Invalid reference path.");
   return row.last;
 }
@@ -93,6 +95,7 @@ export function resolveToolBindings(db: SqliteDb, sessionId: string, input: Reso
     for (const summary of visibleWorkspaceCitationSummaries(db, sessionId, [...numbers])) index(summary);
     for (const summary of visibleWorkspaceChangeSummaries(db, sessionId, [...numbers])) index(summary);
     for (const summary of visibleProgramRunSummaries(db, sessionId, [...numbers])) index(summary);
+    for (const summary of visibleDocumentCitationSummaries(db, sessionId, [...numbers])) index(summary);
 
     const scopes = db.prepare<[string, string], Scope>(`
       ${ACTIVE_PATH_CTE}

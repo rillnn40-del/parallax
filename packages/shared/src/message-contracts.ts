@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import { DocumentAttachmentSchema } from "./document-contracts.ts";
 import { ImageAttachmentSchema, ImageSourcesSchema } from "./media-contracts.ts";
 import { EmptyCompletionReasonSchema, ExecutionModeSchema } from "./runtime-contracts.ts";
 import { SKILL_LIMITS, SkillTraceItemSchema } from "./skill-contracts.ts";
@@ -50,6 +51,7 @@ export const MessageNodeDtoSchema = v.object({
   role: MessageRoleSchema,
   content: v.string(),
   attachments: v.optional(v.array(ImageAttachmentSchema)),
+  documents: v.optional(v.array(DocumentAttachmentSchema)),
   siblingIndex: v.pipe(v.number(), v.integer(), v.minValue(0)),
   siblingCount: v.pipe(v.number(), v.integer(), v.minValue(1)),
   siblingIds: v.array(v.string()),

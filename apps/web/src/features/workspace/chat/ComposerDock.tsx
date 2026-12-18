@@ -5,8 +5,19 @@ import { ActionTooltip } from "../shared/ActionTooltip.tsx";
 import { OaKbd } from "../shared/Primitives.tsx";
 import { workspaceStorage } from "../shared/storage.ts";
 import { useImageDrafts } from "./imageDrafts.ts";
-import { ImagePicker, AttachmentStrip } from "./ChatImages.tsx";
+import { AttachmentStrip } from "./ChatImages.tsx";
+import { DocumentAttachmentStrip } from "../documents/DocumentAttachmentStrip.tsx";
+import { useDocumentDrafts } from "../documents/documentDrafts.ts";
+import { SessionAttachmentsMenu } from "../documents/SessionDocumentsPicker.tsx";
 import { useImeGuard } from "../shared/useImeGuard.ts";
+
+const IMAGE_EXTENSION_RE = /\.(png|jpe?g|webp|gif|bmp|avif)$/i;
+function isImageAttachmentFile(file: File): boolean {
+  return (
+    file.type.startsWith("image/") ||
+    (!file.type && IMAGE_EXTENSION_RE.test(file.name))
+  );
+}
 
 export interface VoiceWrapResult {
   readonly nextValue: string;
@@ -66,6 +77,7 @@ export interface ComposerDockProps {
     content: string,
     directorsNote: string,
     attachmentIds?: readonly string[],
+    documentIds?: readonly string[],
   ) => Promise<{
     readonly ok: boolean;
     readonly aborted?: boolean;
@@ -120,9 +132,30 @@ export function ComposerDock({
   const isRp = assistantProfile === "rp";
   const isGeneral = assistantProfile === "general";
   const images = useImageDrafts(sessionId, activeLeafId, chatSupportsImages, isStreaming);
+  const documents = useDocumentDrafts(sessionId, activeLeafId, isStreaming);
   const [imageError, setImageError] = useState<string>();
-  useEffect(() => setImageError(undefined), [sessionId, activeLeafId]);
-  const addImages = (files: FileList) => setImageError(images.add(files));
+  const [documentError, setDocumentError] = useState<string>();
+  useEffect(() => {
+    setImageError(undefined);
+    setDocumentError(undefined);
+  }, [sessionId, activeLeafId]);
+  const addAttachments = (files: FileList | readonly File[]) => {
+    const imageFiles: File[] = [];
+    const docFiles: File[] = [];
+    for (const file of Array.from(files)) {
+      if (isImageAttachmentFile(file)) {
+        imageFiles.push(file);
+      } else {
+        docFiles.push(file);
+      }
+    }
+    if (imageFiles.length > 0) {
+      setImageError(images.add(imageFiles));
+    }
+    if (docFiles.length > 0) {
+      setDocumentError(documents.addFiles(docFiles));
+    }
+  };
   const [draft, setDraft] = useState(() =>
     sessionId ? workspaceStorage.readSessionDraft(sessionId) : "",
   );
@@ -240,18 +273,34 @@ export function ComposerDock({
       return;
     }
     const trimmed = draft.trim();
-    if (images.reason || (!trimmed && !images.ids.length)) return;
+    if (
+      images.reason ||
+      documents.reason ||
+      (!trimmed && !images.ids.length && !documents.ids.length)
+    ) {
+      return;
+    }
     const originSessionId = sessionId;
     const snapshotDraft = draft;
     const snapshotDirector = isRp ? directorNote : "";
     writeDraftForSession(originSessionId, "");
     const restoreImages = images.take();
+    const restoreDocuments = documents.take();
     setImageError(undefined);
-    const result = images.ids.length
-      ? await onSend(trimmed, snapshotDirector, images.ids)
-      : await onSend(trimmed, snapshotDirector);
+    setDocumentError(undefined);
+    const result = documents.ids.length
+      ? await onSend(
+          trimmed,
+          snapshotDirector,
+          images.ids.length ? images.ids : undefined,
+          documents.ids,
+        )
+      : images.ids.length
+        ? await onSend(trimmed, snapshotDirector, images.ids)
+        : await onSend(trimmed, snapshotDirector);
     if (result.rolledBack === true || (!result.ok && result.rolledBack === undefined)) {
       restoreImages();
+      restoreDocuments();
       const originCurrent =
         activeSessionIdRef.current === originSessionId
           ? draftRef.current
@@ -279,6 +328,7 @@ export function ComposerDock({
     }
   }, [
     canSend,
+    documents,
     images,
     directorNote,
     draft,
@@ -334,12 +384,12 @@ export function ComposerDock({
       : [];
   const showSlashPicker = slashQuery !== null && slashMatches.length > 0;
   const hasDirectorNote = isRp && directorNote.trim().length > 0;
-  const empty = !draft.trim() && !images.items.length;
-  const effectiveSendDisabled = !canSend || !!images.reason || empty;
+  const empty = !draft.trim() && !images.items.length && !documents.items.length;
+  const effectiveSendDisabled = !canSend || !!images.reason || !!documents.reason || empty;
   const effectiveSendReason = !canSend
     ? (disabledReason ??
       (isGeneral ? "请先连接模型端点" : "请先连接模型端点并选择角色"))
-    : images.reason ?? (empty
+    : images.reason ?? documents.reason ?? (empty
       ? isRp
         ? "请输入台词或行动后再发送"
         : "请输入消息后再发送"
@@ -363,7 +413,7 @@ export function ComposerDock({
           onDrop={e => {
             if (e.dataTransfer.files.length) {
               e.preventDefault();
-              addImages(e.dataTransfer.files);
+              addAttachments(e.dataTransfer.files);
             }
           }}
           className="rounded-[var(--oa-r-dock)] border border-[var(--oa-line-whisper)] bg-[var(--oa-lift)] px-4 pt-3 pb-2.5 shadow-[var(--oa-shadow-dock)] transition-[border-color] duration-[140ms] ease-[var(--motion-ease-default)] focus-within:border-[var(--oa-line-hover)]"
@@ -473,11 +523,17 @@ export function ComposerDock({
           ) : null}
 
           <AttachmentStrip session={sessionId ?? ""} drafts={images} error={imageError} />
+          <DocumentAttachmentStrip
+            items={documents.items}
+            error={documentError}
+            onRemove={documents.remove}
+            onRetry={documents.retry}
+          />
           <textarea
             onPaste={e => {
               if (e.clipboardData.files.length) {
                 e.preventDefault();
-                addImages(e.clipboardData.files);
+                addAttachments(e.clipboardData.files);
               }
             }}
             ref={textareaRef}
@@ -535,9 +591,19 @@ export function ComposerDock({
           />
 
           <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-            {/* Left chips: RP voice wrappers & director note (RP only) + assist + tools */}
+            {/* Left chips: unified attachments + RP voice wrappers & director note (RP only) + assist + tools */}
             <div className="flex flex-wrap items-center gap-1">
-              <ImagePicker disabled={!sessionId || isStreaming} add={addImages} />
+              <SessionAttachmentsMenu
+                sessionId={sessionId}
+                activeLeafId={activeLeafId}
+                disabled={!sessionId || isStreaming}
+                selectedAssetIds={documents.selectedAssetIds}
+                selectedDocCount={documents.items.length}
+                onAddFiles={addAttachments}
+                onToggleDocument={(doc) => {
+                  setDocumentError(documents.toggleHistoricalDocument(doc));
+                }}
+              />
               {isRp ? (
                 <>
                   {VOICE_CHIPS.map((chip) => (

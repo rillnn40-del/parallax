@@ -439,13 +439,18 @@ export function createRetrievalConvertToLlm(options: {
       }
       if (
         msg.role === "toolResult" &&
-        (msg.toolName.startsWith("mcp_") || msg.toolName.startsWith("workspace_"))
+        (msg.toolName.startsWith("mcp_") ||
+          msg.toolName.startsWith("workspace_") ||
+          msg.toolName === "search_document" ||
+          msg.toolName === "read_document_range")
       ) {
         if (flatten) continue;
         const first = msg.content[0];
         const fallbackError = msg.toolName.startsWith("workspace_")
           ? "工作区读取请求参数无效，未执行。"
-          : "外部工具请求未执行。";
+          : msg.toolName === "search_document" || msg.toolName === "read_document_range"
+            ? "文档读取参数无效，未执行。"
+            : "外部工具请求未执行。";
         const text = msg.isError
           ? (first?.type === "text" && options.externalDiagnostic?.(first.text)) || fallbackError
           : options.projectExternal?.(msg.details);

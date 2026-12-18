@@ -201,7 +201,7 @@ describe("ChatStage hero view contracts", () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ id: "img_" + "e".repeat(32),
       kind: "image", mime: "image/png", bytes: 90, width: 8, height: 8 })));
     const { props, rerender } = renderChatStage({ chatSupportsImages: true });
-    fireEvent.change(screen.getByLabelText("选择本地图片"), { target: {
+    fireEvent.change(screen.getByLabelText("选择本地附件"), { target: {
       files: [new File(["x"], "a.png", { type: "image/png" })],
     } });
     await screen.findByAltText("待发送图片 1");
@@ -224,7 +224,7 @@ describe("ChatStage hero view contracts", () => {
     const send = vi.fn(async () => ({ ok: true, aborted: true, rolledBack: true }));
     const { props, rerender } = renderChatStage({ sessionId: "image-test", chatSupportsImages: true, onSendTurn: send });
     const file = new File(["content"], "sample.png", { type: "image/png" });
-    fireEvent.change(screen.getByLabelText("选择本地图片"), { target: { files: [file] } });
+    fireEvent.change(screen.getByLabelText("选择本地附件"), { target: { files: [file] } });
     fireEvent.paste(screen.getByTestId("composer-textarea"), { clipboardData: { files: [file] } });
     await waitFor(() => expect(screen.getAllByRole("img", { name: /待发送图片/ })).toHaveLength(2));
     fireEvent.click(screen.getByLabelText("前移图片 2"));

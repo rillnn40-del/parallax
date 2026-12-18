@@ -1,6 +1,6 @@
 import { type ImageAttachment } from "@parallax/shared";
-import { ArrowLeft, ImagePlus, RotateCcw, X } from "lucide-react";
-import { useRef, useState } from "react";
+import { ArrowLeft, RotateCcw, X } from "lucide-react";
+import { useState } from "react";
 import { ImageZoomOverlay } from "../workbench/reader/ImageZoomOverlay.tsx";
 import { imageUrl, type useImageDrafts } from "./imageDrafts.ts";
 
@@ -97,42 +97,6 @@ export function MessageImages({
         </div>
       ))}
     </div>
-  );
-}
-
-export function ImagePicker({
-  add,
-  disabled,
-}: {
-  add: (files: FileList) => void;
-  disabled: boolean;
-}) {
-  const input = useRef<HTMLInputElement>(null);
-  return (
-    <>
-      <input
-        ref={input}
-        type="file"
-        hidden
-        multiple
-        accept="image/png,image/jpeg,image/webp"
-        aria-label="选择本地图片"
-        onChange={(e) => {
-          if (e.target.files) add(e.target.files);
-          e.target.value = "";
-        }}
-      />
-      <button
-        type="button"
-        aria-label="添加图片"
-        title="添加图片，也可粘贴或拖入图片"
-        className="inline-flex size-8 items-center justify-center rounded-full text-[var(--oa-ink-2)] hover:bg-[var(--oa-fill)] disabled:opacity-40"
-        onClick={() => input.current?.click()}
-        disabled={disabled}
-      >
-        <ImagePlus aria-hidden="true" className="size-4" />
-      </button>
-    </>
   );
 }
 

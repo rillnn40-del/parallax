@@ -55,6 +55,7 @@ export type BuildGoldenPromptArgs = Parameters<PromptCompilerFn>[0] & {
   readonly staticRetrievalBlock?: string;
   readonly staticSkillsBlock?: string;
   readonly explicitSkillsBlock?: string;
+  readonly attachedDocumentsBlock?: string;
   /** Optional `auto` books promoted statically when catalog compression is too low. */
   readonly extraStaticBookIds?: ReadonlySet<string>;
   /** Optional off-by-default experimental history-anchored lore reuse context (read-only). */
@@ -255,6 +256,7 @@ export async function buildGoldenPrompt(
     staticRetrievalBlock: args.staticRetrievalBlock,
     staticSkillsBlock: args.staticSkillsBlock,
     explicitSkillsBlock: args.explicitSkillsBlock,
+    attachedDocumentsBlock: args.attachedDocumentsBlock,
     mode: args.mode,
     draftHint: args.draftHint,
     targetModelId: args.targetModelId,

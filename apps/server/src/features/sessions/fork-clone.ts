@@ -14,6 +14,7 @@ import {
 
 import { ACTIVE_PATH_CTE } from "./branches.ts";
 import { forkImageLinks, imageNotFound } from "./attachments.ts";
+import { documentNotFound, forkDocumentLinks } from "../documents/store.ts";
 import { parseMessageNodeMetadataJson } from "./node-codec.ts";
 
 export function cloneSession(
@@ -59,6 +60,8 @@ export function cloneSession(
     if (!visible.has(input.fromNodeId)) {
       const hasImage = conn.prepare("SELECT 1 FROM message_images WHERE node_id=?");
       if (chain.some(node => !visible.has(node.id) && hasImage.get(node.id))) throw imageNotFound();
+      const hasDoc = conn.prepare("SELECT 1 FROM message_documents WHERE node_id=?");
+      if (chain.some(node => !visible.has(node.id) && hasDoc.get(node.id))) throw documentNotFound();
     }
     const activeAncestryNodeIds =
       loop && sourceSession.active_leaf_id !== null &&
@@ -122,6 +125,7 @@ export function cloneSession(
     );
 
     const copyImages = forkImageLinks(conn);
+    const copyDocuments = forkDocumentLinks(conn);
     const imageMap = new Map<string, ImageSource>();
     for (const node of chain) {
       const clonedId = idMap.get(node.id);
@@ -157,6 +161,7 @@ export function cloneSession(
         now,
       );
       copyImages(node.id, clonedId, imageMap);
+      copyDocuments(node.id, clonedId);
     }
 
     cloneMemories?.(conn, {

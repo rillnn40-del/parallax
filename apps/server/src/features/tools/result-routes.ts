@@ -10,6 +10,7 @@ import { changeResult, getResult, listResults, resultOverview } from "./results.
 export function createResultRoutes(
   db: SqliteDb,
   containsSecret?: (text: string) => boolean,
+  verifyDocumentAsset?: (assetId: string, bytes: number, sha256: string) => Promise<boolean>,
 ) {
   const emptyBody = jsonValidator(SaveToolResultInputSchema, { sensitive: true });
   return new Hono().basePath("/sessions/:id/tool-results")
@@ -30,7 +31,7 @@ export function createResultRoutes(
     .get("/overview", c => c.json(resultOverview(db, c.req.param("id")), 200))
     .post("/bindings", jsonValidator(ResolveToolBindingsInputSchema, { sensitive: true }),
       c => c.json(resolveToolBindings(db, c.req.param("id"), c.req.valid("json")), 200))
-    .get("/:executionId", async c => c.json(await getResult(db, c.req.param("id"), c.req.param("executionId"), containsSecret), 200))
+    .get("/:executionId", async c => c.json(await getResult(db, c.req.param("id"), c.req.param("executionId"), containsSecret, verifyDocumentAsset), 200))
     .on("POST", ["/:executionId/pin", "/:executionId/save"], emptyBody, c => {
       changeResult(db, c.req.param("id"), c.req.param("executionId"), "pin");
       return c.body(null, 204);

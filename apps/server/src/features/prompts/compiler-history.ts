@@ -221,7 +221,14 @@ export function extractAncestryDialogAndSummaries(args: {
         const cleaned =
           node.role === "assistant"
             ? stripThinkTags(node.content)
-            : node.content.trim() || (node.attachments?.length ? "【图片消息】" : "");
+            : node.content.trim() ||
+              (node.attachments?.length && node.documents?.length
+                ? `【图片与附加文档：${node.documents.map((doc) => doc.filename).join("、")}】`
+                : node.documents?.length
+                  ? `【附加文档：${node.documents.map((doc) => doc.filename).join("、")}】`
+                  : node.attachments?.length
+                    ? "【图片消息】"
+                    : "");
         if (cleaned.length > 0) {
           const expanded = args.expandNames(cleaned);
           dialogTurns.push({

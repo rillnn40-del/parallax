@@ -1,6 +1,7 @@
 import * as v from "valibot";
 import { ImageDescriptionSchema } from "./media-contracts.ts";
 export * from "./media-contracts.ts";
+export * from "./document-contracts.ts";
 export * from "./image-job-contracts.ts";
 import { GenerationUsageSchema } from "./usage-contracts.ts";
 import {

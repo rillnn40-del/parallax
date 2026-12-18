@@ -1,4 +1,9 @@
 import * as v from "valibot";
+import {
+  DocumentCitationRefSchema,
+  DocumentCitationUnavailableReasonSchema,
+  DocumentSegmentDtoSchema,
+} from "./document-contracts.ts";
 import { MCP_LIMITS } from "./mcp-contracts.ts";
 import {
   PROGRAM_LIMITS,
@@ -49,6 +54,13 @@ export const ToolResultContentSchema = v.variant("kind", [
     outputText: v.optional(v.pipe(v.string(), v.maxLength(PROGRAM_LIMITS.maxOutputBytes + 128))),
     unavailableReason: v.optional(ProgramRunUnavailableReasonSchema),
   }),
+  v.strictObject({
+    kind: v.literal("document_excerpt"),
+    docRef: DocumentCitationRefSchema,
+    segments: v.optional(v.array(DocumentSegmentDtoSchema)),
+    versionChanged: v.boolean(),
+    unavailableReason: v.optional(DocumentCitationUnavailableReasonSchema),
+  }),
 ]);
 export type ToolResultContent = v.InferOutput<typeof ToolResultContentSchema>;
 export const ListToolResultsQuerySchema = v.strictObject({
@@ -68,24 +80,30 @@ export const ToolResultSummarySchema = v.strictObject({
   // refEnd is the original UTF-16 length, excluding any later continuations.
   refNumber: v.optional(v.pipe(number, v.minValue(1))),
   refEnd: v.optional(v.pipe(number, v.minValue(0))),
-  kind: v.picklist(["text", "json", "dice", "unavailable", "workspace_file", "workspace_diff", "program_run"]),
+  kind: v.picklist(["text", "json", "dice", "unavailable", "workspace_file", "workspace_diff", "program_run", "document_excerpt"]),
   fileRef: v.optional(WorkspaceFileRefSchema),
   diffRef: v.optional(WorkspaceDiffRefSchema),
   runRef: v.optional(ProgramRunRefSchema),
+  docRef: v.optional(DocumentCitationRefSchema),
   createdAtMs: number,
   // `saved` indicates a pin, not durability. Retained rows never expire by time.
   saved: v.boolean(), expiresAtMs: v.nullable(number),
 });
+function isSourceCitationKind(kind: v.InferOutput<typeof ToolResultSummarySchema>["kind"]) {
+  return kind === "workspace_file" || kind === "workspace_diff" || kind === "program_run" || kind === "document_excerpt";
+}
 function validReference(item: v.InferOutput<typeof ToolResultSummarySchema>) {
   const refOk = item.refNumber === undefined ? item.refEnd === undefined :
     item.refEnd !== undefined && item.kind !== "unavailable";
   const fileOk = item.kind === "workspace_file"
-    ? item.fileRef !== undefined && item.diffRef === undefined && item.runRef === undefined && !item.saved
+    ? item.fileRef !== undefined && item.diffRef === undefined && item.runRef === undefined && item.docRef === undefined && !item.saved
     : item.kind === "workspace_diff"
-      ? item.diffRef !== undefined && item.fileRef === undefined && item.runRef === undefined && !item.saved
+      ? item.diffRef !== undefined && item.fileRef === undefined && item.runRef === undefined && item.docRef === undefined && !item.saved
       : item.kind === "program_run"
-        ? item.runRef !== undefined && item.fileRef === undefined && item.diffRef === undefined && !item.saved
-        : item.fileRef === undefined && item.diffRef === undefined && item.runRef === undefined;
+        ? item.runRef !== undefined && item.fileRef === undefined && item.diffRef === undefined && item.docRef === undefined && !item.saved
+        : item.kind === "document_excerpt"
+          ? item.docRef !== undefined && item.fileRef === undefined && item.diffRef === undefined && item.runRef === undefined && !item.saved
+          : item.fileRef === undefined && item.diffRef === undefined && item.runRef === undefined && item.docRef === undefined;
   return refOk && fileOk;
 }
 export const ToolResultDetailSchema = v.pipe(v.strictObject({
@@ -112,11 +130,11 @@ export const ToolResultOverviewSchema = v.pipe(v.strictObject({
     references.filter(ref => ref.refNumber !== undefined).length &&
   references.every(ref => ref.sessionId === sessionId && ref.kind !== "unavailable" && ref.expiresAtMs === null) &&
   new Set(references.map(ref => ref.executionId)).size === references.length &&
-  references.filter(ref => ref.kind === "workspace_file" || ref.kind === "workspace_diff" || ref.kind === "program_run").length ===
-    Math.min(MAX_OVERVIEW_FILE_CITATIONS, visibleResultCount - references.filter(ref => ref.kind !== "workspace_file" && ref.kind !== "workspace_diff" && ref.kind !== "program_run").length) &&
+  references.filter(ref => isSourceCitationKind(ref.kind)).length ===
+    Math.min(MAX_OVERVIEW_FILE_CITATIONS, visibleResultCount - references.filter(ref => !isSourceCitationKind(ref.kind)).length) &&
   visibleResultCount + attentionCount <= recordCount &&
   pinnedCount === references.filter(ref => ref.saved).length && pinnedCount <= PINNED_TOOL_RESULT_LIMIT &&
-  references.filter(ref => ref.kind !== "workspace_file" && ref.kind !== "workspace_diff" && ref.kind !== "program_run" && !ref.saved).length <= ORDINARY_TOOL_RESULT_LIMIT,
+  references.filter(ref => !isSourceCitationKind(ref.kind) && !ref.saved).length <= ORDINARY_TOOL_RESULT_LIMIT,
 ));
 export type ToolResultOverview = v.InferOutput<typeof ToolResultOverviewSchema>;
 export type ToolResultSummary = v.InferOutput<typeof ToolResultSummarySchema>;

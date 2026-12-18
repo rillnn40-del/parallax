@@ -284,6 +284,7 @@ export function createApiBodyLimitMiddleware(): MiddlewareHandler<AppEnv> {
       (c.req.method === "PUT" && /^\/api\/characters\/[^/]+\/avatar$/.test(c.req.path) &&
         c.req.header("content-type")?.startsWith("image/")) ||
       c.req.path === "/api/media" ||
+      c.req.path === "/api/documents" ||
       c.req.path === "/api/characters/import" ||
       c.req.path === "/api/lorebooks/import"
     ) {

@@ -28,9 +28,14 @@ export function useTurnActions({
       readonly directorsNote?: string;
       readonly skillIds?: readonly string[];
       readonly attachmentIds?: readonly string[];
+      readonly documentIds?: readonly string[];
     }) => {
       const trimmed = args.content.trim();
-      if (trimmed.length === 0 && !args.attachmentIds?.length) {
+      if (
+        trimmed.length === 0 &&
+        !args.attachmentIds?.length &&
+        !args.documentIds?.length
+      ) {
         return { ok: false as const };
       }
       const note = args.directorsNote?.trim();
@@ -56,6 +61,7 @@ export function useTurnActions({
         body: {
           content: trimmed,
           ...(args.attachmentIds?.length ? { attachmentIds: [...args.attachmentIds] } : {}),
+          ...(args.documentIds?.length ? { documentIds: [...args.documentIds] } : {}),
           ...(note && note.length > 0 ? { directorsNote: note } : {}),
           ...(skillIds && skillIds.length > 0 ? { skillIds } : {}),
         },

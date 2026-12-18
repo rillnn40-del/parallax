@@ -977,7 +977,7 @@ export function WorkspaceShell({
                       )
                     : false
                 }
-                onSendTurn={(content, directorsNote, skillIds, attachmentIds) => {
+                onSendTurn={(content, directorsNote, skillIds, attachmentIds, documentIds) => {
                   if (!resolvedSessionId) {
                     return Promise.resolve({ ok: false as const });
                   }
@@ -987,6 +987,7 @@ export function WorkspaceShell({
                     directorsNote,
                     skillIds,
                     attachmentIds,
+                    documentIds,
                   });
                 }}
                 onStopTurn={() => {

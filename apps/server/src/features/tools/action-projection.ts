@@ -14,12 +14,19 @@ export class ModelResults extends WeakMap<object, () => string | undefined> {
 
   get lastNumber() { return this.base + this.allocated; }
 
-  private cite(target: { refNumber?: number }, body: string, sample: (n: number) => string) {
-    if (target.refNumber === undefined && this.allocated < WORKSPACE_LIMITS.maxReplyRefs &&
-        Number.isSafeInteger(this.lastNumber + 1)) {
+  allocateRef(target: { refNumber?: number }): number | undefined {
+    if (
+      target.refNumber === undefined &&
+      this.allocated < WORKSPACE_LIMITS.maxReplyRefs &&
+      Number.isSafeInteger(this.lastNumber + 1)
+    ) {
       target.refNumber = this.base + ++this.allocated;
     }
-    const n = target.refNumber;
+    return target.refNumber;
+  }
+
+  private cite(target: { refNumber?: number }, body: string, sample: (n: number) => string) {
+    const n = this.allocateRef(target);
     if (n === undefined) return body;
     return `回复中提及这份结果时，请用 [[ref:${n}|自然名称]] 自然融入句中（如「${sample(n)}」），方便读者点击查看原始结果并在后续轮次再引用；同一来源提一次即可，不要堆在句尾或逐句重复。\n${body}`;
   }

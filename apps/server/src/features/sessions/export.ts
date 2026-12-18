@@ -14,7 +14,8 @@ function exportNode(node: MessageNodeDto) {
   delete metadata.imageSources;
   delete metadata.toolExchanges;
   const attachments = node.attachments?.map(({ kind, mime, width, height, bytes }) => ({ kind, mime, width, height, bytes }));
-  return { ...node, metadata, attachments };
+  const { documents: _omittedDocuments, ...rest } = node;
+  return { ...rest, metadata, attachments };
 }
 
 export interface ExportedSessionPayload {

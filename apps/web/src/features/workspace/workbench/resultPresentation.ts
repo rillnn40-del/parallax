@@ -17,6 +17,7 @@ export const TOOL_RESULT_KIND_LABELS: Readonly<
   workspace_file: "工作区文件",
   workspace_diff: "文件变更差异",
   program_run: "指定程序输出",
+  document_excerpt: "引用文档",
 };
 
 export const WORKSPACE_FILE_UNAVAILABLE_REASONS: Readonly<
@@ -74,8 +75,16 @@ export const TOOL_RESULT_UNAVAILABLE_REASONS: Readonly<
 export const TOOL_RESULT_RETENTION_NOTICE = `工具结果自动保存在本机，超出 ${String(ORDINARY_TOOL_RESULT_LIMIT)} 份普通容量时仅清理未收藏结果（收藏上限 ${String(PINNED_TOOL_RESULT_LIMIT)} 份）；工作区文件引用按需从本机只读核验，不复制正文入库。`;
 
 export function formatResultShortStatus(
-  item: Pick<ToolResultSummary, "saved" | "kind" | "fileRef" | "diffRef" | "runRef">,
+  item: Pick<ToolResultSummary, "saved" | "kind" | "fileRef" | "diffRef" | "runRef" | "docRef">,
 ): string {
+  if (item.kind === "document_excerpt") {
+    const doc = item.docRef;
+    if (!doc) return "文档引用";
+    const unit = doc.unitKind === "page" ? "页" : "段";
+    return doc.startUnit === doc.endUnit
+      ? `第 ${String(doc.startUnit)} ${unit}`
+      : `第 ${String(doc.startUnit)}–${String(doc.endUnit)} ${unit}`;
+  }
   if (item.kind === "workspace_file") {
     return item.fileRef
       ? `第 ${String(item.fileRef.startLine)}–${String(item.fileRef.endLine)} 行`
@@ -101,11 +110,14 @@ export function formatResultShortStatus(
 }
 
 export function formatResultDisplayTitle(
-  item: Pick<ToolResultSummary, "title" | "toolDisplayName" | "kind" | "fileRef" | "diffRef" | "runRef">,
+  item: Pick<ToolResultSummary, "title" | "toolDisplayName" | "kind" | "fileRef" | "diffRef" | "runRef" | "docRef">,
 ): string {
   const semantic = item.title?.trim();
   if (semantic && semantic.length > 0) {
     return semantic;
+  }
+  if (item.kind === "document_excerpt" && item.docRef) {
+    return item.docRef.filename;
   }
   if (item.kind === "workspace_file" && item.fileRef) {
     return item.fileRef.relativePath.split("/").pop() || item.fileRef.relativePath;

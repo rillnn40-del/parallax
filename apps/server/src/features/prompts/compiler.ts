@@ -61,6 +61,7 @@ export interface PromptCompilerInput {
   readonly staticRetrievalBlock?: string;
   readonly staticSkillsBlock?: string;
   readonly explicitSkillsBlock?: string;
+  readonly attachedDocumentsBlock?: string;
   readonly objectiveDossier?: string;
   readonly objectiveDossierRefs?: readonly RetrievedTraceRef[];
   readonly reservedDossierTokens?: number;
@@ -343,11 +344,23 @@ export function compilePrompt(input: PromptCompilerInput): CompilePromptOutput {
 
   const {
     staticSystemPrefix,
-    dynamicContext,
+    dynamicContext: baseDynamicContext,
     postHistoryTail,
-    compiledSystemPrompt,
+    compiledSystemPrompt: baseSystemPrompt,
     compiledMessages,
   } = finalState.assembled;
+
+  const docsBlock = input.attachedDocumentsBlock?.trim() ?? "";
+  const dynamicContext =
+    docsBlock.length > 0
+      ? [baseDynamicContext, docsBlock].filter((part) => part.length > 0).join("\n\n")
+      : baseDynamicContext;
+  const compiledSystemPrompt =
+    docsBlock.length > 0
+      ? [baseSystemPrompt, docsBlock].filter((part) => part.length > 0).join("\n\n")
+      : baseSystemPrompt;
+  const docsTokens =
+    docsBlock.length > 0 ? estimateTokens(docsBlock, calibrationFactor) : 0;
 
   return {
     compiled: {
@@ -363,8 +376,8 @@ export function compilePrompt(input: PromptCompilerInput): CompilePromptOutput {
       ...(finalState.assembled.dynamicLoreAssembly
         ? { dynamicLoreAssembly: finalState.assembled.dynamicLoreAssembly }
         : {}),
-      estimatedPromptTokens: finalState.usedTokens,
-      rawEstimatedPromptTokens,
+      estimatedPromptTokens: finalState.usedTokens + docsTokens,
+      rawEstimatedPromptTokens: rawEstimatedPromptTokens + docsTokens,
     },
     inspector,
     outOfWindowNodeIds,

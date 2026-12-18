@@ -1,5 +1,5 @@
 import type { AgentTool, AgentTurnContext } from "@earendil-works/pi-agent-core";
-import { MCP_LIMITS, PROGRAM_LIMITS, SKILL_LIMITS, WORKSPACE_LIMITS } from "@parallax/shared";
+import { DOCUMENT_LIMITS, MCP_LIMITS, PROGRAM_LIMITS, SKILL_LIMITS, WORKSPACE_LIMITS } from "@parallax/shared";
 import { catalog } from "../tools/catalog.ts";
 import { createToolBudgetGuards, DEFAULT_MAX_TOOL_ROUNDS, DEFAULT_MAX_TOTAL_TOOL_CALLS, type ToolBudgetGuards } from "./tool-budget.ts";
 import { buildPersistedToolArtifacts, type CapturedToolExchange } from "./tool-history.ts";
@@ -51,6 +51,7 @@ export function createTurnTools(
   skillTool?: AgentTool<any>,
   programTool?: AgentTool<any>,
   imageTool?: AgentTool<any>,
+  documentTools: readonly AgentTool<any>[] = [],
 ) {
   let knowledgePolicyChanged = false;
   const knowledgeNames = new Set(runtime?.tools.map((tool) => tool.name));
@@ -62,6 +63,7 @@ export function createTurnTools(
   const workspaceWriteNames = new Set(workspace.filter(t => t.name === "workspace_create_file" || t.name === "workspace_modify_file" || t.name === "workspace_replace_text").map(t => t.name));
   const workspaceReadNames = new Set(workspace.filter(t => !workspaceWriteNames.has(t.name)).map(t => t.name));
   const workspaceNames = new Set(workspace.map(t => t.name));
+  const documentToolNames = new Set(documentTools.map(t => t.name));
   const extraTools = [
     ...(additional ?? []),
     ...mcp,
@@ -69,6 +71,7 @@ export function createTurnTools(
     ...(skillTool ? [skillTool] : []),
     ...(programTool ? [programTool] : []),
     ...(imageTool ? [imageTool] : []),
+    ...documentTools,
   ];
   const declarations = composeTurnTools(builtins, extraTools.length ? extraTools : undefined);
   const declaredNames = new Set(declarations?.map((tool) => tool.name));
@@ -86,17 +89,22 @@ export function createTurnTools(
   let programUsed = false;
   let programCalls = 0;
   let skillCalls = 0;
+  let docSearchCalls = 0;
+  let docReadCalls = 0;
   const externalFull = () => externalCalls >= MCP_LIMITS.calls || externalClosed();
   const workspaceReadFull = () => workspaceReadCalls >= WORKSPACE_LIMITS.maxCalls;
   const workspaceWriteFull = () => workspaceWriteCalls >= WORKSPACE_LIMITS.maxWriteCalls;
   const programFull = () => programCalls >= PROGRAM_LIMITS.maxTurnCalls;
   const skillFull = () => skillCalls >= SKILL_LIMITS.maxTurnReadCalls;
+  const docSearchFull = () => docSearchCalls >= DOCUMENT_LIMITS.maxSearchCallsPerTurn;
+  const docReadFull = () => docReadCalls >= DOCUMENT_LIMITS.maxReadCallsPerTurn;
   const actionSlots = Number(!!clock) + Number(!!imageTool)
     + (external.size ? MCP_LIMITS.calls + 1 : 0)
     + (workspaceReadNames.size ? WORKSPACE_LIMITS.maxCalls : 0)
     + (workspaceWriteNames.size ? WORKSPACE_LIMITS.maxWriteCalls : 0)
     + (programTool ? PROGRAM_LIMITS.maxTurnCalls : 0)
-    + (skillTool ? SKILL_LIMITS.maxTurnReadCalls : 0);
+    + (skillTool ? SKILL_LIMITS.maxTurnReadCalls : 0)
+    + (documentToolNames.size ? DOCUMENT_LIMITS.maxSearchCallsPerTurn + DOCUMENT_LIMITS.maxReadCallsPerTurn : 0);
   const maxRounds = (guards ? DEFAULT_MAX_TOOL_ROUNDS : 0) + actionSlots;
   const maxCalls = DEFAULT_MAX_TOTAL_TOOL_CALLS + actionSlots;
   const beforeToolCall: ToolBudgetGuards["beforeToolCall"] = async (ctx, signal) => {
@@ -107,6 +115,16 @@ export function createTurnTools(
       if (skillTool && ctx.toolCall.name === skillTool.name) {
         if (skillFull()) return { block: true, reason: "本轮技能阅读次数已达上限，请直接基于已有说明回复。" };
         skillCalls++;
+        return undefined;
+      }
+      if (documentToolNames.has(ctx.toolCall.name)) {
+        if (ctx.toolCall.name === "search_document") {
+          if (docSearchFull()) return { block: true, reason: "本轮文档检索次数已达上限，请依据已检索片段回复。" };
+          docSearchCalls++;
+          return undefined;
+        }
+        if (docReadFull()) return { block: true, reason: "本轮文档读取次数已达上限，请依据已读取内容回复。" };
+        docReadCalls++;
         return undefined;
       }
       if (external.has(ctx.toolCall.name)) {
@@ -186,6 +204,8 @@ export function createTurnTools(
         && !(workspaceWriteFull() && workspaceWriteNames.has(tool.name))
         && !(programTool && programFull() && tool.name === programTool.name)
         && !(skillTool && skillFull() && tool.name === skillTool.name)
+        && !(docSearchFull() && tool.name === "search_document")
+        && !(docReadFull() && tool.name === "read_document_range")
         && !(stripKnowledge && knowledgeNames.has(tool.name)));
       if (tools?.length === context.tools?.length) return;
       return { context: { ...context, tools } };
@@ -195,6 +215,8 @@ export function createTurnTools(
       calls = 0;
       rounds = 0;
       skillCalls = 0;
+      docSearchCalls = 0;
+      docReadCalls = 0;
       knowledgePolicyChanged = false;
       guards?.reset();
       runtime?.resetRecorded();

@@ -59,6 +59,7 @@ export type PromptCompilerFn = (args: {
   readonly sceneBrief?: string;
   readonly staticSkillsBlock?: string;
   readonly explicitSkillsBlock?: string;
+  readonly attachedDocumentsBlock?: string;
   readonly mode: TurnMode;
   readonly draftHint?: string;
   readonly targetModelId?: string;
@@ -112,6 +113,7 @@ const compileLegacyPrompt: PromptCompilerFn = ({
   ancestry,
   directorsNote,
   sceneBrief,
+  attachedDocumentsBlock,
   mode,
   draftHint,
 }) => {
@@ -177,6 +179,10 @@ const compileLegacyPrompt: PromptCompilerFn = ({
   if (effectiveDirectorsNote.length > 0) {
     systemParts.push(`# Director's Note\n${expand(effectiveDirectorsNote)}`);
   }
+  const effectiveDocsBlock = attachedDocumentsBlock?.trim() ?? "";
+  if (effectiveDocsBlock.length > 0) {
+    systemParts.push(effectiveDocsBlock);
+  }
 
   // Strip 100% of <think> blocks from prior assistant turns (never strip user messages)
   const rawHistory: Array<{ role: "user" | "assistant"; content: string }> = [];
@@ -185,7 +191,10 @@ const compileLegacyPrompt: PromptCompilerFn = ({
       const cleaned =
         node.role === "assistant"
           ? stripThinkTags(node.content)
-          : node.content.trim();
+          : node.content.trim() ||
+            (node.documents?.length
+              ? `【附加文档：${node.documents.map((doc) => doc.filename).join("、")}】`
+              : "");
       if (cleaned.length > 0) {
         rawHistory.push({ role: node.role, content: expand(cleaned) });
       }
