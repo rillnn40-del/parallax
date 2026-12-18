@@ -4,6 +4,7 @@ import {
   UpdateCharacterInputSchema,
   UpdatePersonaInputSchema,
 } from "@parallax/shared";
+import { replaceAvatar } from "./avatar.ts";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { SqliteDb } from "../../db/database.ts";
@@ -211,6 +212,11 @@ export function createCharacterRoutes(deps: CharacterServiceDeps) {
       deleteCharacter(deps.db, characterId, deps);
       return c.body(null, 204);
     })
+    .put("/:id/avatar", async c => {
+      const work = replaceAvatar(deps, c.req.param("id"), c.req.raw);
+      return c.json(await (deps.taskTracker?.track("avatar", work) ?? work), 200);
+    })
+    .delete("/:id/avatar", async c => c.json(await replaceAvatar(deps, c.req.param("id"), c.req.raw), 200))
     .get("/:id/avatar", (c) => {
       const avatar = getCharacterAvatarPng(deps.db, c.req.param("id"));
       if (!avatar) {

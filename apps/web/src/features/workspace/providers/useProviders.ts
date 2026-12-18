@@ -101,9 +101,9 @@ export const MODEL_SLOT_META: ReadonlyArray<{
   {
     slot: "image",
     label: "场景插画",
-    description: "预留给多模态视觉与场景配图扩展。",
+    description: "支持 OpenAI 兼容绘图接口。探测仅查询模型列表，实际生成可能收费。",
     emptyFallback: "暂不启用",
-    probeKind: "auto",
+    probeKind: "image",
   },
 ];
 

@@ -30,6 +30,8 @@ import {
 } from "./card-codec.ts";
 
 export interface CharacterServiceDeps {
+  readonly images?: import("../media/store.ts").ImageStore;
+  readonly taskTracker?: import("../../lib/task-tracker.ts").TaskTracker;
   readonly db: SqliteDb;
   readonly onCharacterBookExtractedInTx?: (
     conn: SqliteDb,
@@ -180,7 +182,7 @@ function characterRowToDto(row: CharacterSummaryRow): CharacterDto {
     characterVersion: row.character_version,
     specVersion: row.spec_version,
     hasAvatar,
-    avatarUrl: hasAvatar ? `/api/characters/${row.id}/avatar` : null,
+    avatarUrl: hasAvatar ? `/api/characters/${row.id}/avatar?v=${row.updated_at_ms}` : null,
     embeddedBookEntryCount: embeddedBook ? embeddedBook.entries.length : 0,
     embeddedBook,
     version: row.version,

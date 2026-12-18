@@ -25,6 +25,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { memo, useMemo, useState } from "react";
+import { ReplyImages } from "../media/SessionImages.tsx";
 import type { ReplySources } from "./ReplyReferences.tsx";
 import type { ToolResultBinding } from "./replyReferenceUtils.ts";
 import { ActionTooltip } from "../shared/ActionTooltip.tsx";
@@ -594,6 +595,7 @@ export const TurnRow = memo(function TurnRow({
           onDismissAborted={onDismissAborted}
         />
 
+        <ReplyImages sessionId={node.sessionId} nodeId={node.id} />
         <TurnResultsSection
           isDiagnosticEmpty={isDiagnosticEmpty}
           isEditing={isEditing}

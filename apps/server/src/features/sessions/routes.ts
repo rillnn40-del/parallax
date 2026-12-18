@@ -12,6 +12,7 @@ import { Hono } from "hono";
 import { AppError } from "../../lib/errors.ts";
 import { buildContentDisposition } from "../../lib/http-transfer.ts";
 import { jsonValidator } from "../../lib/validate.ts";
+import { hasImageJobs } from "../media/jobs.ts";
 import { withLatestUsage } from "../usage/service.ts";
 import { loopForkSessionFromNode } from "./loop-fork.ts";
 import {
@@ -70,6 +71,7 @@ export function createSessionRoutes(deps: SessionServiceDeps) {
       const detail = getSessionDetail(deps.db, sessionId, {
         sleepPending: deps.isSleepPending?.(sessionId) ?? false,
       });
+      if (hasImageJobs(deps.db, detail.session.id)) detail.hasImageJobs = true;
       return c.json(withLatestUsage(deps.db, detail), 200);
     })
     .get("/:id/export", (c) => {
@@ -119,6 +121,7 @@ export function createSessionRoutes(deps: SessionServiceDeps) {
       assertSessionNotStreaming(deps, sessionId);
       const input = c.req.valid("json");
       const detail = selectBranch(deps.db, sessionId, input.nodeId);
+      if (hasImageJobs(deps.db, detail.session.id)) detail.hasImageJobs = true;
       return c.json(withLatestUsage(deps.db, detail), 200);
     })
     .post(
@@ -134,7 +137,8 @@ export function createSessionRoutes(deps: SessionServiceDeps) {
           sessionId,
           input.greetingIndex,
         );
-        return c.json(withLatestUsage(deps.db, detail), 200);
+        if (hasImageJobs(deps.db, detail.session.id)) detail.hasImageJobs = true;
+      return c.json(withLatestUsage(deps.db, detail), 200);
       },
     )
     .post("/:id/fork", jsonValidator(ForkSessionInputSchema), (c) => {

@@ -1,3 +1,4 @@
+import type { ProbeKind } from "@parallax/shared";
 import { Combobox } from "@base-ui/react/combobox";
 import { Check, ChevronDown, Search, X } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -15,7 +16,7 @@ export interface ModelComboboxProps {
   readonly testId?: string;
   readonly disabled?: boolean;
   readonly allowClear?: boolean;
-  readonly slotKind?: "chat" | "embedding" | "auto";
+  readonly slotKind?: ProbeKind;
   readonly className?: string;
 }
 
@@ -30,8 +31,9 @@ function isEmbeddingModelId(id: string): boolean {
 
 function isRecommendedForSlot(
   id: string,
-  slotKind: "chat" | "embedding" | "auto",
+  slotKind: ProbeKind,
 ): boolean {
+  if (slotKind === "image") return /(?:^|[-_/:.])(image|dall-e|flux|imagen|sdxl)/i.test(id);
   if (slotKind === "embedding") {
     return isEmbeddingModelId(id);
   }
@@ -43,7 +45,7 @@ function isRecommendedForSlot(
 
 function orderOptionsForSlot(
   items: readonly string[],
-  slotKind: "chat" | "embedding" | "auto",
+  slotKind: ProbeKind,
 ): string[] {
   if (slotKind === "auto" || items.length <= 12) {
     return [...items];

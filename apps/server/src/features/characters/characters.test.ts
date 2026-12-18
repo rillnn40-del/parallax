@@ -325,7 +325,7 @@ describe("Slice 2 — SillyTavern Character Cards (V1/V2/V3) & User Personas", (
     expect(created.name).toBe("莉娅");
     expect(created.specVersion).toBe("v2");
     expect(created.hasAvatar).toBe(true);
-    expect(created.avatarUrl).toBe(`/api/characters/${created.id}/avatar`);
+    expect(created.avatarUrl).toBe(`/api/characters/${created.id}/avatar?v=${created.updatedAtMs}`);
     expect(created.alternateGreetings).toEqual([
       "这本典籍已经沉睡了三百年。",
       "你也是为了那份遗失的星图而来吗？",

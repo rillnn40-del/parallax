@@ -184,13 +184,16 @@ export class DiscoverySession {
     const blocked = (s: string) => privateText(s) || secrets(s);
     const text = parts.join("\n");
     if (blocked(parts.join(""))) return { kind: "hidden" } as const;
-    if (!text && !result.structuredContent && result.content.length) return { kind: "unsupported" } as const;
+    const image = result.content.find(block => block.type === "image" &&
+      ["image/png", "image/jpeg", "image/webp"].includes(block.mimeType));
+    const media = image?.type === "image" ? { image: { data: image.data, mimeType: image.mimeType } } : {};
+    if (!text && !result.structuredContent && result.content.length) return { kind: "unsupported", ...media } as const;
     const plain = displayContent(text, text ? undefined : result.structuredContent, blocked);
     if (plain.kind === "unavailable") return { kind: plain.reason } as const;
     if (!("text" in plain) || typeof plain.text !== "string") return { kind: "unsupported" } as const;
     const display = result.structuredContent === undefined || plain.text !== text
       ? plain : displayContent("", result.structuredContent, blocked);
-    return { kind: "text", text: plain.text, display } as const;
+    return { kind: "text", text: plain.text, display, ...media } as const;
   }
 
   async close(terminate: boolean) {

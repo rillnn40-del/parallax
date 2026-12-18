@@ -1,6 +1,7 @@
 import * as v from "valibot";
 import { ImageDescriptionSchema } from "./media-contracts.ts";
 export * from "./media-contracts.ts";
+export * from "./image-job-contracts.ts";
 import { GenerationUsageSchema } from "./usage-contracts.ts";
 import {
   MessageNodeDtoSchema,
@@ -73,15 +74,15 @@ export const ProviderKindSchema = v.picklist([
   "faux",
 ]);
 
-export const ProbeKindSchema = v.picklist(["auto", "chat", "embedding"]);
+export const ProbeKindSchema = v.picklist(["auto", "chat", "embedding", "image"]);
 
 export const PROVIDER_SLOT_CAPABILITIES: Readonly<
   Record<ProviderKind, readonly ModelSlot[]>
 > = {
   "openai-compatible": ["chat", "director", "memory", "embedding", "rerank", "image"],
   anthropic: ["chat", "director", "memory"],
-  google: ["chat", "director", "memory", "embedding", "image"],
-  faux: ["chat", "director", "memory", "embedding", "rerank", "image"],
+  google: ["chat", "director", "memory", "embedding"],
+  faux: ["chat", "director", "memory", "embedding", "rerank"],
 };
 
 export function isProviderKindSupportedForSlot(
@@ -101,8 +102,8 @@ export function getSlotUnsupportedReason(
   if (kind === "anthropic" && slot === "embedding") {
     return "Anthropic 协议暂不支持语义向量接口";
   }
-  if (kind === "anthropic" && slot === "image") {
-    return "Anthropic 协议暂不支持场景插画生成接口";
+  if (slot === "image") {
+    return "场景插画仅支持 OpenAI 兼容图片接口";
   }
   if (slot === "rerank") {
     return "仅 OpenAI 兼容或本地调试端点支持重排接口";
@@ -436,6 +437,7 @@ export const SessionSummaryDtoSchema = v.object({
 });
 
 export const SessionDetailDtoSchema = v.object({
+  hasImageJobs: v.optional(v.boolean()),
   session: SessionSummaryDtoSchema,
   ancestry: v.array(MessageNodeDtoSchema),
   latestUsage: v.optional(v.record(v.string(), GenerationUsageSchema)),

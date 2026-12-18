@@ -72,6 +72,20 @@ async function upload(session: string, scopeKey: string, item: Draft) {
   }
 }
 
+export async function reuseImage(sessionId: string, leaf: string, id: string) {
+  const scope = sessionId + "\0" + leaf;
+  const result = await fetch("/api/media/" + encodeURIComponent(id) + "/reuse?sessionId=" + encodeURIComponent(sessionId)
+    + "&leaf=" + encodeURIComponent(leaf), { method: "POST" });
+  const image = parseImageAttachment(await readApiJson(result));
+  const existing = drafts.get(scope) ?? empty;
+  if (existing.length >= IMAGE_LIMITS.count) {
+    removeRemote(sessionId, image.id);
+    throw new Error("每条消息最多添加 4 张图片");
+  }
+  rememberUploadedAttachment(image);
+  update(scope, [...existing, { key: crypto.randomUUID(), image }]);
+}
+
 export function useImageDrafts(
   sessionId: string | null,
   activeLeafId: string | null,

@@ -7,6 +7,7 @@ import { AppError } from "../../lib/errors.ts";
 import { createId } from "../../lib/ids.ts";
 import type { TaskTracker } from "../../lib/task-tracker.ts";
 import { confirmBranchInTx } from "../sessions/branches.ts";
+import { imageGrant, imageToolId, manualImageId } from "../media/policy.ts";
 import { snapshotAction, type ActionGrant } from "./policy.ts";
 
 const projection = `execution_id executionId, session_id sessionId, turn_id turnId, call_id callId,
@@ -67,13 +68,14 @@ export interface ActionPlan {
     target: string; revision: string; destination: string;
     preview?: ToolExecutionPreview;
   };
-  execute: (signal: AbortSignal) => string | Promise<string | ActionOutcome>;
+  execute: (signal: AbortSignal, executionId: string) => string | Promise<string | ActionOutcome>;
 }
+type ApprovalPlan = Omit<ActionPlan, "execute">;
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const mcpTimeout = MCP_LIMITS.executionMs;
 const resultLimit = 256;
 
-function inspect(plan: ActionPlan) {
+function inspect(plan: ApprovalPlan) {
   const action = plan.inspect();
   if (!action.permitted || !action.trusted || !action.effects.length) return null;
   const sideEffect = action.effects.some(effect => effect !== "read");
@@ -86,9 +88,9 @@ function inspect(plan: ActionPlan) {
   return { action, reason, localRead, hash: digest([plan.grant, action]) };
 }
 type Inspection = NonNullable<ReturnType<typeof inspect>>;
-type Pending = { plan: ActionPlan; row: ToolExecution; hash: string; wake: (row: ToolExecution) => void };
+type Pending = { plan: ApprovalPlan; row: ToolExecution; hash: string; wake: (row: ToolExecution) => void };
 
-function insert(db: SqliteDb, plan: ActionPlan, check: Inspection): ToolExecution | null {
+function insert(db: SqliteDb, plan: ApprovalPlan, check: Inspection): ToolExecution | null {
   const { grant, turnId } = plan;
   const now = Date.now();
   const id = createId("exec");
@@ -155,6 +157,10 @@ export class ExecutionService {
 
   authorized(grant: ActionGrant) {
     try {
+      if (grant.toolId === imageToolId || grant.toolId === manualImageId) {
+        const current = imageGrant(this.db, grant.sessionId, grant.toolId === manualImageId);
+        return !!current && digest(current) === digest(grant);
+      }
       if (grant.toolId.startsWith("workspace.")) {
         const current = this.workspaceGrant?.(grant.sessionId, grant.toolId) ?? null;
         return !!current && digest(current) === digest(grant);
@@ -172,7 +178,7 @@ export class ExecutionService {
     }
   }
 
-  private valid(plan: ActionPlan, hash: string, row?: ToolExecution) {
+  private valid(plan: ApprovalPlan, hash: string, row?: ToolExecution) {
     if (this.stop.signal.aborted || this.draining() || plan.signal.aborted || !plan.canProceed()
       || Date.now() >= (row?.expiresAtMs ?? plan.deadlineAtMs)) return false;
     try {
@@ -212,7 +218,7 @@ export class ExecutionService {
     return next;
   }
 
-  private wait(plan: ActionPlan, row: ToolExecution, hash: string) {
+  private wait(plan: ApprovalPlan, row: ToolExecution, hash: string) {
     const id = row.approvalId!;
     const signal = AbortSignal.any([plan.signal, this.stop.signal]);
     return new Promise<ToolExecution>(resolve => {
@@ -232,18 +238,22 @@ export class ExecutionService {
     });
   }
 
-  async run(plan: ActionPlan): Promise<ToolExecution | null> {
+  private async claim(plan: ApprovalPlan, launch: (row: ToolExecution) => ToolExecution | Promise<ToolExecution>): Promise<ToolExecution | null> {
     const check = inspect(plan);
     if (!check || !plan.callId) return null;
     const update = (execution: ToolExecution) => plan.emit({ type: "tool_execution_update", execution, serverNowMs: Date.now() });
     const initial = runImmediateTransaction(this.db, db => {
       if (!this.valid(plan, check.hash)) return null;
       const requested = insert(db, plan, check);
+      if (requested && plan.grant.toolId === manualImageId) {
+        // The validated, single-use request is itself the user's decision.
+        return move(db, move(db, requested, "pending_approval"), "approved", "user_confirmed");
+      }
       return requested && move(db, requested, check.reason ? "pending_approval" : "approved");
     });
     if (!initial) return null;
     if (!check.reason) update(initial);
-    const ready = check.reason ? await this.wait(plan, initial, check.hash) : initial;
+    const ready = initial.status === "pending_approval" ? await this.wait(plan, initial, check.hash) : initial;
     if (ready.status !== "approved") return ready;
     const claimed = runImmediateTransaction(this.db, db => {
       if (!this.valid(plan, check.hash, ready)) return move(db, ready, "cancelled", "authorization_changed");
@@ -255,11 +265,37 @@ export class ExecutionService {
       return running;
     });
     if (claimed.status !== "running") { update(claimed); return claimed; }
-    const result = this.dispatch(plan, claimed);
-    update(claimed);
-    const final = await result;
-    update(final);
-    return final;
+    return launch(claimed);
+  }
+
+  run(plan: ActionPlan) {
+    return this.claim(plan, async claimed => {
+      const update = (execution: ToolExecution) => plan.emit({ type: "tool_execution_update", execution, serverNowMs: Date.now() });
+      const result = this.dispatch(plan, claimed);
+      update(claimed);
+      const final = await result;
+      update(final);
+      return final;
+    });
+  }
+
+  async startImage(plan: ApprovalPlan, enqueue: (row: ToolExecution) => void) {
+    if (plan.grant.toolId !== manualImageId && plan.grant.toolId !== imageToolId) return null;
+    return this.claim(plan, claimed => {
+      try {
+        enqueue(claimed);
+      } catch (err) {
+        move(this.db, claimed, "failed", "image_enqueue_failed");
+        throw err;
+      }
+      plan.emit({ type: "tool_execution_update", execution: claimed, serverNowMs: Date.now() });
+      return claimed;
+    });
+  }
+
+  finishImage(row: ToolExecution, status: ActionOutcome["status"] | "cancelled", summary: string) {
+    if (row.toolId !== imageToolId && row.toolId !== manualImageId) throw new Error("Invalid image execution");
+    move(this.db, row, status, status === "unknown" ? "result_unverified" : row.reason, summary);
   }
 
   private async dispatch(plan: ActionPlan, claimed: ToolExecution) {
@@ -278,7 +314,7 @@ export class ExecutionService {
     try {
       // Invoke synchronously after claim. Collapse adapter errors before TaskTracker can log them.
       const invoke = async () => {
-        try { return await plan.execute(signal); } catch { return null; }
+        try { return await plan.execute(signal, claimed.executionId); } catch { return null; }
       };
       const task = this.tracker.track("action", invoke());
       const result = await Promise.race([task, interrupted]);

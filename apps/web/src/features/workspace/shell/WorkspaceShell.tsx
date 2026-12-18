@@ -11,6 +11,7 @@ import {
 import { CharacterEditView } from "../characters/CharacterEditView.tsx";
 import { CharacterGalleryView } from "../characters/CharacterGalleryView.tsx";
 import { useCharacters } from "../characters/useCharacters.ts";
+import { SessionImages } from "../media/SessionImages.tsx";
 import { ChatStage } from "../chat/ChatStage.tsx";
 import { EmptyChatStage } from "../chat/EmptyChatStage.tsx";
 import { ContextParamsView } from "../context/ContextParamsView.tsx";
@@ -799,6 +800,7 @@ export function WorkspaceShell({
                 }
               />
             ) : (
+              <SessionImages detail={data.activeSessionDetail}>
               <ChatStage
                 sessionId={resolvedSessionId}
                 sessionProfile={currentSessionProfile}
@@ -1128,6 +1130,7 @@ export function WorkspaceShell({
                 }
                 onScrollTopChange={viewRestoration.handleChatScrollTopChange}
               />
+              </SessionImages>
             )
           ) : search.view === "memory" ? (
             <MemoryStage

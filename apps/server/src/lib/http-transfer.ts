@@ -76,7 +76,7 @@ export function buildContentDisposition(
 }
 
 export async function readRequestBytesWithLimit(
-  req: Request,
+  req: Pick<Request, "headers" | "body">,
   maxBytes: number,
   tooLargeMessage: string,
 ): Promise<Uint8Array> {

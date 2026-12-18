@@ -403,7 +403,7 @@ export function createRetrievalConvertToLlm(options: {
   return (messages) => {
     const flatten = options.shouldFlattenTools();
     const names = options.declaredNames;
-    const hideArgs = (name: string) => name === "datetime" || name.startsWith("mcp_") || !names?.has(name);
+    const hideArgs = (name: string) => name === "datetime" || name === "generate_image" || name.startsWith("mcp_") || !names?.has(name);
     const out: Message[] = [];
     for (const msg of messages) {
       if (

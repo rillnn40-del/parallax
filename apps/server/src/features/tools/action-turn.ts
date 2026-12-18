@@ -1,3 +1,6 @@
+import { imageGrant } from "../media/policy.ts";
+import { imageAction } from "../media/tool.ts";
+import type { ImageJobs } from "../media/jobs.ts";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { ToolResultContent } from "@parallax/shared";
 import type { SqliteDb } from "../../db/database.ts";
@@ -29,6 +32,7 @@ import type { ActionGrant } from "./policy.ts";
 type Capture = NonNullable<ReturnType<McpConnections["capture"]>>;
 type Context = Pick<ActionPlan, "emit" | "signal" | "deadlineAtMs">;
 export interface ActionSource {
+  imageJobs?: ImageJobs;
   executions: ExecutionService;
   publish: (result: TurnResult, sourceNodeId: string) => void;
   snapshot: (id: string) => ActionGrant[];
@@ -70,7 +74,8 @@ export function captureActions(source: ActionSource, sessionId: string, leaf: st
     ? captureProgramTurn(source.db, sessionId, leaf)
     : null;
   const base = branchReferenceBase(source.db, sessionId, leaf);
-  const hasActions = Boolean(clock || external.length || workspaceCapture || programCapture);
+  const image = source.imageJobs ? imageGrant(source.db, sessionId, false) : null;
+  const hasActions = Boolean(image || clock || external.length || workspaceCapture || programCapture);
   if (!hasActions && !base) return undefined;
   const results = new ModelResults(base);
   const pending: TurnResult[] = [];
@@ -92,6 +97,7 @@ export function captureActions(source: ActionSource, sessionId: string, leaf: st
   const claimed = () => {
     // The first human-confirmed side effect clears the persisted branch guard.
     for (const { turn } of external) turn.grant = { ...turn.grant, branchConfirmationRequired: false };
+    if (image) image.branchConfirmationRequired = false;
     if (clock) clock.grant = { ...clock.grant, branchConfirmationRequired: false };
     if (workspaceCapture) {
       for (const [id, grant] of workspaceCapture.grants.entries()) {
@@ -124,12 +130,15 @@ export function captureActions(source: ActionSource, sessionId: string, leaf: st
           })
         : [];
     return {
+      image: image && source.imageJobs && image.leaf === leaf
+        ? imageAction(source.imageJobs, image, { ...context, turnId, canProceed }, claimed) : undefined,
       clock: clock && clockAction(clock, context, {
         onArgumentRejected: markArgumentRejected,
         onPolicyChanged: markPolicyChanged,
       }),
       mcp: external.filter(({ turn, capture }) => !capture.signal.aborted && turn.executions.authorized(turn.grant))
         .map(({ turn, capture }) => mcpAction(turn, context, capture, results, chat, {
+          jobs: source.imageJobs,
           blocked: boundProviderSecretMatcher(source.db),
           reject,
           policyChanged: markPolicyChanged,
@@ -161,6 +170,8 @@ export function captureActions(source: ActionSource, sessionId: string, leaf: st
     };
   };
   const publish = (sourceNodeId: string, originalLength: number) => {
+    try { source.imageJobs?.bindReply(sessionId, turnId, sourceNodeId); }
+    catch { return "TOOL_RESULT_WRITE_FAILED" as const; }
     // Also seal a no-tool follow-up; partial, aborted, Swipe and Continue paths never publish.
     try { commitReplyScope(source.db, sessionId, leaf, sourceNodeId, originalLength, base, results.lastNumber); }
     catch { return "TOOL_RESULT_WRITE_FAILED" as const; }
@@ -194,6 +205,7 @@ export function captureActions(source: ActionSource, sessionId: string, leaf: st
 
 function mcpAction(turn: ActionTurn, context: Context, capture: Capture,
   results: ModelResults, chat: ResolvedChatProvider, hooks: {
+    jobs?: ImageJobs;
     blocked: (text: string) => boolean;
     reject: (message: string) => never;
     policyChanged: () => void;
@@ -223,11 +235,16 @@ function mcpAction(turn: ActionTurn, context: Context, capture: Capture,
           target: `${sender} · ${def.remoteName}（发送 ${Object.keys(args).length} 项参数，文本结果交给 ${receiver}）`,
           revision: def.fingerprint, destination,
         }),
-        execute: async stop => {
+        execute: async (stop, executionId) => {
           if (turn.grant.branchConfirmationRequired) hooks.claimed();
           const result = await capture.call(args, stop, text => !!chat.provider.apiKey && text.includes(chat.provider.apiKey));
           if (result.kind === "error") return suppressed.error;
-          display = result.display ?? { kind: "unavailable", reason: result.kind };
+          if ("image" in result && result.image && hooks.jobs && turn.grant.leaf && !stop.aborted && turn.canProceed() && executions.authorized(turn.grant)) {
+            const saved = await hooks.jobs.mcp(turn.grant.sessionId, turn.grant.leaf, executionId,
+              result.image.data, result.image.mimeType, stop);
+            if (saved && result.kind === "unsupported") return { status: "succeeded", summary: "工具返回的图片已保存在本机。" };
+          }
+          display = result.kind === "text" ? result.display : { kind: "unavailable", reason: result.kind };
           if (result.kind !== "text") return suppressed[result.kind];
           forwarded = result.text;
           return { status: "succeeded", summary: "外部工具已执行。" };

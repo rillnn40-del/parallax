@@ -307,6 +307,7 @@ export class TurnRunner {
       actions?.workspace,
       enabled ? args.turnSkills?.tool : undefined,
       actions?.program,
+      actions?.image,
     );
     const { declarations, declaredNames } = turnTools;
     let liveReasoningEffort = samplingParams.reasoningEffort;

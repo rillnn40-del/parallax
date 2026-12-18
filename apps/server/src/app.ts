@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import * as v from "valibot";
 import { type SqliteDb, closeDatabase, openDatabase } from "./db/database.ts";
 import { supportsImages } from "./features/runtime/image-input.ts";
+import { createImageJobs, invalidateEditedImageJobsInTx } from "./features/media/jobs.ts";
 import { createImageStore } from "./features/media/store.ts";
 import { mediaRoutes } from "./features/media/routes.ts";
 import { checkDrafts } from "./features/sessions/attachments.ts";
@@ -205,6 +206,7 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
     (sessionId, toolId) => snapshotProgramGrant(db, sessionId, toolId),
   );
 
+  const imageJobs = createImageJobs({ db, fetchImpl: options.outboundFetchImpl, lookupFn: options.lookupFn }, images, executions, taskTracker);
   const base = new Hono<AppEnv>();
 
   base.use(
@@ -446,7 +448,7 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
   const lorebookIndexWarmer = createLorebookIndexWarmer(loreIndexDeps);
 
   const characterDeps = {
-    db,
+    db, images, taskTracker,
     onCharacterBookExtractedInTx: (
       conn: SqliteDb,
       characterId: string,
@@ -492,6 +494,7 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
       invalidateEditedWorkspaceCitationsInTx(conn, sessionId, nodeId);
       invalidateEditedWorkspaceChangesInTx(conn, sessionId, nodeId);
       invalidateEditedProgramRunsInTx(conn, sessionId, nodeId);
+      invalidateEditedImageJobsInTx(conn, sessionId, nodeId);
     },
     onNodeStarred: (sessionId: string, nodeId: string) => {
       clearFailedMemoryNodes(sessionId, [nodeId]);
@@ -674,7 +677,7 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
         explicitSkillIds,
       }),
     actions: {
-      db,
+      db, imageJobs,
       executions,
       mcp,
       snapshot: (id) => snapshotActions(db, id, () => mcp.definitions()),
@@ -887,7 +890,7 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
         getIndexStatus: () => lorebookIndexWarmer.getIndexStatus(),
       }),
     )
-    .route("/api/media", mediaRoutes(images, taskTracker))
+    .route("/api/media", mediaRoutes(images, taskTracker, imageJobs, db))
     .route("/api/sessions", createSessionRoutes(sessionDeps))
     .route("/api/sessions", createRuntimeRoutes(turnRunner, { taskTracker }))
     .route(
@@ -973,6 +976,7 @@ export function createServerRuntime(options: ServerAppOptions = {}) {
   async function shutdown(drainTimeoutMs = 8_000): Promise<void> {
     isDraining = true;
     turnRunner.abortAll();
+    imageJobs.shutdown();
     executions.shutdown();
     mcp.shutdown();
     const naturalBudgetMs = Math.max(100, Math.floor(drainTimeoutMs * 0.75));

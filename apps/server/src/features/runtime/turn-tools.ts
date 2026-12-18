@@ -50,6 +50,7 @@ export function createTurnTools(
   workspace: readonly AgentTool<any>[] = [],
   skillTool?: AgentTool<any>,
   programTool?: AgentTool<any>,
+  imageTool?: AgentTool<any>,
 ) {
   let knowledgePolicyChanged = false;
   const knowledgeNames = new Set(runtime?.tools.map((tool) => tool.name));
@@ -67,6 +68,7 @@ export function createTurnTools(
     ...workspace,
     ...(skillTool ? [skillTool] : []),
     ...(programTool ? [programTool] : []),
+    ...(imageTool ? [imageTool] : []),
   ];
   const declarations = composeTurnTools(builtins, extraTools.length ? extraTools : undefined);
   const declaredNames = new Set(declarations?.map((tool) => tool.name));
@@ -80,6 +82,7 @@ export function createTurnTools(
   let workspaceUsed = false;
   let workspaceReadCalls = 0;
   let workspaceWriteCalls = 0;
+  let imageUsed = false;
   let programUsed = false;
   let programCalls = 0;
   let skillCalls = 0;
@@ -88,7 +91,7 @@ export function createTurnTools(
   const workspaceWriteFull = () => workspaceWriteCalls >= WORKSPACE_LIMITS.maxWriteCalls;
   const programFull = () => programCalls >= PROGRAM_LIMITS.maxTurnCalls;
   const skillFull = () => skillCalls >= SKILL_LIMITS.maxTurnReadCalls;
-  const actionSlots = Number(!!clock)
+  const actionSlots = Number(!!clock) + Number(!!imageTool)
     + (external.size ? MCP_LIMITS.calls + 1 : 0)
     + (workspaceReadNames.size ? WORKSPACE_LIMITS.maxCalls : 0)
     + (workspaceWriteNames.size ? WORKSPACE_LIMITS.maxWriteCalls : 0)
@@ -124,6 +127,11 @@ export function createTurnTools(
         workspaceUsed = true;
         return undefined;
       }
+      if (imageTool && ctx.toolCall.name === imageTool.name) {
+        if (imageUsed) return { block: true, reason: "每轮最多请求一次绘图。" };
+        imageUsed = true;
+        return undefined;
+      }
       if (programTool && ctx.toolCall.name === programTool.name) {
         if (programFull()) return { block: true, reason: "本轮指定程序运行次数已达上限，请总结当前结果回复。" };
         programCalls++;
@@ -145,11 +153,11 @@ export function createTurnTools(
       toolName === clock?.name ||
       external.has(toolName) ||
       workspaceNames.has(toolName) ||
-      toolName === "datetime" ||
+      toolName === "datetime" || toolName === "generate_image" ||
       toolName.startsWith("mcp_") ||
       toolName.startsWith("workspace_") ||
       toolName.startsWith("program_"),
-    actionAttempted: () => clockUsed || externalUsed || workspaceUsed || programUsed,
+    actionAttempted: () => clockUsed || imageUsed || externalUsed || workspaceUsed || programUsed,
     externalAttempted: () => externalUsed,
     policyChanged: () => knowledgePolicyChanged,
     beforeToolCall: actionSlots || guards ? beforeToolCall : undefined,
@@ -170,6 +178,7 @@ export function createTurnTools(
       const stripKnowledge = guards && (guards.shouldStripTools() || (hasAdditionalTools && guards.isBudgetExhausted()));
       const atLimit = actionSlots && (rounds >= maxRounds || calls >= maxCalls);
       const tools = context.tools?.filter(tool => !atLimit && !(clockUsed && clock?.name === tool.name)
+        && !(imageUsed && imageTool?.name === tool.name)
         && !(externalFull() && external.has(tool.name))
         && !(workspaceReadFull() && workspaceReadNames.has(tool.name))
         && !(workspaceWriteFull() && workspaceWriteNames.has(tool.name))

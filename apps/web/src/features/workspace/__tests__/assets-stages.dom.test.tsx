@@ -257,6 +257,64 @@ describe("Step R3 narrative asset drill-down views", () => {
     window.localStorage.clear();
   });
 
+  it("refreshes avatar controls after upload and removal", async () => {
+    let card = makeCharacter();
+    const calls: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/api/bootstrap")) return jsonResponse({ version: "1", devMode: true,
+        characters: [card], personas: [], sessions: [], providers: [], slots: [], serverNowMs: NOW });
+      if (url.endsWith("/characters/char_1/avatar")) {
+        calls.push(init!.method!);
+        const hasAvatar = init?.method === "PUT";
+        card = { ...card, hasAvatar, avatarUrl: hasAvatar ? "/api/characters/char_1/avatar?v=2" : null, version: card.version + 1 };
+        return jsonResponse(card);
+      }
+      return jsonResponse({ lorebooks: [], tools: [] });
+    });
+    renderWorkspace("/app?view=character-edit&id=char_1");
+    fireEvent.change(await screen.findByLabelText("选择头像文件"), { target: {
+      files: [new File(["x"], "avatar.jpg", { type: "image/jpeg" })],
+    } });
+    fireEvent.click(await screen.findByText("移除头像"));
+    fireEvent.click(await screen.findByText("确认移除"));
+    await waitFor(() => expect(calls).toEqual(["PUT", "DELETE"]));
+    expect(await screen.findByText("上传头像")).toBeTruthy();
+  });
+
+  it("opens a media panel, confirms cost once and reviews the result without another POST", async () => {
+    const session = makeSessionSummary();
+    const creations: unknown[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/api/bootstrap")) return jsonResponse({ version: "1", devMode: true, characters: [makeCharacter()],
+        personas: [makePersona()], sessions: [session], providers: [], slots: [], serverNowMs: NOW });
+      if (url.endsWith("/sessions/sess_1")) return jsonResponse(makeSessionDetail(session));
+      if (url.includes("/media/jobs")) {
+        if (init?.method === "POST") {
+          creations.push(JSON.parse(String(init.body)));
+          return jsonResponse({ executionId: "e1" }, 202);
+        }
+        return jsonResponse({ target: "本机绘图 / 画笔", targetVersion: "a".repeat(64), style: "", allowModel: false, canGrant: false,
+          items: creations.length ? [{ executionId: "e1", nodeId: "node_1", origin: "manual", status: "succeeded",
+            createdAtMs: NOW, image: { id: "img_" + "e".repeat(32), kind: "image", width: 40, height: 20, bytes: 120, mime: "image/png" } }] : [] });
+      }
+      return jsonResponse({ lorebooks: [], memories: [], tools: [], items: [] });
+    });
+    renderWorkspace("/app?view=chat&session=sess_1");
+    fireEvent.click(await screen.findByLabelText("会话图片"));
+    fireEvent.change(await screen.findByLabelText("图片描述"), { target: { value: "海上灯塔" } });
+    fireEvent.click(screen.getByText("生成图片"));
+    expect(creations).toHaveLength(0);
+    fireEvent.click(await screen.findByText("确认生成"));
+    await waitFor(() => expect(creations).toHaveLength(1));
+    expect(creations[0]).toMatchObject({ sessionId: "sess_1", nodeId: "node_1", confirmed: true, prompt: "海上灯塔" });
+    await screen.findByTestId("image-job-e1");
+    fireEvent.click(screen.getByLabelText("会话图片"));
+    expect((await screen.findAllByText("下载")).length).toBeGreaterThan(0);
+    expect(creations).toHaveLength(1);
+  });
+
   it.each([
     ["character-edit", "char_1", "char-edit-name"],
     ["persona-edit", "persona_1", "persona-edit-name"],

@@ -1,3 +1,4 @@
+import { AvatarControls, useAvatarChange } from "../media/avatar.tsx";
 import { Menu } from "@base-ui/react/menu";
 import type {
   CharacterDto,
@@ -184,6 +185,16 @@ function CharacterEditFormBody({
   const [isSaving, setIsSaving] = useState(false);
   const [conflictMessage, setConflictMessage] = useState<string | null>(null);
   const [imgFailed, setImgFailed] = useState(false);
+  const avatar = useAvatarChange();
+  const [avatarFile, setAvatarFile] = useState<File | null>(null);
+  const [localPreview, setLocalPreview] = useState<string>();
+  useEffect(() => {
+    setImgFailed(false);
+    if (!avatarFile) { setLocalPreview(undefined); return; }
+    const url = URL.createObjectURL(avatarFile);
+    setLocalPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [avatarFile, initialCharacter?.avatarUrl]);
 
   const parsedTags = useMemo(() => parseCommaList(tagsText), [tagsText]);
 
@@ -264,7 +275,7 @@ function CharacterEditFormBody({
     systemPrompt,
   ]);
 
-  const isDirty = isProfileDirty || capabilities.isDirty;
+  const isDirty = isProfileDirty || capabilities.isDirty || !!avatarFile;
 
   const canSave = name.trim().length > 0 && !isSaving && !capabilities.isSaving;
 
@@ -309,6 +320,7 @@ function CharacterEditFormBody({
     },
   );
   const handleDiscard = () => {
+    setAvatarFile(null);
     discardProfile();
     capabilities.discard();
   };
@@ -348,6 +360,10 @@ function CharacterEditFormBody({
           });
           if (!result.ok) {
             return false;
+          }
+          if (avatarFile) {
+            await avatar.change(result.character.id, avatarFile);
+            setAvatarFile(null);
           }
           if (options?.navigateOnCreate !== false) {
             onCreatedNavigate(result.character.id);
@@ -431,6 +447,8 @@ function CharacterEditFormBody({
       isCreate,
       mesExample,
       name,
+      avatar,
+      avatarFile,
       onCreate,
       onCreatedNavigate,
       onReloadLatestQuiet,
@@ -456,9 +474,7 @@ function CharacterEditFormBody({
 
   const hasTabSwitched = useHasTabSwitched(activeTab);
 
-  const showAvatar = Boolean(
-    initialCharacter?.hasAvatar && initialCharacter.avatarUrl && !imgFailed,
-  );
+  const avatarUrl = localPreview ?? initialCharacter?.avatarUrl;
 
   const { scrollRef, handleScroll } = useRestoreScroll({
     scrollKey: isCreate
@@ -487,10 +503,10 @@ function CharacterEditFormBody({
               <div className="flex flex-col gap-6 sm:flex-row sm:items-start">
                 <div className="w-28 shrink-0 sm:w-32">
                   <div className="aspect-[3/4] overflow-hidden rounded-[var(--oa-r-card)] border border-[var(--oa-line-soft)] bg-[var(--oa-field)]">
-                    {showAvatar && initialCharacter?.avatarUrl ? (
+                    {avatarUrl && !imgFailed ? (
                       <img
-                        src={initialCharacter.avatarUrl}
-                        alt={name || initialCharacter.name}
+                        src={avatarUrl}
+                        alt={name || "角色头像"}
                         onError={() => setImgFailed(true)}
                         className="size-full object-cover"
                       />
@@ -506,11 +522,14 @@ function CharacterEditFormBody({
                       </div>
                     )}
                   </div>
-                  <p className="mt-2 text-oa-micro leading-snug text-[var(--oa-ink-3)]">
-                    {showAvatar
-                      ? "来自 PNG 角色卡立绘"
-                      : "可在画廊拖入 PNG 角色卡以携带立绘"}
-                  </p>
+                  <AvatarControls hasAvatar={!!avatarUrl} disabled={isSaving || avatar.busy}
+                    onPick={file => {
+                      if (!initialCharacter) { setAvatarFile(file); return; }
+                      void avatar.change(initialCharacter.id, file).then(updated => {
+                        if (updated && updated.version === expectedVersion + 1) setBaseline(updated);
+                      });
+                    }}
+                  />
                 </div>
 
                 <div className="min-w-0 flex-1 space-y-4">
