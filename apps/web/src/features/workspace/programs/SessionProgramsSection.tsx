@@ -59,6 +59,10 @@ export function SessionProgramsSection({
   const data = query.data;
   const programs = query.programs;
 
+  if (!enabled || (data && programs.length === 0 && !actions.conflictMessage)) {
+    return null;
+  }
+
   return (
     <section
       aria-label="本会话指定程序"

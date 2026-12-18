@@ -21,11 +21,12 @@ export interface SessionWorkspacesSectionProps {
   readonly sessionId: string | null;
   readonly enabled: boolean;
   readonly isStreaming: boolean;
+  readonly embedded?: boolean;
   readonly onOpenWorkspaces: () => void;
 }
 
 /**
- * R-F extracted session-level workspace scope section for `SessionToolsMenu`.
+ * Session-level workspace scope section (rendered inside `SessionWorkspacePopover`).
  * Shows only workspace aliases and effective session scope (never host absolute
  * paths), and invalidates stale citations/approvals immediately upon revocation.
  */
@@ -33,6 +34,7 @@ export function SessionWorkspacesSection({
   sessionId,
   enabled,
   isStreaming,
+  embedded = false,
   onOpenWorkspaces,
 }: SessionWorkspacesSectionProps) {
   const query = useSessionWorkspaces(sessionId, { enabled });
@@ -44,7 +46,11 @@ export function SessionWorkspacesSection({
     <section
       aria-label="本会话授权工作区"
       data-testid="session-workspaces-section"
-      className="mt-3 space-y-2 border-t border-[var(--oa-rule)] pt-3"
+      className={
+        embedded
+          ? "space-y-2"
+          : "mt-3 space-y-2 border-t border-[var(--oa-rule)] pt-3"
+      }
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5">
@@ -65,7 +71,7 @@ export function SessionWorkspacesSection({
           type="button"
           data-testid="session-workspaces-manage-btn"
           onClick={onOpenWorkspaces}
-          className="inline-flex h-6 items-center gap-0.5 rounded-[var(--oa-r-in)] px-1.5 text-oa-micro text-[var(--oa-ink-3)] transition-colors duration-[120ms] hover:bg-[var(--oa-fill)] hover:text-[var(--oa-gold)]"
+          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-[var(--oa-r-in)] px-2 text-oa-micro whitespace-nowrap text-[var(--oa-ink-2)] transition-colors duration-[120ms] hover:bg-[var(--oa-fill)] hover:text-[var(--oa-gold)]"
         >
           <span>管理工作区</span>
           <ArrowUpRight className="size-3" aria-hidden="true" />
@@ -117,7 +123,7 @@ export function SessionWorkspacesSection({
       ) : (
         <ul
           aria-label="本会话工作区范围"
-          className="divide-y divide-[var(--oa-rule)]"
+          className="space-y-1.5"
         >
           {workspaces.map((ws) => {
             const status = resolveSessionWorkspaceStatus(ws);
@@ -126,7 +132,11 @@ export function SessionWorkspacesSection({
               <li
                 key={ws.workspaceId}
                 data-testid={`session-workspace-row-${ws.workspaceId}`}
-                className="space-y-1.5 py-2 first:pt-0.5 last:pb-0.5"
+                className={`space-y-2 rounded-[var(--oa-r-card)] border px-3 py-2.5 transition-[background-color,border-color] duration-[120ms] ${
+                  ws.effective
+                    ? "border-[var(--oa-gold-line)] bg-[var(--oa-gold-soft)]"
+                    : "border-transparent bg-[var(--oa-field)] hover:border-[var(--oa-line)]"
+                }`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0 flex-1 space-y-0.5">
@@ -156,7 +166,7 @@ export function SessionWorkspacesSection({
                   <div
                     role="group"
                     aria-label={`工作区「${ws.alias}」会话选择`}
-                    className="inline-flex shrink-0 items-center gap-0.5 rounded-[var(--oa-r-ctl)] bg-[var(--oa-fill-soft)] p-0.5"
+                    className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-[var(--oa-canvas)]/60 p-0.5"
                   >
                     {WORKSPACE_CHOICE_OPTIONS.map((opt) => {
                       const selected = ws.choice === opt.value;
@@ -186,11 +196,11 @@ export function SessionWorkspacesSection({
                               expectedVersion: data.version,
                             });
                           }}
-                          className={`inline-flex h-6 items-center justify-center rounded-[var(--oa-r-in)] px-2 text-oa-micro whitespace-nowrap transition-[background-color,color,opacity] duration-[120ms] disabled:cursor-not-allowed disabled:opacity-40 aria-disabled:cursor-not-allowed aria-disabled:opacity-40 aria-disabled:hover:bg-transparent ${
+                          className={`inline-flex h-6 items-center justify-center rounded-full px-2 text-oa-micro whitespace-nowrap transition-[background-color,color,opacity] duration-[120ms] disabled:cursor-not-allowed disabled:opacity-40 aria-disabled:cursor-not-allowed aria-disabled:opacity-40 aria-disabled:hover:bg-transparent ${
                             selected
                               ? opt.value === "enabled"
                                 ? "bg-[var(--oa-gold-soft)] font-medium text-[var(--oa-gold)]"
-                                : "bg-[var(--oa-fill)] font-medium text-[var(--oa-ink-1)]"
+                                : "bg-[var(--oa-fill-strong)] font-medium text-[var(--oa-ink-1)]"
                               : "text-[var(--oa-ink-3)] hover:text-[var(--oa-ink-1)]"
                           }`}
                         >
@@ -204,7 +214,7 @@ export function SessionWorkspacesSection({
                 {ws.globalAllowWrite && ws.effective ? (
                   <div
                     data-testid={`session-workspace-write-row-${ws.workspaceId}`}
-                    className="flex items-center justify-between gap-2 pl-1"
+                    className="flex items-center justify-between gap-2 border-t border-[var(--oa-rule)] pt-2"
                   >
                     <span className="text-oa-micro text-[var(--oa-ink-3)]">
                       受控写入 ·{" "}
@@ -226,7 +236,7 @@ export function SessionWorkspacesSection({
                     <div
                       role="group"
                       aria-label={`工作区「${ws.alias}」受控写入选择`}
-                      className="inline-flex shrink-0 items-center gap-0.5 rounded-[var(--oa-r-ctl)] bg-[var(--oa-fill-soft)] p-0.5"
+                      className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-[var(--oa-canvas)]/60 p-0.5"
                     >
                       {WORKSPACE_CHOICE_OPTIONS.map((opt) => {
                         const selected = ws.writeChoice === opt.value;
@@ -253,11 +263,11 @@ export function SessionWorkspacesSection({
                                 expectedVersion: data.version,
                               });
                             }}
-                            className={`inline-flex h-5 items-center justify-center rounded-[var(--oa-r-in)] px-1.5 text-oa-micro whitespace-nowrap transition-[background-color,color,opacity] duration-[120ms] disabled:cursor-not-allowed disabled:opacity-40 aria-disabled:cursor-not-allowed aria-disabled:opacity-40 aria-disabled:hover:bg-transparent ${
+                            className={`inline-flex h-5 items-center justify-center rounded-full px-2 text-oa-micro whitespace-nowrap transition-[background-color,color,opacity] duration-[120ms] disabled:cursor-not-allowed disabled:opacity-40 aria-disabled:cursor-not-allowed aria-disabled:opacity-40 aria-disabled:hover:bg-transparent ${
                               selected
                                 ? opt.value === "enabled"
                                   ? "bg-[var(--oa-warn-soft)] font-medium text-[var(--oa-warn)]"
-                                  : "bg-[var(--oa-fill)] font-medium text-[var(--oa-ink-1)]"
+                                  : "bg-[var(--oa-fill-strong)] font-medium text-[var(--oa-ink-1)]"
                                 : "text-[var(--oa-ink-3)] hover:text-[var(--oa-ink-1)]"
                             }`}
                           >

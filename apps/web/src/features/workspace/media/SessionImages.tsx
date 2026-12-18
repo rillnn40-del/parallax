@@ -1,4 +1,5 @@
 import type { ImagePanel, SessionDetailDto } from "@parallax/shared";
+import { Image as ImageIcon } from "lucide-react";
 import { createContext, useContext, useState, type ReactNode } from "react";
 import { ImageResult } from "./ImageResult.tsx";
 import { useImageJobs, type JobControls } from "./useImageJobs.ts";
@@ -105,27 +106,42 @@ function ImageToolRow({
       targetVersion: data.targetVersion,
     });
   };
+  const isOn = Boolean(data.target && data.allowModel);
   return (
     <section
       data-testid="session-image-tool-section"
-      className="mt-3 border-t border-[var(--oa-rule)] pt-3"
+      className={`rounded-[var(--oa-r-card)] border px-3 py-2.5 transition-[background-color,border-color] duration-[120ms] ${
+        isOn
+          ? "border-[var(--oa-gold-line)] bg-[var(--oa-gold-soft)]"
+          : "border-transparent bg-[var(--oa-field)] hover:border-[var(--oa-line)]"
+      }`}
     >
-      <div className="flex items-center justify-between gap-2">
-        <div className="min-w-0">
-          <div className="text-oa-ctl font-medium text-[var(--oa-ink-1)]">生成图片</div>
+      <div className="flex items-center justify-between gap-2.5">
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <div className="flex items-center gap-1.5">
+            <ImageIcon
+              className={`size-3.5 shrink-0 ${
+                isOn ? "text-[var(--oa-gold)]" : "text-[var(--oa-ink-3)]"
+              }`}
+              aria-hidden="true"
+            />
+            <span className="truncate text-oa-meta font-medium text-[var(--oa-ink-1)]">
+              生成图片
+            </span>
+          </div>
           <div className="truncate text-oa-micro text-[var(--oa-ink-3)]">
             {data.target ?? "未绑定场景插画模型"}
           </div>
         </div>
         {data.target ? (
-          <div className="inline-flex shrink-0 items-center rounded-[var(--oa-r-in)] border border-[var(--oa-line)] bg-[var(--oa-field)] p-0.5 text-oa-micro">
+          <div className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-[var(--oa-canvas)]/60 p-0.5 text-oa-micro">
             <button
               type="button"
               data-testid="session-image-tool-on"
               disabled={disabled}
               aria-pressed={data.allowModel}
               onClick={() => toggle(true)}
-              className={`rounded-[calc(var(--oa-r-in)-2px)] px-2 py-0.5 transition-colors duration-[120ms] ${
+              className={`h-6 rounded-full px-2.5 whitespace-nowrap transition-[background-color,color] duration-[120ms] disabled:cursor-not-allowed disabled:opacity-40 ${
                 data.allowModel
                   ? "bg-[var(--oa-fill-strong)] font-medium text-[var(--oa-ink-1)]"
                   : "text-[var(--oa-ink-3)] hover:text-[var(--oa-ink-1)]"
@@ -139,7 +155,7 @@ function ImageToolRow({
               disabled={disabled}
               aria-pressed={!data.allowModel}
               onClick={() => toggle(false)}
-              className={`rounded-[calc(var(--oa-r-in)-2px)] px-2 py-0.5 transition-colors duration-[120ms] ${
+              className={`h-6 rounded-full px-2.5 whitespace-nowrap transition-[background-color,color] duration-[120ms] disabled:cursor-not-allowed disabled:opacity-40 ${
                 !data.allowModel
                   ? "bg-[var(--oa-fill-strong)] font-medium text-[var(--oa-ink-1)]"
                   : "text-[var(--oa-ink-3)] hover:text-[var(--oa-ink-1)]"

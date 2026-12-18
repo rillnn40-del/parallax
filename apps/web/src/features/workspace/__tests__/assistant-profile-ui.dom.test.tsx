@@ -936,7 +936,10 @@ describe("P2 · Assistant profiles (RP, character_assistant, general)", () => {
     await screen.findByTestId("chat-stage");
 
     // Open composer tools menu on general session 1: knowledge tools hidden, datetime inherited.
-    fireEvent.click(await screen.findByTestId("composer-tools-btn"));
+    const toolsBtn = await screen.findByTestId("composer-tools-btn");
+    // General assistant hides RP/character-oriented 帮写 (impersonate) button once session loads.
+    expect(screen.queryByTestId("assist-btn")).toBeNull();
+    fireEvent.click(toolsBtn);
     await screen.findByTestId("session-tool-row-builtin.datetime");
     expect(screen.queryByTestId("session-tool-row-knowledge.read_entry")).toBeNull();
     expect(

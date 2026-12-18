@@ -841,7 +841,7 @@ describe("P5.1 Frontend · Natural Anchors, Cross-Turn Re-Citation, Semantic Tit
     ).toBeTruthy();
 
     // 6) Negative 2: Revoke session workspace -> Turn 3 & Turn 4 [[ref:3|PLANS.md]] silently degrade
-    fireEvent.click(screen.getByTestId("composer-tools-btn"));
+    fireEvent.click(screen.getByTestId("composer-workspace-scope-badge"));
     fireEvent.click(
       await screen.findByTestId("session-workspace-choice-ws_docs-disabled"),
     );

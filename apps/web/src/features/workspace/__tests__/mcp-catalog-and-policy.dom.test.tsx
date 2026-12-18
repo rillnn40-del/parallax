@@ -914,4 +914,49 @@ describe("P4 Batch 3 — dynamic mcpTools catalog, source filtering & two-level 
     expect(within(sessTaskRow).queryByText("定义不兼容")).toBeNull();
     expect(sessTaskRow.textContent).toContain("该工具要求异步任务协议，暂不支持");
   });
+
+  it("collapses large MCP server groups (>=6 tools) by default in SessionToolsMenu and expands on click", async () => {
+    const backend = new StatefulMcpPolicyBackend();
+    backend.mcpTools = Array.from({ length: 6 }, (_, idx) => {
+      const hex = String(idx + 1).repeat(64);
+      const id = `mcp.${hex}`;
+      return {
+        toolId: id,
+        source: "mcp" as const,
+        serviceId: "mcp_srv_a11111",
+        remoteName: `bulk_tool_${idx + 1}`,
+        alias: `mcp_${String(idx + 1).repeat(40)}`,
+        displayName: `外部工具 · bulk_tool_${idx + 1}`,
+        description: `Bulk tool ${idx + 1}`,
+        category: "action" as const,
+        resource: "mcp" as const,
+        status: "ready" as const,
+        parameters: { type: "object", properties: {} },
+        fingerprint: hex,
+        effects: ["read", "external"] as const,
+        trusted: true,
+        budget: { maxCalls: 3, maxRounds: 4 },
+        modelAvailable: true,
+      };
+    });
+
+    await renderApp("/app?view=chat&session=sess_1", backend);
+    await waitFor(() => {
+      expect(screen.getByTestId("composer-tools-btn")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("composer-tools-btn"));
+
+    const toggle = await screen.findByTestId(
+      "session-mcp-group-toggle-mcp_srv_a11111",
+    );
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    const firstId = `mcp.${"1".repeat(64)}`;
+    expect(screen.queryByTestId(`session-tool-row-${firstId}`)).toBeNull();
+
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(
+      await screen.findByTestId(`session-tool-row-${firstId}`),
+    ).toBeTruthy();
+  });
 });

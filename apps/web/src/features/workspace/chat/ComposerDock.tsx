@@ -582,33 +582,35 @@ export function ComposerDock({
                 </>
               ) : null}
 
-              <ActionTooltip
-                tooltip={
-                  isAssistStreaming
-                    ? "停止帮写"
-                    : isRp
-                      ? "根据当前草稿或剧情帮写"
-                      : "根据当前对话起草下一条消息"
-                }
-                disabled={!isAssistStreaming && (!canSend || isStreaming)}
-                disabledReason={
-                  isStreaming
-                    ? "回复生成中，请稍候"
-                    : (disabledReason ?? "请先连接模型端点")
-                }
-                data-testid="assist-btn"
-                onClick={() => {
-                  void handleAssistClick();
-                }}
-                className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-oa-meta transition-[background-color,color] duration-[140ms] disabled:cursor-not-allowed disabled:opacity-40 aria-disabled:hover:bg-transparent aria-disabled:hover:text-[var(--oa-ink-3)] ${
-                  isAssistStreaming
-                    ? "bg-[var(--oa-cyan-soft)] text-[var(--oa-cyan)]"
-                    : "text-[var(--oa-ink-3)] hover:bg-[var(--oa-fill)] hover:text-[var(--oa-ink-1)]"
-                }`}
-              >
-                <Feather className="size-3.5" aria-hidden="true" />
-                <span>{isAssistStreaming ? "停止帮写" : "帮写"}</span>
-              </ActionTooltip>
+              {assistantProfile !== "general" ? (
+                <ActionTooltip
+                  tooltip={
+                    isAssistStreaming
+                      ? "停止帮写"
+                      : isRp
+                        ? "根据当前草稿或剧情帮写"
+                        : "根据当前对话起草下一条消息"
+                  }
+                  disabled={!isAssistStreaming && (!canSend || isStreaming)}
+                  disabledReason={
+                    isStreaming
+                      ? "回复生成中，请稍候"
+                      : (disabledReason ?? "请先连接模型端点")
+                  }
+                  data-testid="assist-btn"
+                  onClick={() => {
+                    void handleAssistClick();
+                  }}
+                  className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-oa-meta transition-[background-color,color] duration-[140ms] disabled:cursor-not-allowed disabled:opacity-40 aria-disabled:hover:bg-transparent aria-disabled:hover:text-[var(--oa-ink-3)] ${
+                    isAssistStreaming
+                      ? "bg-[var(--oa-cyan-soft)] text-[var(--oa-cyan)]"
+                      : "text-[var(--oa-ink-3)] hover:bg-[var(--oa-fill)] hover:text-[var(--oa-ink-1)]"
+                  }`}
+                >
+                  <Feather className="size-3.5" aria-hidden="true" />
+                  <span>{isAssistStreaming ? "停止帮写" : "帮写"}</span>
+                </ActionTooltip>
+              ) : null}
 
               {allowAssistantChrome ? toolsSlot : null}
               {allowAssistantChrome ? skillsSlot : null}

@@ -107,7 +107,7 @@ export function SessionSkillsMenu({
                   只读工作流说明书，不授予工具、工作区或审批权限
                 </p>
               </div>
-              <div className="flex items-center gap-1">
+              <div className="flex shrink-0 items-center gap-1">
                 <ActionTooltip
                   tooltip="刷新技能列表"
                   aria-label="刷新技能列表"
@@ -129,10 +129,10 @@ export function SessionSkillsMenu({
                     setOpen(false);
                     onOpenSkills();
                   }}
-                  className="inline-flex h-7 items-center gap-1 rounded-[var(--oa-r-in)] px-2 text-oa-micro text-[var(--oa-ink-2)] hover:bg-[var(--oa-fill)] hover:text-[var(--oa-ink-1)]"
+                  className="inline-flex h-7 shrink-0 items-center gap-1 rounded-[var(--oa-r-in)] px-2 text-oa-micro whitespace-nowrap text-[var(--oa-ink-2)] hover:bg-[var(--oa-fill)] hover:text-[var(--oa-ink-1)]"
                 >
                   <span>管理</span>
-                  <ArrowUpRight className="size-3" aria-hidden="true" />
+                  <ArrowUpRight className="size-3 shrink-0" aria-hidden="true" />
                 </ActionTooltip>
               </div>
             </div>

@@ -1165,8 +1165,8 @@ describe("P5 Frontend · Authorized Workspaces, Session Scope & File Citation Vi
       screen.getByTestId("workspace-file-unavailable").textContent,
     ).toContain("源文件已不存在");
 
-    // Revoking workspace in current session immediately clears scope badge, inline citation, and open viewer
-    fireEvent.click(screen.getByTestId("composer-tools-btn"));
+    // Revoking workspace in current session via independent workspace popover clears scope badge, citation, and viewer
+    fireEvent.click(screen.getByTestId("composer-workspace-scope-badge"));
     await waitFor(() => {
       expect(screen.getByTestId("session-workspaces-section")).toBeTruthy();
     });
@@ -1193,7 +1193,7 @@ describe("P5 Frontend · Authorized Workspaces, Session Scope & File Citation Vi
     await waitFor(() => {
       expect(screen.queryByTestId("composer-workspace-scope-badge")).toBeNull();
     });
-    fireEvent.click(screen.getByTestId("composer-tools-btn"));
+    fireEvent.click(screen.getByTestId("composer-workspace-trigger"));
     await waitFor(() => {
       expect(
         screen.getByTestId("session-workspace-status-ws_novel").textContent,
